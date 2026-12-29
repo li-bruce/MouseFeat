@@ -14,50 +14,55 @@
 |---|---|---|
 | [Nemo-TuTu/CatCursor-Native](https://github.com/Nemo-TuTu/CatCursor-Native) | 原生 C++、透明窗口、可调跟随、动画姿态、高刷与空闲策略 | 让头、躯干和尾部按不同速度转向。屏幕更新与角色姿势分开 |
 | [libook/CatCursor-Windows](https://github.com/libook/CatCursor-Windows#工作方式与隐私) | Win32 分层窗口、WIC 解码、构建时烘焙帧图 | 小窗口和解码缓存值得借鉴。面向普通创作者要保留运行时导入能力 |
-| [ZJ010700/CatCursor-Lite](https://github.com/ZJ010700/CatCursor-Lite) | Windows C++、DirectComposition、WebView2 | 适合已有网页引擎的项目。本机已有 .NET Framework，采用原生窗口与独立绘制线程，减少运行依赖 |
+| [ZJ010700/CatCursor-Lite](https://github.com/ZJ010700/CatCursor-Lite) | Windows C++、DirectComposition、WebView2 | 适合已有网页引擎的项目。MouseFeat 将工坊和本机绘图分开，常驻时无需网页运行环境 |
 | [adryd325/oneko.js](https://github.com/adryd325/oneko.js) | 浏览器里的轻量跟随猫、精灵动作 | 保留简单的换图方式。把角色帧率和鼠标位置更新率独立设置 |
 | [iiviie/cursor-pets](https://github.com/iiviie/cursor-pets) | Rust 与 Tauri、桌面穿透、可添加精灵图 | 把宠物选择、预览和参数调节放入同一窗口，逐帧检查素材后再启用 |
 
 ## 工程结构
 
 ```text
+native/src/
+  main.rs             Rust 桌面进程入口
+  desktop.rs          Win32 托盘、穿透窗口、原始鼠标输入、单次计时器、工坊生命周期
+  scene.rs            只加载选中的角色，管理缩放、光标保护和降频
+  model.rs, motion.rs 姿态、步态、追踪、避让和事件
+  art.rs, art/        tiny-skia 与自定义抗锯齿图元，绘制四足角色
+  media.rs            PNG 帧条和贴纸解码、裁边缓存、镜像和动作时钟
 src/
-  Program.cs          单实例、托盘、窗口和应用生命周期
-  Desktop/
-    NativeOverlay.cs  鼠标采样、显示器信息、穿透窗口
-    NativeFrameTimer.cs  高精度定时、消息唤醒
-    Overlay.cs        独立 STA 线程、调度与隐藏
-    NativeSurface.cs  可复用 PArgb DIB、分层窗口提交
-    Companion.cs      线程间配置快照和每帧编排
-    CursorGuard.cs    落点和前方路径的透明处理
-  Animation/
-    Motion.cs         轨迹、速度、步态、动作事件、Pose
-    Artwork.cs        原创矢量骨架、单图贴纸、逐帧绘制入口
-    Clips.cs          ZIP 校验、动作选择、帧序与镜像
+  Program.cs          工坊入口、兼容运行和测试
+  Desktop/            C# 旧版叠加层对照实现与预览光标保护
+  Animation/          C# 工坊预览、姿态计算、动画包校验与逐帧检查
   Packs/              造型、偏好、PNG 校验、序列拼合与导出
-  Studio/             WPF 工坊、预览画布、造型编辑和逐帧检查
+  Studio/             按需打开的 WPF 工坊和 EditorHost 进程通信
 pets/                 三个参数化原型
 examples/             蓝羽的八张帧条和 ZIP
-templates/            空白帧条、锚点与分格参考线
+templates/            离线 creator.html、空白帧条、锚点与分格参考线
 tests/                C# 自动检查与性能采样
-tools/                蓝羽、模板与 GIF 的可复现生成程序
+tools/                实测脚本、资源与许可工具、示例生成程序
 ```
+
+### 为什么拆成两个进程
+
+旧版即使只显示托盘也会初始化 WPF、读入整个宠物库并创建预览画布。新版把这些开销限制在编辑期间。日常运行的 `MouseFeat.exe` 使用单个 Win32 消息循环。工坊 `MouseFeat.Studio.exe` 保存文件后发消息，常驻进程检查窗口所属进程，再重新读取选中的角色。关闭工坊会结束这个子进程。使用 `--tray` 可以从启动时就跳过工坊。
+
+工坊使用放大的 GDI+ 预览，桌面使用 Rust 光栅化。二者遵守同一组动作名、帧率和锚点约定。描边、像素平滑和缩放细节可能有轻微差异。建议最终按实际桌面大小检查。
 
 ## 从输入到画面
 
-1. 独立线程读取物理坐标和鼠标状态。用 [Raw Input](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputdevice) 接收鼠标短按和滚轮增量，仅注册鼠标。系统继续正常投递输入。应用没有键盘监听、光标替换或鼠标定位操作。
+1. 消息循环读取物理坐标和鼠标状态。用 [Raw Input](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputdevice) 接收鼠标短按和滚轮增量，仅注册鼠标。系统继续正常投递输入。应用没有键盘监听、光标替换或鼠标定位操作。
 2. 根据实际时间间隔做指数平滑。跟随响应调节收敛速度，移动距离推动步态，快速移动时限幅至每秒 5.1 个周期。转向使用最短角差，脸部领先，躯干和尾巴随后转动。跨屏跳变有最大落后距离，屏幕边角会影响朝向。
 3. 黑猫按关节和曲线路径实时绘制。动画包根据动作名、时间和 FPS 选择 PNG 源矩形。冲刺进入和退出使用不同阈值，减少临界速度来回换动作。点击、翻滚和摇晃由事件触发，按素材时长播放，拖动和新事件可以打断。没有重绘的帧就无法产生真正的新姿势。
 4. 检测鼠标上一次位置到当前位置的连线，再沿运动方向预判是否迎面穿过宠物。触发后用 225 毫秒绕到指针另一侧，按屏幕余量选取侧跳方向。收爪、转身和落地回弹与不透明度同步变化。两次起跳至少间隔 370 毫秒，拖动时不触发。逐帧动画和贴纸共用弧线、倾斜和落地变形。
 5. 所有画法共享透明保护区。落点半径 15 个逻辑像素，按下时扩大到 22。通常沿运动方向保护未来约 85 毫秒的直线路径，最多 140 个逻辑像素。起跳时始终保留落点保护，并在 65 毫秒内逐步恢复前方保护长度，避免直接切掉正在跃起的身体。整体不透明度逐帧平滑变化，拖选时渐变到 30%。输入预测无法提前知道用户下一次转弯或想点哪个控件。
 6. [分层窗口](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)使用 WS_EX_TRANSPARENT 和 WS_EX_NOACTIVATE，命中测试返回 HTTRANSPARENT。即使画面来不及跟上鼠标，输入仍由下面的应用处理。工坊本身是正常的可交互设置窗口。
-7. 重用透明位图、绘图对象和解码后的帧条。按显示器报告的刷新率调度，上限 240 Hz，使用[高精度等待计时器](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)。通常静止 2 秒后降到 30 Hz，10 秒后降到 15 Hz，按当前帧条需要和入睡过渡提高下限。暂停时隐藏窗口并注销鼠标接收，恢复时重新注册。
+7. 单块透明 DIB 同时用作画布和分层窗口源。尺寸只随显示缩放、宠物大小和绘制类型变化。普通 PNG 按行解码，交错 PNG 有额外的整张解码缓冲。素材按格采样至最长边不超过 192 px，裁去透明边缘并补偿锚点。蓝羽 70 帧的缓存像素合计 2,502,104 字节。该数字不含窗口、解码暂存和分配器。
+8. 活动期按显示器报告的刷新率调度，最高 240 Hz。使用[高精度等待计时器](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)。静止约 1.35 秒后，默认程序化角色按 18 Hz 更新，帧包按当前动作帧率调度，最低 6 Hz。进入睡眠的过渡期恢复全速。入睡约 2.8 秒后，姿态稳定便保留最后一帧，取消计时器，等待鼠标或窗口消息。原始输入注册失败时按 400 毫秒轮询兜底。关闭省电选项可持续播放睡眠动画。暂停时隐藏窗口并注销鼠标接收，恢复时重新注册。
 
 ## 验证范围
 
 - `-Test` 检查 30、60、120、144、240 Hz 的模拟轨迹、静止、唤醒、拖动、边角、摇晃和前方 16 个运动方向的透明像素。另在 60、120、144 Hz 模拟输入下检查蓝羽点击、滚轮、摇晃的帧序和结束时机。
 - 素材检查覆盖尺寸、透明度、错误包、序列与横条混合、动作缺失回退、同名保护、偏好读写和导出回读。工坊测试创建实际 WPF 控件，试播、逐帧检查、另存并切换宠物。
-- `-Desktop` 创建真实 Win32 窗口，核对系统命中测试、窗口样式、前台焦点、Raw Input 注册以及暂停恢复。计时阶段按合成轨迹绘制黑猫并通过 UpdateLayeredWindow 提交，最终全局透明度设为零以减少干扰。另检查 WPF 窗口创建、隐藏、再次显示与退出。
+- `tools/TestNative.ps1 -Pet Both -Editor` 运行为发行版打包的 Rust 程序，检查穿透窗口样式、命中测试、Raw Input 注册、合成轨迹计时与睡眠恢复。另检查两次工坊进程关闭和重开。`tools/MeasureResident.ps1` 对真实可见托盘实例采样。旧版 C# 对照窗口使用构建脚本的 `-Desktop` 参数单独验证。
 - [本次实测记录](VERIFICATION.md)区分绘图时间、提交间隔和屏幕呈现。独占全屏、跨机器远程桌面、触摸板特殊驱动、多屏混合 DPI 与实际高刷体验仍需对应硬件验证。
 
 ## 进一步扩展

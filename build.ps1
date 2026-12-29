@@ -1,6 +1,35 @@
 param([switch]$Test,[switch]$Desktop,[switch]$Demo,[switch]$ChecksOnly,[switch]$Package,[switch]$Soak)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+function Invoke-MouseFeatCargo {
+  $originalPath = $env:PATH
+  $originalCargo = $env:CARGO_HOME
+  $originalFlags = $env:CARGO_ENCODED_RUSTFLAGS
+  try {
+    if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
+      $localRust = Join-Path $PSScriptRoot 'build\rust'
+      if (!(Test-Path -LiteralPath "$localRust\bin\cargo.exe")) { throw 'Install Rust stable for Windows x64 and add cargo to PATH.' }
+      $env:PATH = "$localRust\bin;$localRust\lib\rustlib\x86_64-pc-windows-gnu\bin;$originalPath"
+      $env:CARGO_HOME = Join-Path $PSScriptRoot 'build\cargo'
+    }
+    if ($args -contains '--release') {
+      # Strip the local checkout and Cargo cache paths from panic locations.
+      $flags = @()
+      if ($originalFlags) { $flags += $originalFlags }
+      elseif ($env:RUSTFLAGS) { $flags += $env:RUSTFLAGS.Trim() -split '\s+' }
+      $cache = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+      $flags += "--remap-path-prefix=$PSScriptRoot=."
+      $flags += "--remap-path-prefix=$cache=/cargo"
+      $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+    }
+    & cargo @args
+    if ($LASTEXITCODE -ne 0) { throw 'Native build or check failed' }
+  } finally {
+    $env:PATH = $originalPath
+    $env:CARGO_HOME = $originalCargo
+    $env:CARGO_ENCODED_RUSTFLAGS = $originalFlags
+  }
+}
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fx 'csc.exe'
 New-Item -ItemType Directory -Path 'build','dist' -Force | Out-Null
@@ -21,6 +50,13 @@ if (Test-Path 'templates') {
 }
 if (Test-Path 'docs\ANIMATION.md') { $refs += '/resource:docs\ANIMATION.md,kit/docs/ANIMATION.md' }
 $source = @((Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File -Recurse).FullName)
+$target = Join-Path $PSScriptRoot 'build\target'
+if ($Test) {
+  Invoke-MouseFeatCargo test --locked --manifest-path native/Cargo.toml --target-dir $target
+}
+if ($Soak -and !$ChecksOnly) {
+  Invoke-MouseFeatCargo test --release --locked --manifest-path native/Cargo.toml --target-dir $target '--' --ignored --nocapture
+}
 if ($Test -or $Desktop -or $Demo -or $ChecksOnly -or $Soak) {
   $checks = @((Get-ChildItem -LiteralPath 'tests' -Filter '*.cs' -File).FullName)
   & $csc @refs /target:exe /out:build\Checks.exe /main:MouseFeat.Checks @source @checks
@@ -34,9 +70,17 @@ if ($Test -or $Desktop -or $Demo -or $ChecksOnly -or $Soak) {
 }
 if (!$ChecksOnly) {
   if (Test-Path 'src\app.ico') { $refs += '/win32icon:src\app.ico' }
-  & $csc @refs /target:winexe /out:dist\MouseFeat.exe /main:MouseFeat.Program @source
+  & $csc @refs /target:winexe /out:dist\MouseFeat.Studio.exe /main:MouseFeat.Program @source
   if ($LASTEXITCODE -ne 0) { throw 'MouseFeat build failed' }
-  Get-Item 'dist\MouseFeat.exe' | Select-Object FullName,Length
+  Invoke-MouseFeatCargo build --release --locked --manifest-path native/Cargo.toml --target-dir $target
+  & $csc /nologo /target:exe /out:build\StampNative.exe tools\StampNative.cs
+  if ($LASTEXITCODE -ne 0) { throw 'Could not build resource tool' }
+  Copy-Item -LiteralPath "$target\release\mousefeat.exe" -Destination 'dist\MouseFeat.exe' -Force
+  & '.\build\StampNative.exe' dist\MouseFeat.Studio.exe dist\MouseFeat.exe
+  if ($LASTEXITCODE -ne 0) { throw 'Native resource copy failed' }
+  New-Item -ItemType Directory -Path 'dist\templates' -Force | Out-Null
+  Copy-Item -LiteralPath 'templates\creator.html' -Destination 'dist\templates\creator.html' -Force
+  Get-Item 'dist\MouseFeat.exe','dist\MouseFeat.Studio.exe' | Select-Object FullName,Length
   if ($Package) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -46,7 +90,8 @@ if (!$ChecksOnly) {
       $zip = [System.IO.Compression.ZipArchive]::new($file,[System.IO.Compression.ZipArchiveMode]::Create)
       try {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $PSScriptRoot 'dist\MouseFeat.exe'),'MouseFeat.exe')
-        $items = @(Get-Item -LiteralPath README.md,LICENSE) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse)
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $PSScriptRoot 'dist\MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
+        $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse)
         foreach($item in $items) {
           $name = $item.FullName.Substring($PSScriptRoot.Length+1).Replace('\','/')
           [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$name)

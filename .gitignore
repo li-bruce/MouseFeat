@@ -1,5 +1,7 @@
 /build/
 /dist/
+/native/target/
+/debug.log
 .vs/
 *.user
 *.suo

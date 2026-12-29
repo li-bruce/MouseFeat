@@ -23,7 +23,7 @@ namespace MouseFeat
     {
         public string Selected = "墨团";
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
-        public bool Outline = true, Gestures = true;
+        public bool Outline = true, Gestures = true, Economy = true;
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }
@@ -158,6 +158,7 @@ namespace MouseFeat
                 if (map.ContainsKey("Sleep")) value.Sleep = Field<int>(map, "Sleep");
                 if (map.ContainsKey("Outline")) value.Outline = Field<bool>(map, "Outline");
                 if (map.ContainsKey("Gestures")) value.Gestures = Field<bool>(map, "Gestures");
+                if (map.ContainsKey("Economy")) value.Economy = Field<bool>(map, "Economy");
                 Validate(value);
                 return value;
             }

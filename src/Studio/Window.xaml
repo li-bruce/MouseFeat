@@ -94,7 +94,8 @@
           <TextBlock Text="桌宠工坊" Foreground="#60736E" Margin="14,4,0,0" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-          <Button Name="Guide" Content="制作指南" Style="{StaticResource Flat}" Margin="0,0,6,0"/>
+          <Button Name="Guide" Content="动画制作指南" ToolTip="选择动物和动作，查看关键帧、AI 提示词并下载分格模板" Style="{StaticResource Flat}" Margin="0,0,6,0"/>
+          <Button Name="Kit" Content="导出模板" ToolTip="保存离线指南、空白模板和蓝羽示例" Style="{StaticResource Flat}" Margin="0,0,6,0"/>
           <Button Name="ImportButton" ToolTip="支持动画 ZIP、宠物 JSON、透明 PNG 和动画目录中的 pet.json">
             <StackPanel Orientation="Horizontal">
               <Path Stroke="#203332" StrokeThickness="1.5" StrokeLineJoin="Round" Margin="0,3,7,0" Data="M 7,0 L 7,10 M 3,6 L 7,10 11,6 M 1,10 L 1,14 13,14 13,10"/>
@@ -150,9 +151,10 @@
               <StackPanel>
                 <CheckBox Name="Outline" Content="浅色描边"/>
                 <CheckBox Name="Gestures" Content="响应点击、拖动、滚轮和摇晃"/>
+                <CheckBox Name="Economy" Content="熟睡后暂停绘制" ToolTip="保留睡姿，移动鼠标立即唤醒。取消勾选可持续播放睡眠动画。"/>
               </StackPanel>
             </Border>
-            <TextBlock Foreground="#60736E" FontSize="12" Margin="0,10,0,0" Text="始终保留系统指针，自动避开鼠标落点。"/>
+            <TextBlock Foreground="#60736E" FontSize="12" Margin="0,4,0,0" Text="始终保留系统指针，自动避开鼠标落点。"/>
           </StackPanel>
           <StackPanel Name="Skin" Margin="0,61,0,51" Visibility="Collapsed">
             <TextBlock FontSize="13" Text="桌宠名字" Margin="0,0,0,6"/>

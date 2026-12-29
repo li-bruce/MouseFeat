@@ -42,6 +42,7 @@ namespace MouseFeat
                 folder.Name="测试鸟";
                 Checks.Require(Clips.Check(Import.RenamedZip(folder))=="测试鸟","renamed pack");
                 string kit=Import.ExportKit(tmp);
+                Checks.Require(File.Exists(Path.Combine(kit,"templates/creator.html")),"offline creator missing");
                 Checks.Require(File.Exists(Path.Combine(kit,"templates/128px/pet.json")) && File.Exists(Path.Combine(kit,"docs/ANIMATION.md")),"kit missing");
                 var project=Directory.CreateDirectory(Path.Combine(tmp,"new animation")).FullName;
                 File.Copy(Path.Combine(kit,"templates/128px/pet.json"),Path.Combine(project,"pet.json"));
@@ -70,10 +71,15 @@ namespace MouseFeat
                     var actions=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
                     Checks.Require(cards.Children.Count==4 && actions.Children.Count==8,"control counts");
                     if(render){studio.TestFrame(); Capture(studio,"studio");}
+                    var economy=studio.Get<CheckBox>("Economy");
+                    Checks.Require(economy.IsChecked==true,"economy default");
+                    economy.IsChecked=false;
+                    economy.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                     Click(studio.Get<Button>("SkinTab"));
                     ((ComboBox)((DockPanel)studio.Get<StackPanel>("Parts").Children[0]).Children[1]).SelectedIndex=1;
                     if(render){studio.TestFrame(); Capture(studio,"editor");}
                     studio.Apply();
+                    Checks.Require(!Packs.LoadOptions().Economy,"economy saved");
                     Checks.Require(active=="墨团 2" && Packs.Custom()[0].Ears=="round","save edited pet");
                     studio.Open(Path.Combine(kit,"蓝羽.zip"));
                     for(int i=0;i<8;i++)

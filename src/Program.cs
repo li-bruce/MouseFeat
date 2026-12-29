@@ -9,7 +9,7 @@ using Forms=System.Windows.Forms;
 
 [assembly: AssemblyTitle("MouseFeat")]
 [assembly: AssemblyDescription("桌宠工坊")]
-[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 
 namespace MouseFeat
 {
@@ -19,6 +19,18 @@ namespace MouseFeat
         {
             try
             {
+                long parent;
+                if(args.Length==2 && args[0]=="--editor" && long.TryParse(args[1],out parent))
+                {
+                    EditorHost.Run(new IntPtr(parent));
+                    return;
+                }
+                var resident=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"MouseFeat.exe");
+                if(File.Exists(resident) && !String.Equals(Assembly.GetExecutingAssembly().Location,resident,StringComparison.OrdinalIgnoreCase))
+                {
+                    System.Diagnostics.Process.Start(resident);
+                    return;
+                }
                 bool first;
                 using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\MouseFeat.Open.1",out first))
                 {

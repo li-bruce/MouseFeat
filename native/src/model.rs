@@ -1,0 +1,89 @@
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pose {
+    pub x: f64,
+    pub y: f64,
+    pub face: f64,
+    pub spine: f64,
+    pub tail: f64,
+    pub time: f64,
+    pub step: f64,
+    pub run: f64,
+    pub nap: f64,
+    pub blink: f64,
+    pub hit: f64,
+    pub grip: f64,
+    pub roll: f64,
+    pub tuck: f64,
+    pub dizzy: f64,
+    pub paw: i32,
+    pub event: i32,
+    pub speed: f64,
+    pub lift: f64,
+    pub squash: f64,
+    pub lean: f64,
+    pub pass_age: f64,
+    pub cue: Option<&'static str>,
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bounds {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Options {
+    pub selected: String,
+    pub size: i32,
+    pub distance: i32,
+    pub response: i32,
+    pub sleep: i32,
+    pub outline: bool,
+    pub gestures: bool,
+    pub economy: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            selected: "墨团".into(),
+            size: 100,
+            distance: 12,
+            response: 70,
+            sleep: 12,
+            outline: true,
+            gestures: true,
+            economy: true,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct Pet {
+    pub version: i32,
+    pub name: String,
+    pub body: String,
+    pub belly: String,
+    pub inner: String,
+    pub iris: String,
+    pub ears: String,
+    pub tail: String,
+    pub mark: String,
+    #[serde(default = "one")]
+    pub bulk: f32,
+    #[serde(default = "one")]
+    pub tail_length: f32,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub animation: Option<String>,
+}
+fn one() -> f32 {
+    1.0
+}

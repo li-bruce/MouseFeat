@@ -1,0 +1,19 @@
+#![windows_subsystem = "windows"]
+mod art;
+mod desktop;
+mod media;
+mod model;
+mod motion;
+mod scene;
+
+fn main() {
+    let tray = std::env::args_os().any(|a| a == "--tray");
+    let probe =
+        std::env::args_os().any(|a| a == "--probe") && std::env::var_os("MOUSEFEAT_DATA").is_some();
+    if let Err(err) = desktop::run(tray, probe) {
+        if !probe {
+            desktop::warn(&err)
+        }
+        std::process::exit(1)
+    }
+}

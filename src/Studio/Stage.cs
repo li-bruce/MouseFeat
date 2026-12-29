@@ -11,7 +11,7 @@ using Rectangle=System.Drawing.Rectangle;
 
 namespace MouseFeat
 {
-    // The studio uses the same painters as the transparent window, at a larger scale.
+    // The editor has its own enlarged GDI+ preview. The resident runs independently.
     internal sealed class Stage : IDisposable
     {
         readonly Image host;
@@ -23,7 +23,8 @@ namespace MouseFeat
         CursorGuard guard=new CursorGuard();
         double last, begin;
         int clicked, wheel, action;
-        bool live;
+        bool live, redraw=true, lastOutline;
+        int lastSize;
         public bool Frozen { get; private set; }
         int frameNumber;
         public string Counter
@@ -47,6 +48,7 @@ namespace MouseFeat
             var fresh=new Artwork(value);
             if(art!=null) art.Dispose();
             pet=value; art=fresh;
+            redraw=true;
         }
         public void Play(int index)
         {
@@ -55,6 +57,7 @@ namespace MouseFeat
         }
         public void Seek(int step)
         {
+            redraw=true;
             live=false;
             if(step==0 && Frozen)
             {
@@ -67,7 +70,9 @@ namespace MouseFeat
         public void Render(Options opt,bool force=false)
         {
             double now=clock.Elapsed.TotalSeconds, elapsed=now-last;
-            if(!force && elapsed<.012) return;
+            if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline &&
+                (Frozen || elapsed<(live || art.Player!=null || (action!=0 && action!=7) ? .015 : .031))) return;
+            redraw=false; lastSize=opt.Size; lastOutline=opt.Outline;
             last=now;
             double time=now-begin;
             float scale=5.4f*(float)Math.Sqrt(opt.Size/100f);

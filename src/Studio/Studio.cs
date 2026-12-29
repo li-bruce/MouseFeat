@@ -68,6 +68,7 @@ namespace MouseFeat
             Btn("Pause").Click+=(s,e)=>pause();
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             Btn("Guide").Click+=(s,e)=>Try(Guide);
+            Btn("Kit").Click+=(s,e)=>Try(ExportKit);
             Btn("Reset").Click+=(s,e)=>{
                 if(editing) Choose(baseline,imported);
                 else {options=new Options{Selected=committed.Selected}; Sync(); Note("已恢复跟随默认值，应用后生效。");}
@@ -94,6 +95,9 @@ namespace MouseFeat
             SliderRow(sliders,"跟随响应",0,100,"%",()=>options.Response,v=>options.Response=v,false);
             SliderRow(sliders,"静止后入睡",3,120," 秒",()=>options.Sleep,v=>options.Sleep=v,false);
             var outline=Get<CheckBox>("Outline"); var gestures=Get<CheckBox>("Gestures");
+            var economy=Get<CheckBox>("Economy");
+            economy.Click+=(s,e)=>options.Economy=economy.IsChecked==true;
+            refresh.Add(()=>economy.IsChecked=options.Economy);
             outline.Click+=(s,e)=>options.Outline=outline.IsChecked==true;
             gestures.Click+=(s,e)=>options.Gestures=gestures.IsChecked==true;
             refresh.Add(()=>{outline.IsChecked=options.Outline;gestures.IsChecked=options.Gestures;});
@@ -118,7 +122,7 @@ namespace MouseFeat
             DockPanel.SetDock(value,Dock.Right); row.Children.Add(value);
             row.Children.Add(new TextBlock{Text=title});
             panel.Children.Add(row);
-            var slider=new Slider{Minimum=lo,Maximum=hi,Margin=new Thickness(0,0,0,skin?5:13)};
+            var slider=new Slider{Minimum=lo,Maximum=hi,Margin=new Thickness(0,0,0,skin?5:8)};
             System.Windows.Automation.AutomationProperties.SetName(slider,title);
             panel.Children.Add(slider);
             slider.ValueChanged+=(s,e)=>{
@@ -264,7 +268,7 @@ namespace MouseFeat
             }
             if(media)
                 details.Children.Add(new TextBlock{Margin=new Thickness(0,7,0,0),TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Color("#60736E"),
-                    Text=Sprite(pet)?"选择左侧动作，可逐帧检查循环接缝。":"单张图片支持跟随、弹动和旋转。要单独绘制走路、飞行或睡觉，请从制作指南导出动画模板。"});
+                    Text=Sprite(pet)?"选择左侧动作，可逐帧检查循环接缝。":"单张图片支持跟随、弹动和旋转。要单独绘制走路、飞行或睡觉，请打开动画制作指南。"});
             Sync(); Play(0); Cards(); UpdateButton();
         }
         public void Open(string path)
@@ -310,6 +314,18 @@ namespace MouseFeat
             Note("已导出 "+Path.GetFileName(dialog.FileName));
         }
         void Guide()
+        {
+            var path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"templates","creator.html");
+            if(!File.Exists(path))
+            {
+                var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MouseFeat","Guide");
+                Directory.CreateDirectory(dir);
+                path=Path.Combine(dir,"creator.html");
+                File.WriteAllBytes(path,Import.Resource("kit/templates/creator.html"));
+            }
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});
+        }
+        void ExportKit()
         {
             var result=MessageBox.Show(win,"1   画在 128 × 128 透明画布上，保持每帧中心点一致。\n\n2   每个动作可以用一行 PNG 帧条，或一个放有 0001.png、0002.png 等图片的目录。先做 idle 待机和 walk 移动即可。\n\n3   把包含 pet.json 的文件夹拖进窗口，逐个试播，再保存。\n\n要导出空白模板、分格参考线、AI 提示词和蓝羽示例吗？","制作自己的动画",MessageBoxButton.YesNo,MessageBoxImage.Information);
             if(result!=MessageBoxResult.Yes)return;
