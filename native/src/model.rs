@@ -40,6 +40,13 @@ pub struct Bounds {
 #[serde(default, rename_all = "PascalCase")]
 pub struct Options {
     pub selected: String,
+    pub scene: String,
+    // Studio owns the display name. Runtime behavior depends only on scene.
+    #[allow(dead_code)]
+    pub scene_name: String,
+    pub scene_pointer: String,
+    pub scene_response: i32,
+    pub scene_distance: i32,
     pub size: i32,
     pub distance: i32,
     pub response: i32,
@@ -52,6 +59,11 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             selected: "墨团".into(),
+            scene: String::new(),
+            scene_name: String::new(),
+            scene_pointer: String::new(),
+            scene_response: -1,
+            scene_distance: -1,
             size: 100,
             distance: 12,
             response: 70,

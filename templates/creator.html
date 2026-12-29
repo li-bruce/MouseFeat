@@ -68,6 +68,7 @@ main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:25px;
 .filmTitle h3{font-size:16px}
 .filmTitle button{font-size:13px;padding:3px 5px}
 .filmTitle .row{gap:7px}
+#beats{margin:0 0 8px;color:var(--dim);font-size:13px}
 .film.expanded{grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
 .film.expanded button{padding:5px 4px 7px;line-height:1.3;font-size:12px}
 .film.expanded canvas{width:min(100%,88px)}
@@ -226,6 +227,7 @@ td code{overflow-wrap:anywhere}
         <button id="expand" class="text" aria-controls="film" aria-expanded="true">收起帧图</button>
       </div>
     </div>
+    <p id="beats" hidden></p>
     <div class="film expanded" id="film" aria-labelledby="filmName"></div>
     <div class="frameNote">
       <div class="spread wrap"><strong id="phase"></strong><code id="path"></code></div>
@@ -249,7 +251,7 @@ td code{overflow-wrap:anywhere}
 <section class="plan" aria-labelledby="planTitle">
   <div class="heading">
     <div><h2 id="planTitle">动画帧规划</h2><p class="dim" id="estimate"></p></div>
-    <div id="presets" class="seg" aria-label="整体帧数和帧率预设"><button data-preset="0">轻量</button><button data-preset="1" aria-pressed="true">标准</button><button data-preset="2">细腻</button></div>
+    <div id="presets" class="seg" aria-label="整体帧数和帧率预设"><button data-preset="0">轻量</button><button data-preset="1">基础</button><button data-preset="2" aria-pressed="true">标准</button><button data-preset="3">细腻</button></div>
   </div>
   <div id="timings" class="timings"></div>
   <div class="tip" id="timingTip"></div>
@@ -273,7 +275,7 @@ td code{overflow-wrap:anywhere}
     <li>自己绘制时，点「导出制作模板」并解压。先画 <code>idle</code>，接着做 <code>walk</code>、<code>click</code>。只有 <code>idle</code> 必需，缺少冲刺或拖动会优先沿用移动，其他动作沿用待机。</li>
     <li>每格 128 × 128，中心锚点 (64, 64)，四周留 8 像素。使用洋葱皮叠看前后帧，检查尺寸、眼距和受力点。AI 出图后手动校正画布、透明背景和锚点。不要让软件自动裁边。</li>
     <li>将画好的单帧按清单放进 <code>project/idle/0001.png</code> 等位置，或将填好的横条存为 <code>project/idle.png</code>。同一动作只选一种来源，空白帧条和参考线请留在项目外。把 <code>project</code> 文件夹拖进工坊即可试播。</li>
-    <li>动作卡顿时先检查节拍和循环接缝。提升流畅度要补画中间帧，再按比例提高 FPS。单独调高 FPS 只会加快原动作。鼠标侧跳由桌宠程序控制，无需额外绘制。</li>
+    <li>素材 FPS 控制换画速度，屏幕刷新率决定每秒能显示多少次。移动的「基础」12 帧 / 16 FPS 和「标准」24 帧 / 32 FPS 都是 0.75 秒一轮。补画中间帧后再按比例提高 FPS。鼠标侧跳由桌宠程序控制。</li>
   </ol>
   <p class="dim" style="margin-top:13px">此工具离线运行，不会调用 AI 服务。页面关闭后不保留输入，请先下载需要的文件。</p>
 </footer>
@@ -304,9 +306,10 @@ const bodies={
 const presets=[
  [[4,4],[6,8],[4,10],[4,14],[3,6],[8,16],[6,6],[4,3]],
  actions.map(a=>[a.n,a.fps]),
+ actions.map(a=>['walk','run'].includes(a.key)?[a.n*2,a.fps*2]:[a.n,a.fps]),
  actions.map(a=>[a.n*2,a.fps*2])
 ];
-let timing=presets[1].map(a=>a.slice()),idx=1,pos=0,kind='cat',mode='frame',timer=0,toast=0;
+let timing=presets[2].map(a=>a.slice()),idx=1,pos=0,kind='cat',mode='frame',timer=0,toast=0;
 const act=()=>actions[idx], count=()=>timing[idx][0], rate=()=>timing[idx][1], pet=()=>bodies[kind];
 const filePath=(k,i)=>actions[k].key+'/'+pad(i+1,4)+'.png';
 const presetName=()=> $('name').value.trim()||pet()[0];
@@ -321,15 +324,18 @@ function validateName(){
  return field.reportValidity();
 }
 // The pose, foot markers and prompt all use these coordinates. During support
-// the planted foot recedes linearly. The returning foot travels in an arc.
+// the planted foot recedes linearly. A Hermite arc preserves that velocity
+// at toe-off and touchdown. Squared sine also lands with zero vertical speed.
 function stepCat(t,run,near,fore){
- const stride=run?13:10;
- const phase=run?t+(fore?0:Math.PI)+(near?0:.42):t+(near===fore?0:Math.PI);
+ const stride=run?16:10;
+ const phase=run?t+(fore?0:Math.PI)+(near?0:.42):t+(near===fore?0:Math.PI)+(fore?0:.26);
  const u=(phase/TAU%1+1)%1, support=run?.32:.5;
  const swing=u>support?(u-support)/(1-support):0;
- const shift=swing?-Math.cos(Math.PI*swing):1-2*u/support;
- const lift=Math.sin(Math.PI*swing)*(run?13:11);
- return {x:(fore?75:44)+(near?0:4)+stride*shift,y:(near?100:97)-lift,lift};
+ const slope=-2*(1-support)/support;
+ const shift=swing?-1+slope*swing+(2-slope)*swing*swing*(3-2*swing):1-2*u/support;
+ const lift=Math.sin(Math.PI*swing)**2*(run?12:11);
+ const base=run?(fore?79:40):(fore?75:44);
+ return {x:base+(near?0:4)+stride*shift,y:(near?100:97)-lift,lift,phase};
 }
 function describe(k,i){
  const a=actions[k],[n]=timing[k], t=i/n, u=n===1?0:i/(n-1);
@@ -372,11 +378,11 @@ function describe(k,i){
    tilt=run?7:2;
    if(kind==='cat'){
      tilt=0;
-     if(run)y=3.2*Math.cos(phase*2-.25);
+     if(run)y=3.2*Math.sin(phase*2+.15);
      const paw=stepCat(phase,run,true,true),far=stepCat(phase,run,false,true);
      const rise=y>=-.0001?'下沉 '+round(Math.abs(y)):'上移 '+round(Math.abs(y));
-     name=run?pick(['前爪落地','前身承重','蹬开地面','收拢腾空','后爪落地','后腿发力','前爪探出','伸展腾空']):pick(['近爪着地','承重下沉','后爪抬起','双爪交错','重心抬高','远爪前伸','远爪着地','承重下沉','前爪抬起','双爪交错','重心抬高','近爪前伸']);
-     text='近侧前爪中心 ('+round(paw.x)+', '+round(paw.y)+')，'+(paw.lift>.01?'抬起 '+round(paw.lift)+' px':'爪底贴住 y = 106')+'。远侧前爪'+(far.lift>.01?'抬起 '+round(far.lift)+' px':'贴地')+'。'+(run?'':'对角两爪同步。')+'胸口'+(Math.abs(y)<.01?'回到中线':rise+' px')+'，尾尖晚一拍。';
+     name=run?pick(['前爪落地','屈腕缓冲','前身承重','后腿前收','前爪蹬地','弓背收腹','收拢腾空','后腿探地','后爪落地','屈膝缓冲','后腿发力','前爪前摆','后爪蹬地','背部舒展','伸展腾空','前爪探地']):pick(['近爪着地','肩部缓冲','承重下沉','胸口最低','后爪抬起','抬腕前摆','双爪交错','前肩提起','重心抬高','胸口最高','远爪前伸','远爪探地','远爪着地','肩部缓冲','承重下沉','胸口最低','前爪抬起','抬腕前摆','双爪交错','前肩提起','重心抬高','胸口最高','近爪前伸','近爪探地']);
+     text='近侧前爪中心 ('+round(paw.x)+', '+round(paw.y)+')，'+(paw.lift>.01?'抬起 '+round(paw.lift)+' px':'爪底贴住 y = 106')+'。远侧前爪'+(far.lift>.01?'抬起 '+round(far.lift)+' px':'贴地')+'。'+(run?'':'对角后爪略早着地。')+'胸口'+(Math.abs(y)<.01?'回到中线':rise+' px')+'，尾尖晚一拍。';
    } else if(kind==='bird'){
      name=pick(['上举','向下划','展开','下拍','下拍最低点','收翼','上抬','再展翼']);
      text='翅膀相对水平角度 '+round(-Math.cos(phase)*(run?48:38))+'°，正值向下。翼根位置不变，翼尖略慢于翼根。';
@@ -395,19 +401,19 @@ function describe(k,i){
  if(n===1){name='单帧姿态';text+=' 只有一个姿态，画面不会连续变化。';}
  return {name,text,phase,y,tilt,hit,stretch,roll,pulse,run:k===2,move:k===1||k===2,sleep:k===7,drag:k===4,dizzy:k===6};
 }
-function guidelines(g,n,front=true){
+function guidelines(g,n,k=idx,first=pos){
  g.save();g.font='bold 10px Segoe UI, sans-serif';g.lineWidth=1;
  for(let i=0;i<n;i++){
    g.save();g.translate(i*128+.5,.5);
    g.strokeStyle='#23574e75';g.strokeRect(0,0,127,127);
    g.setLineDash([3,3]);g.strokeStyle='#15695399';g.strokeRect(8,8,111,111);
    if(kind==='cat'||kind==='bot'){g.strokeStyle='#d97c20';g.beginPath();g.moveTo(0,106);g.lineTo(127,106);g.stroke()}
-   if(kind==='cat'&&(idx===1||idx===2)&&front){
-     const run=idx===2;
+   if(kind==='cat'&&(k===1||k===2)){
+     const run=k===2;
      g.beginPath();
      for(let j=0;j<=42;j++){const paw=stepCat(TAU*j/42,run,true,true);g.lineTo(paw.x,paw.y)}
      g.strokeStyle='#EB7C25';g.stroke();
-     const paw=stepCat(TAU*(n===1?pos:i)/count(),run,true,true);
+     const paw=stepCat(TAU*(first+i)/timing[k][0],run,true,true);
      g.beginPath();g.arc(paw.x,paw.y,2.5,0,TAU);g.fillStyle='#ff942e';g.fill();g.strokeStyle='#fff';g.stroke();
    }
    g.setLineDash([]);g.strokeStyle='#dc4e51';g.beginPath();g.moveTo(58,64);g.lineTo(70,64);g.moveTo(64,58);g.lineTo(64,70);g.stroke();
@@ -447,48 +453,85 @@ function draw(g,k,i){
  if(kind==='cat'){
    const ink='#171724',fur='#30303e',shade='#20202d',rim='#fffef8';
    const tucked=sleep||k===5;
-   const bodyY=69+y+(sleep?10:0),facialY=bodyY-14+(run?4:0)+(sleep?12:0);
+   const bodyY=69+y+(sleep?10:0);
+   const bound=run?Math.cos(t):0;
+   const hipX=41-4*bound,hipY=move?69+Math.sin(2*t-.9)*(run?3:1.6):bodyY;
+   const shoulderX=73+2*bound,shoulderY=bodyY;
+   const arch=(hipY+shoulderY)/2-22+bound*4;
+   const facialY=move?55+(run?1.5:0)+(run?2.3:1.2)*Math.sin(t*2-.36):bodyY-14+(sleep?12:0);
+   const headX=move?(run?2:1)*Math.cos(t-.22):0;
    const coat=(top,bottom)=>{
      const gradient=g.createLinearGradient(0,top,0,bottom);
      gradient.addColorStop(0,'#474653');gradient.addColorStop(1,'#242431');return gradient;
    };
-   const tuckTail=Math.max(0,-p.tilt)*.45;
-   const tailTip=30+lag*(move?8.5:4)+y;
+   // A travelling bend links the pelvis, base of the tail and tip.
+   const tuckTail=Math.max(0,-p.tilt)*.45+(run?2.5:0);
+   const tailPhase=k===3||dizzy?TAU*i/Math.max(1,timing[k][0]-1):t;
+   const tailLag=Math.sin(tailPhase-.58);
+   const tailTip=30+Math.sin(tailPhase-1.12)*(move?7:4)+y*.4+(run?11:0);
+   const tailX=33+tailLag*6+tuckTail-(run?3:0);
    const tail=tucked?'M40 77C15 61 9 92 28 95Q35 98 48 94':
-     'M40 '+(bodyY+3)+'C'+(11+tuckTail)+' '+(bodyY-6)+' '+(15+tuckTail)+' '+(tailTip-2)+' '+(34+lag*6+tuckTail)+' '+tailTip;
-   line(tail,rim,18);line(tail,ink,14);line(tail,fur,10);
-   if(!tucked)line('M'+(20+tuckTail*.7)+' '+(tailTip+20)+'q-2 -8 3 -15','#696876',1.5);
-   const limb=(near,fore)=>{
-     const x=fore?75:44;
-     const paw=move?stepCat(t,run,near,fore):{x:x+(near?0:6),y:near?100:97,lift:0};
+     `M${hipX} ${hipY+3} C${12+tuckTail} ${hipY-2+3*Math.sin(tailPhase)} ${13+tuckTail} ${tailTip+10+6*tailLag} ${tailX} ${tailTip}`;
+   const trunk=`M${hipX-15} ${hipY}
+     C${hipX-15} ${hipY-17} 42 ${arch} 56 ${arch}
+     S${shoulderX+15} ${shoulderY-19} ${shoulderX+15} ${shoulderY}
+     C${shoulderX+15} ${shoulderY+15} 73 ${shoulderY+18} 58 ${bodyY+17+bound*3}
+     S${hipX-15} ${hipY+17} ${hipX-15} ${hipY} Z`;
+   function leg(near,fore){
+     const paw=move?stepCat(t,run,near,fore):{x:(fore?75:44)+(near?0:5),y:near?100:97,lift:0,phase:0};
      const batting=near&&fore&&(k===3||drag);
-     if(batting){
-       const amount=Math.min(1,Math.max(0,reach/10));
-       paw.x+=reach+15*amount;paw.y-=amount*21;
-     }
+     const amount=batting?Math.min(1,Math.max(0,reach/10)):0;
+     if(batting){paw.x+=reach+15*amount;paw.y-=amount*21}
      if(tucked){paw.x+=fore?-4:3;paw.y=95}
-     const elbowX=x+(fore?-4:5)+(near?0:4),bend=bodyY+12-paw.lift*.55;
-     const d='M'+(x+(near?0:4))+' '+(bodyY+1)+'Q'+elbowX+' '+bend+' '+(paw.x-2)+' '+(paw.y-2);
-     line(d,ink,15);line(d,near?fur:shade,11);
-     oval(paw.x,paw.y,7.4,5.3,near?'#363646':shade,ink,1.7);
-     if(near)line('M'+(paw.x+3)+' '+(paw.y+3)+'l-.4 1.5','#888595',1);
-     if(batting&&reach>4){
-       oval(paw.x,paw.y+1,3.4,2.1,'#f695a4',null);
-       for(let j=-1;j<=1;j++)oval(paw.x+j*3,paw.y-2.1,1,1,'#f695a4',null);
-     }
-   };
-   limb(false,false);limb(false,true);
-   oval(55,bodyY,run?32:29,20,coat(bodyY-20,bodyY+19),ink,2.2);
-   limb(true,false);limb(true,true);
-   oval(55,bodyY-2,run?30:27,17,coat(bodyY-20,bodyY+19),null);
-   line('M32 '+(bodyY-10)+'q5 -6 14 -6','#9d9ca3',1.8);
-   oval(74,bodyY+5,18,10,'#56bea0',ink,1.9);
-   oval(83,bodyY+15,4.3,4.4,'#ffc04d','#e59633',1);
-   oval(83,bodyY+16,1,1,ink,null);
-   g.save();g.translate(0,facialY-55);
-   if(move){g.translate(82,55);g.rotate(Math.sin(t*2-.4)*.035);g.translate(-82,-55)}
+     const x=paw.x,y=paw.y;
+     const rootX=(fore?shoulderX:hipX)+(near?0:4)+(move?Math.cos(paw.phase)*2:0);
+     const rootY=fore?shoulderY:hipY;
+     const width=fore?10:13;
+     const bendX=rootX+(x-rootX)*.35+(fore?-4:5)-(fore?paw.lift*.3:0);
+     const bendY=rootY+(y-rootY)*.51;
+     const wrist=x-2-amount*4-(fore?0:2);
+     const wristY=y-6+amount*8;
+     // Both sides of each leg taper into its paw with a flat contact patch.
+     const d=`M${rootX-width} ${rootY}
+       C${rootX-width} ${rootY+13} ${bendX-6} ${bendY-1} ${wrist-4} ${wristY}
+       Q${x-8} ${y+5} ${x-3} ${y+5} H${x+4}
+       C${x+10} ${y+5} ${x+8} ${y-3} ${x+3} ${y-4}
+       C${wrist+4} ${wristY-2} ${bendX+8} ${bendY+3} ${rootX+width} ${rootY}
+       Q${rootX} ${rootY-13} ${rootX-width} ${rootY} Z`;
+     return {d,x,y,pad:batting&&reach>4};
+   }
+   const far=[leg(false,false),leg(false,true)],near=[leg(true,false),leg(true,true)];
    const head='M54 51Q50 43 53 28Q55 24 70 35Q82 31 94 36Q106 25 108 30Q111 43 108 52Q116 79 82 80Q48 79 54 51Z';
-   path(head,coat(30,81),rim,6);path(head,coat(30,81),ink,2.1);
+   function face(){
+     g.translate(headX,facialY-55);
+     if(move){g.translate(82,55);g.rotate(Math.sin(t*2-.4)*.035);g.translate(-82,-55)}
+   }
+   // Lay down exterior strokes before filling the connected silhouette.
+   // A single continuous coat keeps shoulder, flank and paws free of seams.
+   const figure=[trunk,...near.map(l=>l.d)],bodyColor=coat(arch,105);
+   g.save();face();line(head,rim,6);g.restore();
+   line(tail,rim,18);
+   for(const d of [...figure,...far.map(l=>l.d)])line(d,rim,6);
+   line(tail,ink,14);line(tail,fur,10);
+   if(!tucked)line(`M${tailX-1} ${tailTip-1} q-5 2 -8 7`,'#696876',1.5);
+   for(const l of far)path(l.d,shade,ink,2);
+   for(const d of figure)line(d,ink,2);
+   for(const d of figure)path(d,bodyColor,null);
+   for(const l of near){
+     const {x,y}=l;
+     line(`M${x+4} ${y+2}l-.4 2`,'#888595',1);
+     if(l.pad){
+       oval(x,y+1,3.4,2.1,'#f695a4',null);
+       for(let j=-1;j<=1;j++)oval(x+j*3,y-2.1,1,1,'#f695a4',null);
+     }
+   }
+   line(`M${hipX-8} ${hipY-11} Q${hipX-4} ${arch+6} 46 ${arch+5}`,'#9d9ca3',1.8);
+   const bellY=facialY+29+(move?.8*Math.sin(t*2-1):0);
+   oval(74+headX,facialY+19,18,10,'#56bea0',ink,1.9);
+   oval(83+headX,bellY,4.3,4.4,'#ffc04d','#e59633',1);
+   oval(83+headX,bellY+1,1,1,ink,null);
+   g.save();face();
+   path(head,coat(30,81),ink,2.1);
    path('M57 32Q62 33 66 37Q60 39 57 44ZM105 33Q100 34 97 39Q102 41 105 46Z','#ef8e9b',null);
    line('M63 44Q69 39 79 39','#aaa9b3',1.6);
    if(sleep||dizzy){
@@ -565,7 +608,8 @@ function prompt(type,k=idx,i=pos){
  const a=actions[k], [n,fps]=timing[k];
  const model='原创桌宠「'+presetName()+'」。'+desc()+'\n';
  const layout='固定朝右的侧视机位，坐标原点在画布左上，静止时'+pet()[2]+'对齐 (64,64)，四边至少留 8 px。透明 RGBA PNG，单帧 128 × 128，左上柔光，深色清晰轮廓。不要背景、地面、投影、棋盘格、网格、文字、水印或残影。';
- const consistency='严格参照附上的角色定稿与上一关键帧，保持主体大小、眼距、肢体数量、线宽、色值和光源。原地表演，保留整张画布，物体整体不横移。';
+ const contour=kind==='cat'&&(k===1||k===2)?'肩胛与髋部交错起伏，顺着背线画到腿根，再收细到爪腕。近侧腿和身体连成完整剪影，远侧腿压暗。爪底落地时压平，离地时沿弧线带回。':'';
+ const consistency='严格参照附上的角色定稿与上一关键帧，保持主体大小、眼距、肢体数量、线宽、色值和光源。原地表演，保留整张画布，物体整体不横移。'+contour;
  const link=a.loop?'末帧自然接回首帧，末尾不重复首帧。':'单次反应，结束时便于衔接待机或移动。';
  const role='绘制一张原始姿态定稿，放松、睁眼、所有关键部位清晰可见，缩小到 48 px 仍能辨认。只画同一个完整角色。';
  if(type==='model')return model+role+'\n'+layout;
@@ -614,13 +658,16 @@ function syncAction(){
  $('hint').textContent=(a.loop?'循环':'单次')+'　'+fps+' FPS　'+(n/fps).toFixed(2)+' 秒';
  $('track').max=n;
  $('filmName').textContent=sheetName()+' · '+n+' 帧';
+ const beats=kind==='cat'&&idx===1&&n%4===0?[0,n/4,n/2,3*n/4]:[];
+ $('beats').hidden=!beats.length;
+ $('beats').textContent=beats.length?'先看 '+beats.map(i=>pad(i+1)).join('、')+' 帧，观察着地、交错、换脚和回摆。再用 0.25× 慢放检查中间姿态。':'';
  $('ghost').disabled=n===1;
  $('film').replaceChildren(); $('list').replaceChildren();
  for(let i=0;i<n;i++){
    const p=describe(idx,i), b=document.createElement('button');
    b.title=pad(i+1)+' · '+p.name+' · '+round(1000*i/fps)+' ms';
    b.setAttribute('aria-label','预览第 '+(i+1)+' 帧，'+p.name+'，'+round(1000*i/fps)+' 毫秒');
-   if(kind==='cat'&&idx===1&&(i===0||i*2===n))b.className='plant';
+   if(beats.includes(i))b.className='plant';
    const stamp=document.createElement('span');stamp.className='stamp';
    stamp.innerHTML='<b>'+pad(i+1)+'</b><small>'+round(1000*i/fps)+' ms</small>';
    const c=document.createElement('canvas');c.width=c.height=192;
@@ -643,7 +690,7 @@ function syncAction(){
  syncFrame();syncPrompt();
 }
 function stop(){
- clearTimeout(timer);timer=0;
+ cancelAnimationFrame(timer);timer=0;
  $('playFlag').setAttribute('href','#playIcon');$('play').title='播放';$('play').setAttribute('aria-label','播放');
 }
 function seek(i){
@@ -655,14 +702,14 @@ function play(){
  if(!act().loop&&pos===count()-1)seek(0);
  const start=performance.now(),first=pos, interval=1000/(rate()*Number($('speed').value));
  $('playFlag').setAttribute('href','#pauseIcon');$('play').title='暂停';$('play').setAttribute('aria-label','暂停');
- function tick(){
-   const elapsed=performance.now()-start, frames=Math.floor(elapsed/interval);
+ function tick(now){
+   const elapsed=Math.max(0,now-start), frames=Math.floor(elapsed/interval);
    if(!act().loop&&frames+first>=count()){seek(count()-1);return}
    const what=(frames+first)%count();
    if(what!==pos){pos=what;syncFrame()}
-   timer=setTimeout(tick,Math.max(1,Math.ceil((frames+1)*interval-elapsed)));
+   timer=requestAnimationFrame(tick);
  }
- tick();
+ timer=requestAnimationFrame(tick);
 }
 function choose(k){
  stop();idx=k;pos=0;syncAction();
@@ -778,7 +825,7 @@ function storyboard(){
 function sheet(k,type){
  const c=document.createElement('canvas');c.height=128;c.width=timing[k][0]*128;
  const g=c.getContext('2d');
- if(type==='guide')guidelines(g,timing[k][0],false);
+ if(type==='guide')guidelines(g,timing[k][0],k,0);
  if(type==='sample')for(let i=0;i<timing[k][0];i++){
    g.save();g.translate(i*128,0);g.beginPath();g.rect(0,0,128,128);g.clip();draw(g,k,i);g.restore();
  }

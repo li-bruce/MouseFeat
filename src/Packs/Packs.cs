@@ -21,7 +21,8 @@ namespace MouseFeat
 
     internal sealed class Options
     {
-        public string Selected = "墨团";
+        public string Selected = "墨团", Scene = "", SceneName = "", ScenePointer = "";
+        public int SceneResponse = -1, SceneDistance = -1;
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
         public bool Outline = true, Gestures = true, Economy = true;
 
@@ -72,7 +73,7 @@ namespace MouseFeat
             return name=="蓝羽" || Originals.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static void ValidateName(string name)
+        internal static void ValidateName(string name)
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 32 || name != name.Trim() ||
                 name.EndsWith(".", StringComparison.Ordinal) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
@@ -152,6 +153,14 @@ namespace MouseFeat
                 var map = ObjectMap(ReadText(OptionsPath, 4096), typeof(Options));
                 var value = new Options();
                 if (map.ContainsKey("Selected")) value.Selected = Field<string>(map, "Selected");
+                if (map.ContainsKey("Scene")) {
+                    string scene = Field<string>(map, "Scene");
+                    if(scene=="laser" || scene=="fish") value.Scene = scene;
+                }
+                if (map.ContainsKey("SceneName")) value.SceneName = Field<string>(map, "SceneName");
+                if (map.ContainsKey("ScenePointer")) value.ScenePointer = Field<string>(map, "ScenePointer");
+                if (map.ContainsKey("SceneResponse")) value.SceneResponse = Field<int>(map, "SceneResponse");
+                if (map.ContainsKey("SceneDistance")) value.SceneDistance = Field<int>(map, "SceneDistance");
                 if (map.ContainsKey("Size")) value.Size = Field<int>(map, "Size");
                 if (map.ContainsKey("Distance")) value.Distance = Field<int>(map, "Distance");
                 if (map.ContainsKey("Response")) value.Response = Field<int>(map, "Response");
@@ -177,8 +186,21 @@ namespace MouseFeat
         private static void Validate(Options value)
         {
             ValidateName(value.Selected);
-            if (value.Size < 60 || value.Size > 200 || value.Distance < 0 || value.Distance > 80 ||
-                value.Response < 0 || value.Response > 100 || value.Sleep < 3 || value.Sleep > 120)
+            ValidateSceneSettings(value);
+            if (value.Distance < 0 || value.Distance > 80 || value.Response < 0 || value.Response > 100)
+                throw new InvalidDataException("桌宠设置超出了可选范围，请检查距离和速度。");
+        }
+
+        internal static void ValidateSceneSettings(Options value)
+        {
+            if (value.SceneName != "") ValidateName(value.SceneName);
+            if (value.Scene != "" && value.Scene != "laser" && value.Scene != "fish")
+                throw new InvalidDataException("未知追逐场景。");
+            if (value.ScenePointer != "" && value.ScenePointer != "laser" &&
+                value.ScenePointer != "bait" && value.ScenePointer != "wand")
+                throw new InvalidDataException("未知场景道具。");
+            if (value.Size < 60 || value.Size > 200 || value.Sleep < 3 || value.Sleep > 120 ||
+                value.SceneDistance < -1 || value.SceneDistance > 80 || value.SceneResponse < -1 || value.SceneResponse > 100)
                 throw new InvalidDataException("桌宠设置超出了可选范围，请检查尺寸、距离、速度和休眠时间。");
         }
 
@@ -235,7 +257,7 @@ namespace MouseFeat
             return p;
         }
 
-        private static T Field<T>(IDictionary<string, object> map, string key)
+        internal static T Field<T>(IDictionary<string, object> map, string key)
         {
             object value;
             if (!map.TryGetValue(key, out value) || !(value is T))
@@ -256,7 +278,7 @@ namespace MouseFeat
             return new JavaScriptSerializer { MaxJsonLength = MaxJson, RecursionLimit = 3 };
         }
 
-        private static IDictionary<string, object> ObjectMap(string json, Type schema)
+        internal static IDictionary<string, object> ObjectMap(string json, Type schema)
         {
             // Only the two embedded media strings may be large. Reject wide or
             // nested collections before the serializer allocates their contents.
@@ -287,7 +309,7 @@ namespace MouseFeat
             return map;
         }
 
-        private static string ReadText(string path, int limit)
+        internal static string ReadText(string path, int limit)
         {
             try { return Utf8.GetString(ReadBytes(path, limit)).TrimStart('\uFEFF'); }
             catch (DecoderFallbackException ex) { throw new InvalidDataException("请将文件保存为 UTF-8。", ex); }
@@ -304,7 +326,7 @@ namespace MouseFeat
         }
 
         // Write beside the destination, then swap in one step. A failed save leaves the old file intact.
-        internal static void WriteJson(string path, object value)
+        internal static void WriteJson(string path, object value, bool overwrite = true)
         {
             string target = Path.GetFullPath(path);
             string dir = Directory.CreateDirectory(Path.GetDirectoryName(target)).FullName;
@@ -312,7 +334,7 @@ namespace MouseFeat
             try
             {
                 File.WriteAllText(temp, Serializer().Serialize(value), Utf8);
-                if (File.Exists(target)) File.Replace(temp, target, null);
+                if (overwrite && File.Exists(target)) File.Replace(temp, target, null);
                 else File.Move(temp, target);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }

@@ -21,6 +21,13 @@ fn length(x: f64, y: f64) -> f64 {
     (x * x + y * y).sqrt()
 }
 
+// A faster cat lengthens its stride before increasing cadence. The curve
+// approaches 3.5 cycles/s without a hard change from walking to running.
+#[inline]
+fn cadence(speed: f64) -> f64 {
+    3.5 * speed / length(speed, 175.0) * ease((speed - 5.0) / 16.0)
+}
+
 // The signed shortest arc. Like Math.IEEERemainder, keep the sign of an exact half-turn.
 #[inline]
 fn wrap(angle: f64) -> f64 {
@@ -51,6 +58,10 @@ pub struct Motion {
     spin_sign: f64,
     pending: f64,
     drift: f64,
+    aim_vx: f64,
+    aim_vy: f64,
+    gait_vx: f64,
+    gait_vy: f64,
     reversals: u8,
     pass_start: f64,
     pass_arc: f64,
@@ -265,8 +276,15 @@ impl Motion {
         } else {
             p.face
         };
-        if travel / dt > 100.0 * scale && dist < gap * 1.45 {
-            target = turn(target, dy.atan2(dx), 42.0, dt);
+        // Blend pointer direction over several samples. A single pixel of
+        // alternating input can otherwise flip the head at high refresh rates.
+        let blend = 1.0 - (-32.0 * dt).exp();
+        self.aim_vx += (dx / dt - self.aim_vx) * blend;
+        self.aim_vy += (dy / dt - self.aim_vy) * blend;
+        let aim = ease((length(self.aim_vx, self.aim_vy) / scale - 65.0) / 70.0)
+            * ease((1.55 - dist / gap) / 0.2);
+        if aim > 0.0 {
+            target = turn(target, self.aim_vy.atan2(self.aim_vx), 42.0 * aim, dt);
         }
         if edge > 0.0 {
             target = turn(target, edge_y.atan2(edge_x), 1.0, 5.0 * edge);
@@ -311,10 +329,20 @@ impl Motion {
             (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
         p.x = p.x.clamp(bounds.left + pad, bounds.right - pad);
         p.y = p.y.clamp(bounds.top + pad, bounds.bottom - pad);
-        let speed = length(p.x - old_x, p.y - old_y) / (dt * scale);
+        let vx = (p.x - old_x) / (dt * scale);
+        let vy = (p.y - old_y) / (dt * scale);
+        let speed = length(vx, vy);
+        // Keep actual speed for imported clip selection and pounce detection.
         p.speed = mix(p.speed, speed, 12.0, dt);
-        p.run = mix(p.run, ease(speed / 125.0), 15.0, dt);
-        p.step = (p.step + (speed / 35.0).min(5.1) * TAU * dt) % TAU;
+        // Filter signed velocity so tiny reversals cancel. Limit only the gait
+        // input so a screen jump cannot leave the paws running in place.
+        let limit = 600.0 / speed.max(600.0);
+        let before = length(self.gait_vx, self.gait_vy);
+        self.gait_vx += (vx * limit - self.gait_vx) * blend;
+        self.gait_vy += (vy * limit - self.gait_vy) * blend;
+        let after = length(self.gait_vx, self.gait_vy);
+        p.run = mix(p.run, ease(after / 125.0), 22.0, dt);
+        p.step = (p.step + (cadence(before) + cadence(after)) * PI * dt) % TAU;
         *p
     }
 }
@@ -330,6 +358,67 @@ mod tests {
         bottom: 1000.0,
     };
     const RATES: [i32; 5] = [30, 60, 120, 144, 240];
+
+    #[test]
+    fn cadence_is_stable_across_refresh_rates_and_stops_cleanly() {
+        let opt = Options::default();
+        for hz in RATES {
+            let dt = 1.0 / hz as f64;
+            for (speed, expected) in [(85., 1.5), (270., 3.), (650., 3.35)] {
+                let mut m = Motion::new();
+                let mut cycles = 0.;
+                let mut last = 0.;
+                for i in 0..=2 * hz {
+                    let x = -1660. + (speed * i as f64 * dt).round();
+                    let p = m.advance(x, 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                    if i > hz {
+                        let increment = wrap(p.step - last) / TAU;
+                        assert!((0.0..=3.5 * dt).contains(&increment));
+                        cycles += increment;
+                    }
+                    last = p.step;
+                }
+                assert!(
+                    (cycles - expected).abs() < 0.1,
+                    "{hz} Hz, {speed}: {cycles}"
+                );
+                assert!((m.pose.speed - speed).abs() < 8.);
+                let x = -1660. + 2. * speed;
+                for _ in 0..hz / 2 {
+                    m.advance(x, 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                }
+                let rest = m.pose;
+                let p = m.advance(x, 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                assert_eq!(p.step, rest.step);
+                assert!(p.run < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn pixel_noise_does_not_trigger_running_or_turning() {
+        let opt = Options::default();
+        for hz in RATES {
+            let mut m = Motion::new();
+            for i in 0..hz {
+                let x = -900. + (i & 1) as f64;
+                let p = m.advance(
+                    x,
+                    400.,
+                    SCREEN,
+                    1. / hz as f64,
+                    1.,
+                    &opt,
+                    0,
+                    0,
+                    false,
+                    false,
+                );
+                assert!((p.face - 0.55).abs() < 0.03);
+                assert!(p.run < 0.03);
+            }
+        }
+    }
 
     #[test]
     fn chase_sleep_and_wake_on_negative_monitor() {

@@ -1,0 +1,13 @@
+//! Only the editor loads this library. The resident never loads WPF or this DLL.
+#![allow(dead_code)]
+mod art;
+mod control;
+mod media;
+mod model;
+mod motion;
+mod play;
+mod reading;
+mod scene {
+    include!("scene.rs");
+    mod studio;
+}

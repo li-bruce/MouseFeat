@@ -22,6 +22,7 @@ namespace MouseFeat
                 CheckPng(scratch);
                 CheckAnimation(scratch);
                 CheckSettings(scratch);
+                CheckScenes(scratch);
             }
             finally
             {
@@ -173,6 +174,60 @@ namespace MouseFeat
             Check(Packs.LoadOptions().Size == 60, "preserve settings");
             File.WriteAllText(Path.Combine(scratch, "options.json"), "{");
             Check(Packs.LoadOptions().Size == 100, "settings recovery");
+        }
+
+        private static void CheckScenes(string scratch)
+        {
+            File.WriteAllText(Path.Combine(scratch, "options.json"),
+                "{\"Scene\":\"fish\",\"Selected\":\"B\",\"Response\":18,\"Distance\":48}");
+            Options opt = Packs.LoadOptions();
+            Check(opt.Selected == "B" && opt.Scene == "fish" && opt.Response == 18 && opt.Distance == 48 &&
+                opt.SceneName == "" && opt.ScenePointer == "" && opt.SceneResponse == -1 && opt.SceneDistance == -1,
+                "legacy scene settings");
+            opt.SceneName = "Lake";
+            opt.ScenePointer = "wand";
+            opt.SceneResponse = 100;
+            opt.SceneDistance = 0;
+            opt.Size = 155;
+            opt.Sleep = 45;
+            opt.Outline = opt.Economy = opt.Gestures = false;
+            Packs.SaveOptions(opt);
+            Options active = Packs.LoadOptions();
+            Check(active.SceneName == "Lake" && active.ScenePointer == "wand" && active.SceneResponse == 100 &&
+                active.SceneDistance == 0 && active.Response == 18 && active.Distance == 48, "active scene overrides");
+            LocalScenes.Save(active);
+            string dir = Path.Combine(scratch, "Scenes");
+            string path = Path.Combine(dir, "scene-Lake.json");
+            string saved = File.ReadAllText(path);
+            foreach (string key in new[] { "Selected", "Gestures", "Distance", "Response" })
+                Check(!saved.Contains("\"" + key + "\""), "scene excludes global " + key);
+            Reject(() => LocalScenes.Save(new Options { Scene = "laser", SceneName = "lake" }));
+            Check(File.ReadAllText(path) == saved, "duplicate scene preserves original");
+            foreach (string name in new[] { "", "../escape", "黑猫追激光", "鱼群追饵" })
+            {
+                Reject(() => LocalScenes.Save(new Options { Scene = "laser", SceneName = name }));
+                Reject(() => LocalScenes.Remove(name));
+            }
+            Reject(() => LocalScenes.Save(new Options { SceneName = "missing" }));
+            Reject(() => LocalScenes.Save(new Options { Scene = "other", SceneName = "other" }));
+            Reject(() => Packs.SaveOptions(new Options { ScenePointer = "unknown" }));
+            Reject(() => Packs.SaveOptions(new Options { SceneResponse = -2 }));
+            Reject(() => Packs.SaveOptions(new Options { SceneDistance = 81 }));
+            Reject(() => LocalScenes.Save(new Options { Scene = "fish", SceneName = "bad", SceneResponse = 101 }));
+            Reject(() => LocalScenes.Save(new Options { Scene = "laser", SceneName = "bad", SceneDistance = -2 }));
+            File.WriteAllText(Path.Combine(dir, "scene-broken.json"), "{");
+            File.WriteAllText(Path.Combine(dir, "scene-wrong.json"), saved);
+            File.WriteAllText(Path.Combine(dir, "scene-unknown.json"),
+                saved.Replace("Lake", "unknown").Replace("{", "{\"Selected\":\"B\","));
+            Options scene = LocalScenes.All().Single();
+            Check(scene.Scene == "fish" && scene.SceneName == "Lake" && scene.ScenePointer == "wand" &&
+                scene.SceneResponse == 100 && scene.SceneDistance == 0 && scene.Size == 155 && scene.Sleep == 45 &&
+                !scene.Outline && !scene.Economy && scene.Gestures && scene.Response == 70 && scene.Distance == 12,
+                "scene round trip and damaged file isolation");
+            LocalScenes.Save(new Options { Scene = "laser", SceneName = "Arc" });
+            Check(LocalScenes.All().Select(x => x.SceneName).SequenceEqual(new[] { "Arc", "Lake" }), "scene order");
+            LocalScenes.Remove("Lake");
+            Check(LocalScenes.All().Single().SceneResponse == -1 && !File.Exists(path), "scene removal and defaults");
         }
 
         private static void Reject(Action action)

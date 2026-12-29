@@ -324,8 +324,8 @@ impl Interaction {
             Action::Idle => p.run = 0.,
             Action::Walk | Action::Run => {
                 let run = self.action == Action::Run;
-                p.speed = if run { 630. } else { 160. };
-                p.step = self.age * std::f64::consts::TAU * if run { 4.5 } else { 2.2 };
+                p.speed = if run { 270. } else { 85. };
+                p.step = self.age * std::f64::consts::TAU * if run { 3. } else { 1.5 };
                 p.run = weight * if run { 1. } else { 0.75 };
             }
             Action::Click => {
@@ -353,6 +353,28 @@ impl Interaction {
     }
 }
 
+// Never overwrite the ordinary pet's settings or apply a custom chase's
+// settings to a different chase activated temporarily by a shortcut.
+fn chase_options(opt: &Options, mode: Mode) -> Option<Options> {
+    let (name, distance, response) = match mode {
+        Mode::Laser => ("laser", 15, 18),
+        Mode::Fish => ("fish", 6, 12),
+        _ => return None,
+    };
+    let mut tuned = opt.clone();
+    tuned.distance = distance;
+    tuned.response = response;
+    if opt.scene == name {
+        if (0..=80).contains(&opt.scene_distance) {
+            tuned.distance = opt.scene_distance;
+        }
+        if (0..=100).contains(&opt.scene_response) {
+            tuned.response = opt.scene_response;
+        }
+    }
+    Some(tuned)
+}
+
 pub struct Scene {
     play: Interaction,
     skin: Appearance,
@@ -361,7 +383,7 @@ pub struct Scene {
     guard: Guard,
 }
 impl Scene {
-    pub fn load() -> Self {
+    pub fn load(c: &mut Controls, probe: bool) -> Self {
         let base = data_root();
         let mut opt: Options = limited(&base.join("options.json"), 4096)
             .and_then(|v| {
@@ -372,8 +394,31 @@ impl Scene {
         opt.sleep = opt.sleep.clamp(3, 120);
         opt.response = opt.response.clamp(0, 100);
         opt.distance = opt.distance.clamp(0, 80);
-        let skin = Appearance::load(&base, &opt.selected)
-            .unwrap_or_else(|| Appearance::from_pet(CAT, "墨团").expect("embedded cat"));
+        Self::restore(&base, opt, c, probe)
+    }
+    fn restore(base: &Path, opt: Options, c: &mut Controls, probe: bool) -> Self {
+        c.switch(match opt.scene.as_str() {
+            "laser" if !probe => Mode::Laser,
+            "fish" if !probe => Mode::Fish,
+            _ => Mode::Off,
+        });
+        // Seed once. Cycling props while playing must survive subsequent frames.
+        if c.mode != Mode::Off && matches!(opt.scene_pointer.as_str(), "wand" | "laser" | "bait") {
+            c.pointer.clone_from(&opt.scene_pointer);
+        }
+        // A saved chase starts directly in its own skin. Defer decoding a
+        // potentially large imported pet until the user returns to it.
+        let skin = if c.mode == Mode::Off {
+            Appearance::load(base, &opt.selected)
+                .unwrap_or_else(|| Appearance::from_pet(CAT, "墨团").expect("embedded cat"))
+        } else {
+            Appearance::Shoal // Allocation-free until control selects the scene below.
+        };
+        let mut scene = Self::new(opt, skin);
+        scene.control(c, probe);
+        scene
+    }
+    fn new(opt: Options, skin: Appearance) -> Self {
         Self {
             opt,
             skin,
@@ -399,14 +444,9 @@ impl Scene {
             }
             self.play = Interaction {
                 mode: c.mode,
+                tuned: chase_options(&self.opt, c.mode),
                 ..Default::default()
             };
-            if matches!(c.mode, Mode::Laser | Mode::Fish) {
-                let mut tuned = self.opt.clone();
-                tuned.response = if c.mode == Mode::Fish { 12 } else { 18 };
-                tuned.distance = if c.mode == Mode::Laser { 15 } else { 6 };
-                self.play.tuned = Some(tuned);
-            }
             self.motion = Motion::new();
             self.guard = Guard {
                 alpha: 1.,
@@ -577,6 +617,18 @@ impl Scene {
         left: i32,
         top: i32,
     ) -> u8 {
+        self.draw_actor(s, f, p, dt, left, top);
+        (self.guard.protect(f, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round() as u8
+    }
+    fn draw_actor(
+        &mut self,
+        s: &mut PixmapMut<'_>,
+        f: Input,
+        p: &Pose,
+        dt: f64,
+        left: i32,
+        top: i32,
+    ) {
         s.data_mut().fill(0);
         let (x, y) = ((p.x - left as f64) as f32, (p.y - top as f64) as f32);
         match &mut self.skin {
@@ -584,7 +636,6 @@ impl Scene {
             Appearance::Frames(v) => v.draw(s, p, x, y),
             Appearance::Shoal => self.play.display.fish(s, f, p, left, top, dt),
         }
-        (self.guard.protect(f, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round() as u8
     }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
         if self.play.action != Action::None
@@ -619,6 +670,7 @@ impl Scene {
 }
 
 #[cfg(test)]
+#[path = "scene/preview.rs"]
 mod preview;
 
 #[cfg(test)]
@@ -670,6 +722,101 @@ mod tests {
             }
         }
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn saved_scene_is_restored_only_on_apply_or_startup() {
+        let mut c = Controls::default();
+        let base = Path::new(".");
+        for (name, mode, pointer, distance, response) in [
+            ("laser", Mode::Laser, "laser", 15, 18),
+            ("fish", Mode::Fish, "bait", 6, 12),
+        ] {
+            let saved = serde_json::json!({"Selected":"蓝羽","Scene":name});
+            let opt: Options = serde_json::from_value(saved).unwrap();
+            let mut scene = Scene::restore(base, opt.clone(), &mut c, false);
+            assert_eq!((c.mode, c.pointer.as_str()), (mode, pointer));
+            let tuned = scene.play.tuned.as_ref().unwrap();
+            assert_eq!((tuned.distance, tuned.response), (distance, response));
+            assert!(scene.has_pointer());
+            assert!(matches!(
+                (&scene.skin, mode),
+                (Appearance::Vector(_), Mode::Laser) | (Appearance::Shoal, Mode::Fish)
+            ));
+            c.switch(Mode::Off);
+            scene.control(&mut c, false);
+            assert!(matches!(scene.skin, Appearance::Frames(_)));
+            assert!(!scene.has_pointer() && scene.play.tuned.is_none());
+            assert_eq!(scene.opt.scene, name);
+            let probe = Scene::restore(base, opt, &mut c, true);
+            assert!(matches!(probe.skin, Appearance::Frames(_)));
+            assert_eq!(c.mode, Mode::Off);
+        }
+        for saved in [
+            serde_json::json!({"Selected":"雪绒"}),
+            serde_json::json!({"Selected":"雪绒","Scene":"unknown"}),
+        ] {
+            c.switch(Mode::Laser);
+            let scene = Scene::restore(base, serde_json::from_value(saved).unwrap(), &mut c, false);
+            assert_eq!(c.mode, Mode::Off);
+            assert_eq!(scene.opt.selected, "雪绒");
+        }
+    }
+
+    #[test]
+    fn custom_chase_settings_are_local_and_pointer_can_still_cycle() {
+        let mut c = Controls::default();
+        for (name, pointer, distance, response, other, defaults) in [
+            ("laser", "wand", 80, 0, Mode::Fish, (6, 12)),
+            ("fish", "laser", 0, 100, Mode::Laser, (15, 18)),
+            ("laser", "bait", 22, 48, Mode::Fish, (6, 12)),
+        ] {
+            let saved = serde_json::json!({
+                "Scene": name, "SceneName": "自定义追逐", "ScenePointer": pointer,
+                "SceneDistance": distance, "SceneResponse": response,
+                "Distance": 19, "Response": 64
+            });
+            let opt: Options = serde_json::from_value(saved).unwrap();
+            assert_eq!(opt.scene_name, "自定义追逐");
+            let mut scene = Scene::restore(Path::new("."), opt, &mut c, false);
+            assert_eq!(scene.play.pointer, pointer);
+            let tuned = scene.play.tuned.as_ref().unwrap();
+            assert_eq!((tuned.distance, tuned.response), (distance, response));
+            c.cycle();
+            for _ in 0..3 {
+                scene.control(&mut c, false);
+                assert_ne!(scene.play.pointer, pointer);
+                assert_eq!(scene.play.pointer, c.pointer);
+            }
+            c.switch(other);
+            scene.control(&mut c, false);
+            let tuned = scene.play.tuned.as_ref().unwrap();
+            assert_eq!((tuned.distance, tuned.response), defaults);
+            c.switch(Mode::Off);
+            scene.control(&mut c, false);
+            assert!(scene.play.tuned.is_none());
+            assert_eq!((scene.opt.distance, scene.opt.response), (19, 64));
+        }
+    }
+
+    #[test]
+    fn malformed_chase_settings_fall_back_per_field() {
+        let mut c = Controls::default();
+        for (distance, response, expected) in
+            [(-1, 101, (6, 12)), (81, 33, (6, 33)), (49, -20, (49, 12))]
+        {
+            let opt = Options {
+                scene: "fish".into(),
+                scene_pointer: "png:custom".into(),
+                scene_distance: distance,
+                scene_response: response,
+                ..Default::default()
+            };
+            let scene = Scene::restore(Path::new("."), opt, &mut c, false);
+            let tuned = scene.play.tuned.as_ref().unwrap();
+            assert_eq!((tuned.distance, tuned.response), expected);
+            assert_eq!(scene.play.pointer, "bait");
+        }
     }
 
     #[test]

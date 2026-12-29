@@ -27,7 +27,22 @@ namespace MouseFeat
         Button playPause;
         Options options, committed;
         Pet pet, baseline;
-        bool loading,editing,dirty,imported,shuttingDown;
+        bool loading,editing,dirty,imported,shuttingDown,mine;
+        int scene;
+        readonly List<Options> presets=new List<Options>(LocalScenes.All());
+        static readonly string[] Props={"laser","bait","wand"};
+        static readonly string[] PropTitles={"激光点","鱼饵","逗猫棒"};
+        string SceneTitle {get{return String.IsNullOrEmpty(options.SceneName)?SceneTitles[scene]:options.SceneName;}}
+        bool NameTaken(string name){
+            return library.Any(x=>Same(x.Name,name)) || presets.Any(x=>Same(x.SceneName,name)) ||
+                SceneTitles.Skip(1).Any(x=>Same(x,name));
+        }
+        static readonly string[] SceneKeys={"","laser","fish"};
+        static readonly string[] SceneTitles={"","黑猫追激光","鱼群追饵"};
+        bool Personal(Pet p) {return !originals.Any(x=>Same(x.Name,p.Name));}
+        string SavedName {
+            get {int n=Array.IndexOf(SceneKeys,committed.Scene); return n>0?(String.IsNullOrEmpty(committed.SceneName)?SceneTitles[n]:committed.SceneName):committed.Selected;}
+        }
         public Window Window { get {return win;} }
         internal Action<int> Notify;
         internal bool InSettings {get;private set;}
@@ -86,8 +101,35 @@ namespace MouseFeat
                     if(Notify!=null)Notify(Over?2:3);
                 }
             });
+            var prop=Get<ComboBox>("ScenePointer");
+            prop.ItemsSource=PropTitles;
+            prop.SelectionChanged+=(s,e)=>{
+                if(loading || scene==0 || prop.SelectedIndex<0)return;
+                options.ScenePointer=Props[prop.SelectedIndex];
+                ChaseTip();
+            };
+            Btn("Keep").Click+=(s,e)=>Try(()=>{
+                SavePet();
+                mine=true;
+                Choose(pet,false);
+                Note("已加入自制库。桌面仍使用「"+SavedName+"」。");
+            });
+            Btn("SaveScene").Click+=(s,e)=>Try(SaveScene);
+            Btn("Replay").Click+=(s,e)=>{stage.Change(originals[0],scene); stage.Play(0);};
+            Btn("All").Click+=(s,e)=>{ mine=false; Cards(false); };
+            Btn("Mine").Click+=(s,e)=>{ mine=true; Cards(false); };
+            Btn("Remove").Click+=(s,e)=>Try(()=>{
+                if(MessageBox.Show(win,"从本地库移除「"+(scene==0?baseline.Name:SceneTitle)+"」？导入时的原文件会保留。","移除自制桌宠",
+                    MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
+                    RemovePersonal();
+            });
             Btn("Reset").Click+=(s,e)=>{
-                if(editing) Choose(baseline,imported);
+                if(scene!=0) {
+                    var original=presets.FirstOrDefault(p=>Same(p.SceneName,options.SceneName));
+                    Choose(originals[0],false,scene,original);
+                    Note("已恢复场景原有设置，应用后生效。");
+                }
+                else if(editing) Choose(baseline,imported);
                 else {options=new Options{Selected=committed.Selected}; Sync(); Note("已恢复跟随默认值，应用后生效。");}
             };
             Btn("ImportButton").Click+=(s,e)=>Try(ChooseFile);
@@ -108,8 +150,8 @@ namespace MouseFeat
             }
             var sliders=Panel("Sliders");
             SliderRow(sliders,"桌宠大小",60,200,"%",()=>options.Size,v=>options.Size=v,false);
-            SliderRow(sliders,"额外间距",0,80," px",()=>options.Distance,v=>options.Distance=v,false);
-            SliderRow(sliders,"跟随响应",0,100,"%",()=>options.Response,v=>options.Response=v,false);
+            SliderRow(sliders,"额外间距",0,80," px",()=>scene==0?options.Distance:options.SceneDistance,v=>{if(scene==0)options.Distance=v;else options.SceneDistance=v;},false);
+            SliderRow(sliders,"跟随响应",0,100,"%",()=>scene==0?options.Response:options.SceneResponse,v=>{if(scene==0)options.Response=v;else options.SceneResponse=v;},false);
             SliderRow(sliders,"静止后入睡",3,120," 秒",()=>options.Sleep,v=>options.Sleep=v,false);
             var outline=Get<CheckBox>("Outline"); var gestures=Get<CheckBox>("Gestures");
             var economy=Get<CheckBox>("Economy");
@@ -119,8 +161,33 @@ namespace MouseFeat
             gestures.Click+=(s,e)=>options.Gestures=gestures.IsChecked==true;
             refresh.Add(()=>{outline.IsChecked=options.Outline;gestures.IsChecked=options.Gestures;});
             MakeEditor();
-            Choose(library.FirstOrDefault(p=>Same(p.Name,initial.Selected))??library[0],false);
+            RestoreSelection();
             Tab(false);
+        }
+        void RestoreSelection()
+        {
+            int mode=Math.Max(0,Array.IndexOf(SceneKeys,committed.Scene));
+            var normal=library.FirstOrDefault(p=>Same(p.Name,committed.Selected))??originals[0];
+            Choose(mode>0?originals[0]:normal,false,mode,committed);
+        }
+        void SaveScene()
+        {
+            if(scene==0)return;
+            string name=Get<TextBox>("SceneName").Text.Trim();
+            if(NameTaken(name))throw new InvalidDataException("已有同名的桌宠或场景，请换个名字。");
+            var saved=options.Copy();
+            saved.SceneName=name;
+            LocalScenes.Save(saved);
+            presets.Add(saved);
+            mine=true;
+            Choose(originals[0],false,scene,saved);
+            Note("已在本地保存「"+name+"」。点击「应用到桌面」启用。");
+        }
+        void ChaseTip()
+        {
+            int i=Array.IndexOf(Props,options.ScenePointer);
+            Label("Tip").Text="移入画布接管"+PropTitles[Math.Max(0,i)]+"，移出后自动演示";
+            Label("ChaseInfo").Text=scene==2?"六条小鱼各自转向，围着目标聚拢。":"快速移动目标，再停下来，看墨团扑向它。";
         }
         void Render(object sender,EventArgs args)
         {
@@ -188,10 +255,10 @@ namespace MouseFeat
         }
         string Unique(string name)
         {
-            if(!library.Any(x=>Same(x.Name,name)))return name;
+            if(!NameTaken(name))return name;
             string stem=name.Substring(0,Math.Min(25,name.Length));
             int n=2;
-            while(library.Any(x=>Same(x.Name,stem+" "+n))) n++;
+            while(NameTaken(stem+" "+n))n++;
             return stem+" "+n;
         }
         void Modify()
@@ -213,7 +280,8 @@ namespace MouseFeat
         {
             editing=skin;
             Panel("Follow").Visibility=skin?Visibility.Collapsed:Visibility.Visible;
-            Panel("Skin").Visibility=skin?Visibility.Visible:Visibility.Collapsed;
+            Panel("Skin").Visibility=skin && scene==0?Visibility.Visible:Visibility.Collapsed;
+            Panel("SceneEditor").Visibility=skin && scene!=0?Visibility.Visible:Visibility.Collapsed;
             Pick(Btn("FollowTab"),!skin); Pick(Btn("SkinTab"),skin);
         }
         void Play(int n)
@@ -223,38 +291,123 @@ namespace MouseFeat
         }
         void UpdateButton()
         {
-            Btn("Apply").Content=dirty || imported || pet.Name!=baseline.Name ? "保存并启用" : "应用到桌面";
+            Label("Applied").Text="已保存到桌面  ·  "+SavedName;
+            bool modified=scene==0 && (dirty || imported || pet.Name!=baseline.Name);
+            Btn("Keep").Visibility=modified?Visibility.Visible:Visibility.Collapsed;
+            Btn("Apply").Content=modified?"保存并启用":"应用到桌面";
         }
-        void Cards()
+        void Cards(bool reveal=true)
         {
-            var container=Panel("Cards");
+            var container=Get<WrapPanel>("Cards");
+            var shelf=Get<ScrollViewer>("Shelf");
             container.Children.Clear();
-            foreach(var entry in library)
-            {
-                var item=entry;
-                bool chosen=!imported && Same(item.Name,baseline.Name);
-                var content=new StackPanel();
+            int count=library.Count-originals.Length+presets.Count;
+            Btn("All").Content="全部  "+(library.Count+2+presets.Count);
+            Btn("Mine").Content="自制  "+count;
+            Pick(Btn("All"),!mine);Pick(Btn("Mine"),mine);
+            Label("LibraryStatus").Text=mine && count==0?"尚无自制内容":"";
+            int selected=-1;
+            Action<Pet,int,Options> add=(item,mode,preset)=>{
+                bool custom=preset!=null || (mode==0 && Personal(item));
+                string title=preset!=null?preset.SceneName:mode>0?SceneTitles[mode]:item.Name;
+                bool chosen=!imported && scene==mode && (mode==0?Same(item.Name,baseline.Name):Same(title,SceneTitle));
+                string key=mode+":"+title;
+                int prop=preset==null?0:Array.IndexOf(Props,preset.ScenePointer)+1;
                 BitmapSource img;
-                if(!portraits.TryGetValue(item.Name,out img)) portraits[item.Name]=img=Stage.Portrait(item);
-                content.Children.Add(new Image{Source=img,Width=88,Height=59});
-                content.Children.Add(new TextBlock{Text=item.Name,HorizontalAlignment=HorizontalAlignment.Center,
-                    TextTrimming=TextTrimming.CharacterEllipsis,MaxWidth=89,FontWeight=chosen?FontWeights.Bold:FontWeights.Normal});
-                var button=new Button{Content=content,Width=111,Height=94,Padding=new Thickness(1),
-                    Margin=new Thickness(0,0,item==library.Last()?0:11,0),ToolTip=item.Name,BorderThickness=new Thickness(chosen?2:1),
-                    BorderBrush=Color(chosen?"#247B67":"#DCE4DE"),Background=Color(chosen?"#EDF8F2":"#FFFFFF")};
-                button.Click+=(s,e)=>{Choose(item,false);Note("预览中，点击「应用到桌面」切换。");};
+                if(!portraits.TryGetValue(key,out img))portraits[key]=img=Stage.Portrait(item,mode,prop);
+                var content=new StackPanel{Orientation=Orientation.Horizontal,Width=144};
+                content.Children.Add(new Image{Source=img,Width=69,Height=56});
+                var caption=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Width=73,Margin=new Thickness(2,0,0,0)};
+                caption.Children.Add(new TextBlock{Text=title,FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis,
+                    FontWeight=chosen?FontWeights.Bold:FontWeights.SemiBold});
+                caption.Children.Add(new TextBlock{Text=preset!=null?"自制场景":mode>0?"互动场景":custom?"自制":Sprite(item)?"逐帧动画":"实时动画",
+                    FontSize=11,Foreground=Color("#58746C"),Margin=new Thickness(0,4,0,0)});
+                content.Children.Add(caption);
+                var button=new Button{Content=content,Width=151,Height=78,Padding=new Thickness(0),
+                    Margin=new Thickness(0,0,3,7),ToolTip=title,BorderThickness=new Thickness(chosen?2:1),
+                    BorderBrush=Color(chosen?"#247B67":"#DCE4DE"),
+                    Background=Color(chosen?"#E7F6EE":mode==1?"#FFF3EE":mode==2?"#E9F5F5":"#FFFFFF")};
+                System.Windows.Automation.AutomationProperties.SetName(button,title);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(button,preset!=null?"CustomScene"+container.Children.Count:mode==1?"LaserCard":mode==2?"FishCard":"PetCard"+container.Children.Count);
+                if(chosen)selected=container.Children.Count;
+                button.Click+=(s,e)=>Try(()=>{
+                    Choose(item,false,mode,preset);
+                    Note(mode==0?"预览中，点击「应用到桌面」切换。":"正在工坊内试玩。应用到桌面后，下次启动也会使用此场景。");
+                });
                 container.Children.Add(button);
+            };
+            if(!mine){
+                foreach(var item in originals)add(item,0,null);
+                add(originals[0],1,null);add(originals[0],2,null);
+            }
+            foreach(var item in library.Skip(originals.Length))add(item,0,null);
+            foreach(var saved in presets)add(originals[0],Array.IndexOf(SceneKeys,saved.Scene),saved);
+            if(!reveal)shelf.ScrollToTop();
+            else if(selected>=0){
+                double y=selected/3*85;
+                if(y<shelf.VerticalOffset)shelf.ScrollToVerticalOffset(y);
+                else if(y+78>shelf.VerticalOffset+170)shelf.ScrollToVerticalOffset(Math.Max(0,y-85));
             }
         }
-        void Choose(Pet value,bool fresh)
+        internal void RemovePersonal()
         {
+            if(scene!=0){
+                string name=options.SceneName;
+                if(String.IsNullOrEmpty(name))throw new InvalidOperationException("内置场景不能移除。");
+                if(Same(name,committed.SceneName))throw new InvalidOperationException("这个场景正在使用。请先应用另一张卡片。");
+                LocalScenes.Remove(name);
+                presets.RemoveAll(p=>Same(p.SceneName,name));
+                portraits.Remove(scene+":"+name);
+            } else {
+                if(imported || !Personal(baseline))throw new InvalidOperationException("只能移除已保存的自制桌宠。");
+                if(Same(baseline.Name,committed.Selected))throw new InvalidOperationException("这只桌宠仍在使用中。请先应用另一只普通桌宠。");
+                Packs.Remove(baseline);
+                library.RemoveAll(p=>Same(p.Name,baseline.Name));
+                portraits.Remove("0:"+baseline.Name);
+            }
+            mine=false;
+            RestoreSelection();
+            Note("已从本地库移除。");
+        }
+        void Choose(Pet value,bool fresh,int mode=0,Options preset=null)
+        {
+            bool leaving=scene!=0;
+            scene=mode;
+            if(mode!=0){
+                var saved=preset??committed;
+                options=committed.Copy();
+                options.Scene=SceneKeys[mode];
+                options.SceneName=preset==null?"":saved.SceneName;
+                options.ScenePointer=preset==null || !Props.Contains(saved.ScenePointer)?(mode==1?"laser":"bait"):saved.ScenePointer;
+                options.SceneDistance=preset!=null && saved.SceneDistance>=0?saved.SceneDistance:mode==1?15:6;
+                options.SceneResponse=preset!=null && saved.SceneResponse>=0?saved.SceneResponse:mode==1?18:12;
+                options.Size=saved.Size;options.Sleep=saved.Sleep;options.Outline=saved.Outline;options.Economy=saved.Economy;
+                Get<ComboBox>("ScenePointer").SelectedIndex=Array.IndexOf(Props,options.ScenePointer);
+                Get<TextBox>("SceneName").Text=Unique(SceneTitle);
+            }else{
+                if(leaving)options=committed.Copy();
+                options.Scene=options.SceneName=options.ScenePointer="";
+                options.SceneDistance=options.SceneResponse=-1;
+            }
             imported=fresh; dirty=false; baseline=value.Copy(); pet=value.Copy();
-            stage.Change(pet);
-            bool media=CustomPicture(pet);
-            Label("PetName").Text=pet.Name;
-            Label("PetType").Text=Sprite(pet)?"逐帧动画":media?"PNG 贴纸":"骨骼动画";
+            stage.Change(pet,mode);
+            bool media=CustomPicture(pet),demo=mode>0,fish=mode==2;
+            if(demo || leaving)Tab(false);
+            Label("PetName").Text=demo?SceneTitle:pet.Name;
+            Label("PetType").Text=demo?"互动场景":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":"实时动画";
+            Get<Border>("Backdrop").Background=Color(fish?"#D2EDEE":mode==1?"#F8E8DC":"#D9EFE6");
+            Get<Canvas>("Stars").Visibility=demo?Visibility.Hidden:Visibility.Visible;
+            Get<FrameworkElement>("Actions").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
+            Get<FrameworkElement>("ChaseBar").Visibility=demo?Visibility.Visible:Visibility.Collapsed;
+            if(demo)ChaseTip();
+            else Label("Tip").Text="移动鼠标、点击或滚动，试试它的反应";
+            Label("FollowHint").Text=demo?"在「场景编辑」更换道具并另存。按 Ctrl + Alt + 0 临时返回普通桌宠。":"始终保留系统指针，自动避开鼠标落点。";
+            Btn("Export").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
+            Btn("Remove").Visibility=(!fresh && !demo && Personal(value)) || (demo && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;
+            Get<CheckBox>("Gestures").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
+            Get<CheckBox>("Outline").Visibility=fish?Visibility.Collapsed:Visibility.Visible;
             Get<CheckBox>("Outline").IsEnabled=!media;
-            Btn("SkinTab").Content=media?"素材详情":"造型编辑";
+            Btn("SkinTab").Content=demo?"场景编辑":media?"素材详情":"造型编辑";
             Panel("Parts").Visibility=media?Visibility.Collapsed:Visibility.Visible;
             var details=Panel("Details");
             details.Visibility=media?Visibility.Visible:Visibility.Collapsed;
@@ -292,8 +445,8 @@ namespace MouseFeat
         {
             var value=Import.Load(path);
             value.Name=Unique(value.Name);
-            Choose(value,true); Tab(true);
-            Note("已读入预览。确认动作和名称后，点击「保存并启用」。");
+            mine=false; Choose(value,true); Tab(true);
+            Note("已读入预览。检查动作后可仅保存到本地，或保存并启用。");
         }
         void ChooseFile()
         {
@@ -301,24 +454,26 @@ namespace MouseFeat
                 Filter="桌宠文件|*.zip;*.json;*.png|动画包|*.zip|宠物或动画配置|*.json|透明图片|*.png"};
             if(dialog.ShowDialog(win)==true) Open(dialog.FileName);
         }
+        void SavePet()
+        {
+            if(NameTaken(pet.Name))
+            {
+                Tab(true); Get<TextBox>("NameBox").Focus();
+                throw new InvalidDataException("已经有同名桌宠或场景，请换个名字另存。");
+            }
+            Packs.Save(pet);
+            library.Add(pet.Copy());
+        }
         internal void Apply()
         {
-            if(imported || dirty || pet.Name!=baseline.Name)
-            {
-                if(library.Any(x=>Same(x.Name,pet.Name)))
-                {
-                    Tab(true); Get<TextBox>("NameBox").Focus();
-                    throw new InvalidDataException("已经有同名桌宠，请换个名字另存。");
-                }
-                Packs.Save(pet); library.Add(pet.Copy());
-            }
-            options.Selected=pet.Name;
+            if(scene==0 && (imported || dirty || pet.Name!=baseline.Name)) SavePet();
+            options.Scene=SceneKeys[scene];
+            if(scene==0)options.Selected=pet.Name;
             Packs.SaveOptions(options);
             committed=options.Copy();
             select(pet,options);
-            Choose(pet,false);
-            if(library.Count>4) Get<ScrollViewer>("Shelf").ScrollToHorizontalOffset(121*Math.Max(0,library.FindIndex(p=>p.Name==pet.Name)-3));
-            Note("已启用「"+pet.Name+"」。关闭窗口后继续跟随，双击托盘图标可重新打开。");
+            Choose(pet,false,scene,committed);
+            Note("已启用「"+SavedName+"」。关闭窗口后继续跟随，双击托盘图标可重新打开。");
         }
         void Export()
         {

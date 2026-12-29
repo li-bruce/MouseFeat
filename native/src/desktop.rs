@@ -309,7 +309,6 @@ struct Window {
     over: bool,
     child: Option<Child>,
     studio: HWND,
-    dirty: bool,
     probe: bool,
     ctl: Controls,
     keys: u32,
@@ -391,7 +390,6 @@ impl Window {
             over: false,
             child: None,
             studio: null_mut(),
-            dirty: true,
             probe,
             ctl: Controls::load(&crate::scene::data_root()),
             keys: 0,
@@ -400,7 +398,6 @@ impl Window {
         };
         if !probe {
             win.keys(true);
-            win.status();
         }
         Ok(win)
     }
@@ -664,7 +661,7 @@ impl Window {
             }
         }
     }
-    unsafe fn editor_message(&mut self, code: usize, window: HWND) {
+    unsafe fn editor_message(&mut self, code: usize, window: HWND, scene: &mut Scene) {
         let Some(child) = &self.child else { return };
         let mut pid = 0;
         GetWindowThreadProcessId(window, &mut pid);
@@ -679,11 +676,11 @@ impl Window {
             2 => self.over = true,
             3 => self.over = false,
             4 => {
+                // Apply in queue order, even while Studio hides the overlay.
+                // A subsequent Ctrl+Alt+0 must win over this saved scene.
+                *scene = Scene::load(&mut self.ctl, self.probe);
                 self.set_pause(false);
-                self.dirty = true;
                 self.changed = true;
-                self.ctl.switch(Mode::Off);
-                self.status();
             }
             5 => self.set_pause(!self.paused),
             6..=9 => {
@@ -699,14 +696,14 @@ impl Window {
             _ => {}
         }
     }
-    unsafe fn pump(&mut self) -> Pending {
+    unsafe fn pump(&mut self, scene: &mut Scene) -> Pending {
         let mut msg: MSG = zeroed();
         for _ in 0..512 {
             if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) == 0 {
                 break;
             }
             if msg.message == EDITOR && msg.hwnd == self.handle {
-                self.editor_message(msg.wParam, msg.lParam as HWND);
+                self.editor_message(msg.wParam, msg.lParam as HWND, scene);
             } else if msg.message == WM_HOTKEY
                 && msg.hwnd == self.handle
                 && (1..=KEYS.len()).contains(&msg.wParam)
@@ -809,6 +806,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let other = FindWindowW(CLASS, null());
+        if !probe && std::env::args_os().any(|a| a == "--exit") {
+            if !other.is_null() && PostMessageW(other, WM_CLOSE, 0, 0) == 0 {
+                return Err("无法通知旧版桌宠退出".into());
+            }
+            return Ok(());
+        }
         if !other.is_null() {
             if probe {
                 return Err("请先退出其他桌宠实例".into());
@@ -819,14 +822,18 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             return Ok(());
         }
         let mut win = Window::new(probe)?;
+        let mut scene = Scene::load(&mut win.ctl, probe);
+        if !probe && std::env::args_os().any(|a| a == "--paused") {
+            win.set_pause(true);
+        } else {
+            win.status();
+        }
         let mut display = Display {
             monitor: null_mut(),
             refresh: 60,
             bounds: Bounds::default(),
             dpi: 1.,
         };
-        let mut scene = Scene::load();
-        win.dirty = false;
         let mut surface: Option<Surface> = None;
         let mut pointer_surface = None;
         let mut edges = [Edge::default(); 32];
@@ -848,7 +855,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             win.open()
         }
         loop {
-            let e = win.pump();
+            let e = win.pump(&mut scene);
             if e.exit {
                 break;
             }
@@ -872,11 +879,6 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             let now = clock.elapsed().as_secs_f64();
             if e.display {
                 display.monitor = null_mut();
-            }
-            if win.dirty {
-                scene = Scene::load();
-                win.dirty = false;
-                next = 0.;
             }
             if !win.visible || e.display {
                 next = 0.;

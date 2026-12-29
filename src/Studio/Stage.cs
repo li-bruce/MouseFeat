@@ -11,17 +11,20 @@ using Rectangle=System.Drawing.Rectangle;
 
 namespace MouseFeat
 {
-    // The editor has its own enlarged GDI+ preview. The resident runs independently.
+    // Vector pets and chase scenes share native code with the resident.
+    // The editable PNG timeline keeps its own frame cursor for single stepping.
     internal sealed class Stage : IDisposable
     {
         readonly Image host;
         readonly Stopwatch clock=Stopwatch.StartNew();
-        readonly Bitmap frame=new Bitmap(964,586,PixelFormat.Format32bppPArgb);
-        readonly Graphics g;
+        Bitmap frame;
+        Graphics g;
+        NativePreview nativeView;
+        int demo;
         readonly WriteableBitmap target=new WriteableBitmap(964,586,192,192,PixelFormats.Pbgra32,null);
         Motion motion=new Motion();
         CursorGuard guard=new CursorGuard();
-        double last, begin;
+        double last, begin, animateUntil;
         int clicked, wheel, action;
         bool live, redraw=true, lastOutline;
         int lastSize;
@@ -29,7 +32,7 @@ namespace MouseFeat
         int frameNumber;
         public string Counter
         {
-            get { return art.Player==null ? "" : (frameNumber+1)+" / "+art.Player.Frames(action); }
+            get { return art==null || art.Player==null ? "" : (frameNumber+1)+" / "+art.Player.Frames(action); }
         }
         Artwork art;
         Pet pet;
@@ -37,23 +40,31 @@ namespace MouseFeat
 
         public Stage(Image image)
         {
-            host=image; host.Source=target; g=Graphics.FromImage(frame);
+            host=image; host.Source=target;
             host.MouseMove+=(s,e)=>live=true;
-            host.MouseLeave+=(s,e)=>{live=false; motion=new Motion();guard=new CursorGuard();};
+            host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;live=false; motion=new Motion();guard=new CursorGuard();};
             host.MouseDown+=(s,e)=>{live=true; clicked++;};
             host.MouseWheel+=(s,e)=>{live=true; wheel=Math.Sign(e.Delta);};
         }
-        public void Change(Pet value)
+        static bool Vector(Pet value) { return String.IsNullOrEmpty(value.Image) && String.IsNullOrEmpty(value.Animation); }
+        public void Change(Pet value,int mode=0)
         {
-            var fresh=new Artwork(value);
-            if(art!=null) art.Dispose();
-            pet=value; art=fresh;
-            redraw=true;
+            var nextNative=mode!=0 || Vector(value) ? new NativePreview(value,mode) : null;
+            var fresh=nextNative==null ? new Artwork(value) : null;
+            Release();
+            nativeView=nextNative;
+            if(fresh!=null){
+                frame=new Bitmap(target.PixelWidth,target.PixelHeight,PixelFormat.Format32bppPArgb);
+                g=Graphics.FromImage(frame);
+            }
+            demo=mode; pet=value; art=fresh;
+            redraw=true; live=false; clicked=wheel=0;
+            motion=new Motion(); guard=new CursorGuard();
         }
         public void Play(int index)
         {
             begin=clock.Elapsed.TotalSeconds;
-            action=index; live=false; Frozen=false;frameNumber=0;
+            action=index; live=false; Frozen=false;frameNumber=0; redraw=true;
         }
         public void Seek(int step)
         {
@@ -70,11 +81,29 @@ namespace MouseFeat
         public void Render(Options opt,bool force=false)
         {
             double now=clock.Elapsed.TotalSeconds, elapsed=now-last;
+            bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
             if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline &&
-                (Frozen || elapsed<(live || art.Player!=null || (action!=0 && action!=7) ? .015 : .031))) return;
+                (Frozen || elapsed<(moving ? .004 : .030))) return;
             redraw=false; lastSize=opt.Size; lastOutline=opt.Outline;
             last=now;
             double time=now-begin;
+            if(nativeView!=null){
+                var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
+                var state=new NativePreview.Frame {
+                    Time=time,Delta=elapsed,Action=action,Live=live?1:0,
+                    X=(int)Math.Round(cursor.X*target.PixelWidth/Math.Max(1,host.ActualWidth)),
+                    Y=(int)Math.Round(cursor.Y*target.PixelHeight/Math.Max(1,host.ActualHeight)),
+                    Size=opt.Size,Sleep=opt.Sleep,
+                    Distance=demo==0?opt.Distance:opt.SceneDistance,Response=demo==0?opt.Response:opt.SceneResponse,
+                    Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:0,
+                    Outline=opt.Outline?1:0,Gestures=opt.Gestures?1:0,
+                    Clicks=clicked,Wheel=wheel,
+                    Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
+                };
+                clicked=wheel=0;
+                host.Opacity=nativeView.Draw(target,state);
+                return;
+            }
             float scale=5.4f*(float)Math.Sqrt(opt.Size/100f);
             if(!String.IsNullOrEmpty(pet.Animation)) scale*=1.1f;
             g.Clear(Color.Transparent);
@@ -94,9 +123,7 @@ namespace MouseFeat
             else
             {
                 p=Display(Frozen?(double)frameNumber/art.Player.Rate(action):time,scale,action);
-                bool native=string.IsNullOrEmpty(pet.Animation) && string.IsNullOrEmpty(pet.Image);
-                p.X=482+(native?(action==7?11:14)*scale:0);
-                p.Y=295+(native?(action==7?2:7)*scale:0);
+                p.X=482; p.Y=295;
             }
             art.Draw(g,p,(float)p.X,(float)p.Y,opt.Outline);
             host.Opacity=live && !Frozen ? guard.Protect(g,PointF.Empty,pointer,p)/255.0 : 1;
@@ -128,15 +155,22 @@ namespace MouseFeat
             }
             return p;
         }
-        public static BitmapSource Portrait(Pet value)
+        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0)
         {
+            if(mode!=0 || Vector(value)){
+                using(var view=new NativePreview(value,mode)){
+                    var still=new WriteableBitmap(186,126,192,192,PixelFormats.Pbgra32,null);
+                    view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,Time=.25,Delta=.016});
+                    still.Freeze();
+                    return still;
+                }
+            }
             using(var b=new Bitmap(186,126,PixelFormat.Format32bppPArgb))
             using(var gr=Graphics.FromImage(b))
             using(var painter=new Artwork(value))
             {
-                bool native=string.IsNullOrEmpty(value.Animation) && string.IsNullOrEmpty(value.Image);
-                var pose=Pose.Portrait(0,native ? 1.86f:2.06f);
-                painter.Draw(gr,pose,native?121:93,native?80:63,true);
+                var pose=Pose.Portrait(0,2.06f);
+                painter.Draw(gr,pose,93,63,true);
                 var pixels=b.LockBits(new Rectangle(0,0,b.Width,b.Height),ImageLockMode.ReadOnly,b.PixelFormat);
                 try
                 {
@@ -146,6 +180,13 @@ namespace MouseFeat
                 finally { b.UnlockBits(pixels); }
             }
         }
-        public void Dispose() { if(art!=null) art.Dispose(); g.Dispose(); frame.Dispose(); }
+        void Release()
+        {
+            if(nativeView!=null){nativeView.Dispose();nativeView=null;}
+            if(art!=null){art.Dispose();art=null;}
+            if(g!=null){g.Dispose();g=null;}
+            if(frame!=null){frame.Dispose();frame=null;}
+        }
+        public void Dispose() { Release(); }
     }
 }

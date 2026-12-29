@@ -1,9 +1,16 @@
 [package]
 name = "mousefeat"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 publish = false
 license = "MIT"
+
+[lib]
+name = "mousefeat_preview"
+path = "src/preview_api.rs"
+crate-type = ["cdylib"]
+test = false
+doctest = false
 
 [dependencies]
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std","simd"] }

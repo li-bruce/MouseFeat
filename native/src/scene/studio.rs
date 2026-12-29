@@ -1,0 +1,359 @@
+//! WPF owns the Pbgra32 buffer and calls us on its UI thread. There is no
+//! background timer, screen capture, file access or global input in this path.
+use super::*;
+use std::f64::consts::{PI, TAU};
+
+#[repr(C)]
+pub struct Frame {
+    time: f64,
+    delta: f64,
+    x: i32,
+    y: i32,
+    live: i32,
+    action: i32,
+    size: i32,
+    distance: i32,
+    response: i32,
+    sleep: i32,
+    outline: i32,
+    gestures: i32,
+    clicks: i32,
+    wheel: i32,
+    down: i32,
+    prop: i32,
+}
+
+pub struct Preview {
+    scene: Scene,
+    live: bool,
+    transition: Handoff,
+}
+
+// Only for taking over from the automatic preview. Decay the initial offset
+// instead of re-interpolating to the latest angle across the ±π boundary.
+#[derive(Default)]
+struct Handoff {
+    last: Option<Pose>,
+    offset: Pose,
+    elapsed: f64,
+}
+impl Handoff {
+    fn apply(&mut self, p: &mut Pose, changed: bool, dt: f64) {
+        const SPAN: f64 = 0.18;
+        if let Some(prev) = self.last {
+            if changed {
+                let wrap = |d: f64| d - (d / TAU).round() * TAU;
+                self.offset = Pose {
+                    x: prev.x - p.x,
+                    y: prev.y - p.y,
+                    scale: prev.scale - p.scale,
+                    face: wrap(prev.face - p.face),
+                    spine: wrap(prev.spine - p.spine),
+                    tail: wrap(prev.tail - p.tail),
+                    step: wrap(prev.step - p.step),
+                    run: prev.run - p.run,
+                    nap: prev.nap - p.nap,
+                    blink: prev.blink - p.blink,
+                    speed: prev.speed - p.speed,
+                    roll: wrap(prev.roll - p.roll),
+                    ..Default::default()
+                };
+                self.elapsed = 0.;
+            }
+            if self.elapsed < SPAN {
+                self.elapsed += dt.min(1. / 30.);
+                let u = (self.elapsed / SPAN).min(1.);
+                let k = 1. - u * u * (3. - 2. * u);
+                let d = &self.offset;
+                p.x += k * d.x;
+                p.y += k * d.y;
+                p.scale += k as f32 * d.scale;
+                p.face += k * d.face;
+                p.spine += k * d.spine;
+                p.tail += k * d.tail;
+                p.step += k * d.step;
+                p.run = (p.run + k * d.run).clamp(0., 1.);
+                p.speed = (p.speed + k * d.speed).max(0.);
+                p.nap = (p.nap + k * d.nap).clamp(0., 1.);
+                p.blink = (p.blink + k * d.blink).clamp(0., 1.);
+                p.roll += k * d.roll;
+            }
+        }
+        self.last = Some(*p);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) -> *mut Preview {
+    let empty = std::ptr::null_mut();
+    if json.is_null() || !(1..=8192).contains(&len) || !(0..=2).contains(&mode) {
+        return empty;
+    }
+    let bytes = std::slice::from_raw_parts(json, len as usize);
+    let skin = if mode == 0 {
+        let Ok(pet) = serde_json::from_slice::<Pet>(bytes) else {
+            return empty;
+        };
+        let Some(art @ Appearance::Vector(_)) = Appearance::from_pet(bytes, &pet.name) else {
+            return empty;
+        };
+        art
+    } else {
+        Appearance::Shoal
+    };
+    let mut scene = Scene::new(Options::default(), skin);
+    if mode != 0 {
+        let mut ctl = Controls::default();
+        ctl.switch(if mode == 1 { Mode::Laser } else { Mode::Fish });
+        scene.control(&mut ctl, true);
+    }
+    Box::into_raw(Box::new(Preview {
+        scene,
+        live: false,
+        transition: Handoff::default(),
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_free(ptr: *mut Preview) {
+    if !ptr.is_null() {
+        drop(Box::from_raw(ptr));
+    }
+}
+
+fn sample(action: i32, t: f64, scale: f32, w: f64, h: f64) -> Pose {
+    let sleeping = action == 7;
+    let mut p = Pose {
+        time: t,
+        scale,
+        face: 0.55,
+        spine: 0.24,
+        tail: 0.42,
+        paw: 1,
+        pass_age: 1.,
+        blink: (1. - (t % 4.2 - 2.8).abs() / 0.1).max(0.),
+        x: w * 0.5 + (if sleeping { 11. } else { 14. }) * scale as f64,
+        y: h * 0.5 + (if sleeping { 2. } else { 5. }) * scale as f64,
+        ..Default::default()
+    };
+    match action {
+        1 | 2 => {
+            let fast = action == 2;
+            p.step = t * TAU * if fast { 3. } else { 1.5 };
+            p.speed = if fast { 270. } else { 85. };
+            p.run = if fast { 1. } else { 0.75 };
+            p.face = 0.10;
+            p.spine = 0.015;
+            p.tail = 0.05;
+        }
+        3 => {
+            p.hit = ((t + 0.04) * 5.4).sin().max(0.).powf(1.3);
+            p.face = 0.8;
+        }
+        4 => {
+            p.grip = 0.95;
+            p.face = 0.35;
+            p.step = t * TAU * 1.5;
+            p.run = 0.6;
+        }
+        5 => {
+            let u = ((t % 1.5) / 0.78).min(1.);
+            p.tuck = (u * PI).sin();
+            p.roll = TAU * u * u * (3. - 2. * u);
+        }
+        6 => p.dizzy = 0.95,
+        7 => {
+            p.nap = 1.;
+            p.blink = 1.;
+        }
+        _ => {}
+    }
+    p
+}
+
+impl Preview {
+    fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame) -> u8 {
+        let scene = &mut self.scene;
+        let (w, h) = (dst.width() as f64, dst.height() as f64);
+        let t = args.time.max(0.);
+        let dt = args.delta.clamp(0.0001, 0.1);
+        let live = args.live != 0;
+        let demo = scene.play.mode != Mode::Off;
+        let fish = scene.play.mode == Mode::Fish;
+        let size = args.size.clamp(60, 200);
+        let opt = &mut scene.opt;
+        opt.size = size;
+        opt.distance = args.distance.clamp(0, 80);
+        opt.response = args.response.clamp(0, 100);
+        opt.sleep = args.sleep.clamp(3, 120);
+        opt.outline = args.outline != 0;
+        opt.gestures = args.gestures != 0;
+        if let Some(tuned) = &mut scene.play.tuned {
+            let pointer = match args.prop {
+                1 => "laser",
+                2 => "bait",
+                3 => "wand",
+                _ if fish => "bait",
+                _ => "laser",
+            };
+            if scene.play.pointer != pointer {
+                scene.play.pointer.clear();
+                scene.play.pointer.push_str(pointer);
+            }
+            tuned.distance = opt.distance;
+            tuned.response = opt.response;
+            tuned.size = size;
+            tuned.sleep = opt.sleep;
+            tuned.gestures = opt.gestures;
+        }
+        let changed = live != self.live;
+        if changed {
+            self.live = live;
+            if !demo {
+                scene.motion = Motion::new();
+                scene.guard = Guard {
+                    prev: None,
+                    alpha: 1.,
+                };
+            }
+        }
+        let scale = (size as f32 / 100.).sqrt()
+            * if demo {
+                2.35
+            } else if live {
+                3.25
+            } else {
+                5.4
+            };
+        if args.action == -1 {
+            let k = if fish {
+                1.34
+            } else if demo {
+                1.38
+            } else {
+                1.84
+            };
+            let mut pose = sample(if demo { 2 } else { 0 }, t, k, w, h);
+            if demo {
+                pose.x = w * 0.56;
+                pose.y = h * 0.52;
+                pose.face = -0.12;
+            }
+            let f = Input {
+                x: (w * 0.88) as i32,
+                y: (h * 0.4) as i32,
+                dpi: k,
+                bounds: Bounds {
+                    right: w,
+                    bottom: h,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            scene.draw_actor(dst, f, &pose, dt, 0, 0);
+            if demo {
+                scene
+                    .play
+                    .display
+                    .pointer(dst, &scene.play.pointer, f, &pose, 0, 0, dt);
+            }
+            return 255;
+        }
+        if !live && !demo {
+            let mut pose = sample(args.action, t, scale, w, h);
+            self.transition.apply(&mut pose, changed, dt);
+            scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
+            return 255;
+        }
+
+        // Two continuous arcs with a short pause at each end for the pounce.
+        let (x, y) = if live {
+            (args.x, args.y)
+        } else {
+            let u = if fish {
+                (t + 0.32) * TAU / 4.6
+            } else {
+                let phase = (t + 0.64) / 1.9;
+                let s = (phase.fract() / 0.69).min(1.);
+                PI * (phase.floor() + s * s * (3. - 2. * s)) - PI / 2.
+            };
+            (
+                (w * (0.5 + 0.265 * u.sin())).round() as i32,
+                (h * (0.50 + 0.124 * (u * 2.).sin())).round() as i32,
+            )
+        };
+        let f = Input {
+            dpi: scale * 100. / size as f32,
+            x,
+            y,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: w,
+                bottom: h,
+            },
+            clicks: args.clicks,
+            wheel: args.wheel,
+            down: args.down != 0,
+        };
+        if demo && live {
+            if args.clicks != 0 {
+                scene.play.action = Action::Click;
+                scene.play.age = 0.;
+            }
+            if args.wheel != 0 {
+                scene.play.action = Action::Roll;
+                scene.play.sign = args.wheel.signum() as f64;
+                scene.play.age = 0.;
+            }
+        }
+        let mut pose = scene.pose(f, dt);
+        self.transition.apply(&mut pose, changed, dt);
+        if !live && demo {
+            pose.nap = 0.;
+            scene.draw_actor(dst, f, &pose, dt, 0, 0);
+        } else {
+            let alpha = scene.draw(dst, f, &pose, dt, 0, 0);
+            if !demo {
+                return alpha;
+            }
+        }
+        scene
+            .play
+            .display
+            .pointer(dst, &scene.play.pointer, f, &pose, 0, 0, dt);
+        255
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+) -> i32 {
+    let (Some(view), Some(input)) = (ptr.as_mut(), args.as_ref()) else {
+        return -1;
+    };
+    if pixels.is_null()
+        || !(1..=2048).contains(&w)
+        || !(1..=2048).contains(&h)
+        || stride != 4 * w
+        || !input.time.is_finite()
+        || !input.delta.is_finite()
+    {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts_mut(pixels, (stride * h) as usize);
+    let Some(mut dst) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else {
+        return -1;
+    };
+    let alpha = view.render(&mut dst, input);
+    for pixel in bytes.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    alpha as i32
+}

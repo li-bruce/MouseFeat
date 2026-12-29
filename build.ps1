@@ -1,4 +1,4 @@
-param([switch]$Test,[switch]$Desktop,[switch]$Demo,[switch]$ChecksOnly,[switch]$Package,[switch]$Soak)
+param([switch]$Test,[switch]$Desktop,[switch]$Demo,[switch]$ChecksOnly,[switch]$Package,[switch]$Soak,[string]$OutputDirectory="dist")
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 function Invoke-MouseFeatCargo {
@@ -32,7 +32,8 @@ function Invoke-MouseFeatCargo {
 }
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fx 'csc.exe'
-New-Item -ItemType Directory -Path 'build','dist' -Force | Out-Null
+$dist = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+New-Item -ItemType Directory -Path 'build' -Force | Out-Null
 $refs = @('/nologo','/optimize+','/codepage:65001','/platform:x64','/win32manifest:src\app.manifest',
   '/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',
   '/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','/r:System.Xaml.dll',
@@ -57,6 +58,13 @@ if ($Test) {
 if ($Soak -and !$ChecksOnly) {
   Invoke-MouseFeatCargo test --release --locked --manifest-path native/Cargo.toml --target-dir $target '--' --ignored --nocapture
 }
+if ($ChecksOnly) {
+  Invoke-MouseFeatCargo build --lib --release --locked --manifest-path native/Cargo.toml --target-dir $target
+} else {
+  Invoke-MouseFeatCargo build --release --locked --manifest-path native/Cargo.toml --target-dir $target
+  Copy-Item -LiteralPath "$target\release\mousefeat_preview.dll" -Destination $dist -Force
+}
+Copy-Item -LiteralPath "$target\release\mousefeat_preview.dll" -Destination 'build' -Force
 if ($Test -or $Desktop -or $Demo -or $ChecksOnly -or $Soak) {
   $checks = @((Get-ChildItem -LiteralPath 'tests' -Filter '*.cs' -File).FullName)
   & $csc @refs /target:exe /out:build\Checks.exe /main:MouseFeat.Checks @source @checks
@@ -70,27 +78,27 @@ if ($Test -or $Desktop -or $Demo -or $ChecksOnly -or $Soak) {
 }
 if (!$ChecksOnly) {
   if (Test-Path 'src\app.ico') { $refs += '/win32icon:src\app.ico' }
-  & $csc @refs /target:winexe /out:dist\MouseFeat.Studio.exe /main:MouseFeat.Program @source
+  & $csc @refs /target:winexe "/out:$dist\MouseFeat.Studio.exe" /main:MouseFeat.Program @source
   if ($LASTEXITCODE -ne 0) { throw 'MouseFeat build failed' }
-  Invoke-MouseFeatCargo build --release --locked --manifest-path native/Cargo.toml --target-dir $target
   & $csc /nologo /target:exe /out:build\StampNative.exe tools\StampNative.cs
   if ($LASTEXITCODE -ne 0) { throw 'Could not build resource tool' }
-  Copy-Item -LiteralPath "$target\release\mousefeat.exe" -Destination 'dist\MouseFeat.exe' -Force
-  & '.\build\StampNative.exe' dist\MouseFeat.Studio.exe dist\MouseFeat.exe
+  Copy-Item -LiteralPath "$target\release\mousefeat.exe" -Destination "$dist\MouseFeat.exe" -Force
+  & '.\build\StampNative.exe' "$dist\MouseFeat.Studio.exe" "$dist\MouseFeat.exe"
   if ($LASTEXITCODE -ne 0) { throw 'Native resource copy failed' }
-  New-Item -ItemType Directory -Path 'dist\templates' -Force | Out-Null
-  Copy-Item -LiteralPath 'templates\creator.html' -Destination 'dist\templates\creator.html' -Force
-  Get-Item 'dist\MouseFeat.exe','dist\MouseFeat.Studio.exe' | Select-Object FullName,Length
+  New-Item -ItemType Directory -Path "$dist\templates" -Force | Out-Null
+  Copy-Item -LiteralPath 'templates\creator.html' -Destination "$dist\templates\creator.html" -Force
+  Get-Item "$dist\MouseFeat.exe","$dist\MouseFeat.Studio.exe" | Select-Object FullName,Length
   if ($Package) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $output = Join-Path $PSScriptRoot 'dist\MouseFeat-Windows-x64.zip'
+    $output = Join-Path $dist 'MouseFeat-Windows-x64.zip'
     $file = [System.IO.File]::Create($output)
     try {
       $zip = [System.IO.Compression.ZipArchive]::new($file,[System.IO.Compression.ZipArchiveMode]::Create)
       try {
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $PSScriptRoot 'dist\MouseFeat.exe'),'MouseFeat.exe')
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $PSScriptRoot 'dist\MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.exe'),'MouseFeat.exe')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'mousefeat_preview.dll'),'mousefeat_preview.dll')
         $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse)
         foreach($item in $items) {
           $name = $item.FullName.Substring($PSScriptRoot.Length+1).Replace('\','/')

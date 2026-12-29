@@ -23,7 +23,7 @@ try {
             $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$repo=.","--remap-path-prefix=$cache=/cargo") -join [char]31
         }
         $env:MOUSEFEAT_PREVIEW_DIR = $work
-        & cargo test --release --locked --manifest-path "$repo\native\Cargo.toml" --target-dir "$repo\build\target" scene::preview::make_previews '--' --ignored --nocapture
+        & cargo test --bin mousefeat --release --locked --manifest-path "$repo\native\Cargo.toml" --target-dir "$repo\build\target" scene::preview::make_previews '--' --ignored --nocapture
         if ($LASTEXITCODE -ne 0) { throw 'Rust scene replay failed' }
     }
     & "$fx\csc.exe" /nologo /platform:x64 /optimize+ "/out:$work\EncodePreviews.exe" /r:System.Drawing.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "$PSScriptRoot\EncodePreviews.cs"

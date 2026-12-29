@@ -554,8 +554,8 @@ mod tests {
         let pet = Media::clips(include_bytes!("../../examples/cat-walk.zip")).unwrap();
         for (i, (count, fps)) in [
             (8, 8),
-            (12, 16),
-            (8, 20),
+            (24, 32),
+            (16, 40),
             (6, 20),
             (6, 12),
             (12, 24),

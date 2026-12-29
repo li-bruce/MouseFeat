@@ -125,7 +125,7 @@
         <DockPanel Grid.Row="3" LastChildFill="True" Margin="0,14,0,0">
           <Button DockPanel.Dock="Right" Name="Enable" Content="保存并开启互动" Background="#176C59" Foreground="White" FontWeight="SemiBold" Padding="17,7" Margin="10,0,0,0"/>
           <Button DockPanel.Dock="Right" Name="Save" Content="保存并回到普通跟随"/>
-          <TextBlock VerticalAlignment="Center" Style="{StaticResource Hint}" Text="每次启动默认关闭互动。点击上方演示会保存设置并立即切换。"/>
+          <TextBlock VerticalAlignment="Center" Style="{StaticResource Hint}" Text="上方演示临时切换。要记住场景，请在「我的桌宠」中应用。"/>
         </DockPanel>
       </Grid>
     </Grid>

@@ -1,5 +1,6 @@
 //! The procedural pets use the same local joint coordinates as the studio.
 //! The renderer owns just the selected pet's palette and static contours.
+mod cat;
 pub(crate) mod raster;
 
 use crate::model::{Pet, Pose};
@@ -28,6 +29,7 @@ struct Palette {
     smile: Rgba,
     whisker: Rgba,
     back: Shade,
+    coat: Paint<'static>,
     cheek: Paint<'static>,
     iris: Shade,
 }
@@ -93,6 +95,7 @@ impl Palette {
             },
             whisker: mix(fur, if luminance < 0.45 { MILK } else { INK }, 0.52),
             back: Shade::new(light, deep, -19., 20.),
+            coat: gradient(light, deep, -20., 16.),
             cheek: gradient(light, fur, -16., 8.),
             iris: Shade::new(mix(iris, INK, 0.17), mix(iris, MILK, 0.16), -7., 7.),
         }
@@ -222,6 +225,7 @@ enum Tail {
 }
 
 pub struct Art {
+    cat_paths: cat::Paths,
     colors: Palette,
     ears: Option<(Contour, Path)>,
     head: Contour,
@@ -273,6 +277,7 @@ impl Art {
             None
         };
         Self {
+            cat_paths: cat::Paths::default(),
             colors: Palette::new(pet),
             ears: ear_pair(&pet.ears),
             head: Contour::new(head),
@@ -325,21 +330,22 @@ impl Art {
         }
         let nap = p.nap as f32;
         let run = (p.run * (1. - p.nap) * (1. - p.lift)) as f32;
-        let bob = (p.time * 3.).sin() as f32 * 0.5 - (p.step.sin() as f32).abs() * 2.15 * run;
+        let cat = (self.collar && self.tail == Tail::Curve)
+            .then(|| cat::Gait::new(p, run, self.bulk, self.length));
+        let bob = cat.as_ref().map_or_else(
+            || (p.time * 3.).sin() as f32 * 0.5 - (p.step.sin() as f32).abs() * 2.15 * run,
+            |g| g.bob,
+        );
         let squeeze = (0.07 * p.hit + 0.055 * p.tuck) as f32;
         let t = root
             .pre_translate(0., bob + 3. * nap)
             .pre_rotate((p.roll.to_degrees() + 11. * p.dizzy * (p.time * 17.).sin()) as f32)
             .pre_scale(1. + squeeze, 1. - squeeze);
 
-        let dx = p.spine.cos() as f32;
-        let dy = p.spine.sin() as f32;
-        let reach =
-            (24. * self.bulk + run * 4.) * (1. - 0.6 * p.tuck as f32 - 0.23 * p.lift as f32);
-        let x = -dx * reach * (1. - nap) - 14. * nap;
-        let y = -dy * reach * 0.78 * (1. - nap) - 5.;
-        let radius = (14.4 + nap * 1.8) * self.bulk;
-        let angle = 9. * p.face.cos() as f32 + 4. * run * p.step.sin() as f32 - 18. * nap;
+        let angle = cat.as_ref().map_or_else(
+            || 9. * p.face.cos() as f32 + 4. * run * p.step.sin() as f32 - 18. * nap,
+            |g| g.tilt,
+        );
         let head = t.pre_translate(0., nap * 2. - 1.2 * run).pre_rotate(angle);
         let ears = SIDES.map(|s| {
             let twitch = (3.4 * p.time + s as f64).sin().max(0.).powi(24) as f32;
@@ -350,6 +356,75 @@ impl Art {
             )
         });
 
+        let mut paths = std::mem::take(&mut self.cat_paths);
+        let c = &self.colors;
+        let draw_head = |dst: &mut PixmapMut<'_>, border: bool| {
+            if !border && self.collar {
+                oval(dst, t, [88, 189, 164, 255], -1., 9., 11.4, 6.4);
+                oval(dst, t, GOLD, 1.6, 14., 2.75, 2.75);
+                oval(dst, t, INK, 1.6, 14.7, 0.64, 0.74);
+                oval(dst, t, MILK, 0.95, 12.95, 0.68, 0.51);
+            }
+            if let Some((outer, inner)) = &self.ears {
+                for et in ears {
+                    outer.paint(dst, et, border, &solid(c.ear), c.key);
+                    if !border {
+                        fill(dst, et, inner, &solid(c.lining));
+                    }
+                }
+            }
+            self.head.paint(dst, head, border, &c.cheek, c.key);
+            if !border {
+                self.face(dst, head, p);
+            }
+        };
+        if let Some(g) = &cat {
+            if outline {
+                g.paint(dst, t, p, c, true, &mut paths);
+                draw_head(dst, true);
+            }
+            g.paint(dst, t, p, c, false, &mut paths);
+            draw_head(dst, false);
+            self.cat_paths = paths;
+        } else {
+            self.draw_other(dst, p, t, run, outline, draw_head);
+        }
+        if nap > 0.05 {
+            if let Some([rim, dark, light]) = &self.curl {
+                let curled = if cat.is_some() {
+                    // The sleeping tail wraps from the flank, below the chin.
+                    let lead = 1. - nap;
+                    t.pre_translate(-22. * lead, 14. * lead).pre_scale(nap, nap)
+                } else {
+                    t.pre_scale(nap, nap)
+                };
+                if outline {
+                    fill(dst, curled, rim, &solid(RIM));
+                }
+                fill(dst, curled, dark, &solid(c.ear));
+                fill(dst, curled, light, &solid(c.snout));
+            }
+        }
+        effects(dst, t, p);
+    }
+
+    fn draw_other(
+        &self,
+        dst: &mut PixmapMut<'_>,
+        p: &Pose,
+        t: Transform,
+        run: f32,
+        outline: bool,
+        draw_head: impl Fn(&mut PixmapMut<'_>, bool),
+    ) {
+        let nap = p.nap as f32;
+        let dx = p.spine.cos() as f32;
+        let dy = p.spine.sin() as f32;
+        let reach =
+            (24. * self.bulk + run * 4.) * (1. - 0.6 * p.tuck as f32 - 0.23 * p.lift as f32);
+        let x = -dx * reach * (1. - nap) - 14. * nap;
+        let y = -dy * reach * 0.78 * (1. - nap) - 5.;
+        let radius = (14.4 + nap * 1.8) * self.bulk;
         // Tail paths, the moving feet and their joints are shared by the outline and colour passes.
         let tail = self.rear_tail(p, x, y);
         let tuck = p.tuck.max(0.84 * p.lift) as f32;
@@ -457,36 +532,8 @@ impl Art {
                     );
                 }
             }
-            if !border && self.collar {
-                oval(dst, t, [88, 189, 164, 255], -1., 9., 11.4, 6.4);
-                oval(dst, t, GOLD, 1.6, 14., 2.75, 2.75);
-                oval(dst, t, INK, 1.6, 14.7, 0.64, 0.74);
-                oval(dst, t, MILK, 0.95, 12.95, 0.68, 0.51);
-            }
-            if let Some((outer, inner)) = &self.ears {
-                for et in ears {
-                    outer.paint(dst, et, border, &solid(c.ear), c.key);
-                    if !border {
-                        fill(dst, et, inner, &solid(c.lining));
-                    }
-                }
-            }
-            self.head.paint(dst, head, border, &c.cheek, c.key);
-            if !border {
-                self.face(dst, head, p);
-            }
+            draw_head(dst, border);
         }
-        if nap > 0.05 {
-            if let Some([rim, dark, light]) = &self.curl {
-                let curled = t.pre_scale(nap, nap);
-                if outline {
-                    fill(dst, curled, rim, &solid(RIM));
-                }
-                fill(dst, curled, dark, &solid(c.ear));
-                fill(dst, curled, light, &solid(c.snout));
-            }
-        }
-        effects(dst, t, p);
     }
 
     fn foot(
