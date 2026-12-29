@@ -1,6 +1,6 @@
 # MouseFeat · 桌宠工坊
 
-[产品演示与创作指南](https://li-bruce.github.io/MouseFeat/) · [下载 Windows x64 便携包](https://github.com/li-bruce/MouseFeat/releases/latest/download/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases) · [制作自己的动画](docs/ANIMATION.md)
+[产品演示与创作指南](https://liblog.vip/MouseFeat/) · [下载 Windows x64 便携包](https://github.com/li-bruce/MouseFeat/releases/latest/download/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases) · [制作自己的动画](docs/ANIMATION.md)
 
 Windows x64 鼠标桌宠。默认的黑猫“墨团”会在光标旁迈步、伸爪、翻滚和蜷睡。程序保留系统指针，跟随窗口不接收点击、不抢焦点。支持独立的逐帧动画包，角色的体态、动作和节奏可以完全不同。
 
