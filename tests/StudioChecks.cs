@@ -132,6 +132,7 @@ namespace MouseFeat
                 Checks.Require(Clips.Check(Import.RenamedZip(folder))=="测试鸟","renamed pack");
                 string kit=Import.ExportKit(tmp);
                 WorkshopChecks.Run(kit,pets,(studio,name)=>{if(render)Capture(studio,name);});
+                MeshChecks.Run(kit,pets,(studio,name)=>{if(render)Capture(studio,name);});
                 Checks.Require(File.Exists(Path.Combine(kit,"templates/creator.html")),"offline creator missing");
                 Checks.Require(File.Exists(Path.Combine(kit,"templates/128px/pet.json")) && File.Exists(Path.Combine(kit,"docs/ANIMATION.md")),"kit missing");
                 var project=Directory.CreateDirectory(Path.Combine(tmp,"new animation")).FullName;

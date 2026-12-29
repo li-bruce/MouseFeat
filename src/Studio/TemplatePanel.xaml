@@ -7,6 +7,7 @@
     <UniformGrid Rows="1" Height="35" Margin="0,8,0,0">
       <Button Name="Demo2D" Content="墨团 2D" Padding="3" Margin="0,0,3,0" ToolTip="加载完整 15 动作的逐帧示例"/>
       <Button Name="Demo3D" Content="墨团 3D" Padding="3" Margin="3,0" ToolTip="加载完整 15 动作的关节示例"/>
+      <Button Name="DemoDog" Content="麦芽 GLB" Padding="2" FontSize="12" Margin="3,0" ToolTip="试用 Blender 小狗和 15 种动作绑定"/>
       <Button Name="DemoCurrent" Content="当前作品" Padding="3" Margin="3,0,0,0" ToolTip="回到进入模板页时选择的桌宠"/>
     </UniformGrid>
     <TextBlock Name="TemplateIntro" TextWrapping="Wrap" FontSize="12" LineHeight="17" Height="35" Margin="0,6,0,0" Foreground="#526D65"/>

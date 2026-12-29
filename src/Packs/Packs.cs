@@ -16,7 +16,8 @@ namespace MouseFeat
         public string Name, Body, Belly, Inner, Iris, Ears, Tail, Mark, Image, Animation;
         public float Bulk = 1f, TailLength = 1f;
         // Optional portable profile. Only the selected policy reaches the desktop.
-        public string Profile;
+        public string Profile, Mesh, Mapping;
+        internal bool IsMesh { get { return !String.IsNullOrEmpty(Mesh); } }
 
         public Pet Copy() { return (Pet)MemberwiseClone(); }
     }
@@ -246,6 +247,11 @@ namespace MouseFeat
 
         private static void ValidateMedia(Pet p)
         {
+            if (p.IsMesh) {
+                MeshAsset.Validate(p);
+                return;
+            }
+            if (!String.IsNullOrEmpty(p.Mapping)) throw new InvalidDataException("动作映射需要同时提供 GLB 模型。");
             bool sticker = !string.IsNullOrEmpty(p.Image);
             if (string.IsNullOrEmpty(p.Animation))
             {
@@ -274,6 +280,8 @@ namespace MouseFeat
             if(map.ContainsKey("Profile") && map["Profile"]!=null) p.Profile=Field<string>(map,"Profile");
             if (map.ContainsKey("Bulk")) p.Bulk = Number(map, "Bulk");
             if (map.ContainsKey("TailLength")) p.TailLength = Number(map, "TailLength");
+            if (map.ContainsKey("Mesh") && map["Mesh"] != null) p.Mesh = Field<string>(map,"Mesh");
+            if (map.ContainsKey("Mapping") && map["Mapping"] != null) p.Mapping = Field<string>(map,"Mapping");
             if (map.ContainsKey("Image") && map["Image"] != null) p.Image = Field<string>(map, "Image");
             if (map.ContainsKey("Animation") && map["Animation"] != null) p.Animation = Field<string>(map, "Animation");
             Validate(p);
@@ -304,7 +312,7 @@ namespace MouseFeat
 
         internal static IDictionary<string, object> ObjectMap(string json, Type schema)
         {
-            // Only the two embedded media strings may be large. Reject wide or
+            // Only embedded media strings may be large. Reject wide or
             // nested collections before the serializer allocates their contents.
             int keys = 0, capacity = schema.GetFields().Length;
             bool quoted = false, opened = false;
@@ -344,7 +352,7 @@ namespace MouseFeat
             using (var stream = File.OpenRead(path))
             {
                 if (stream.Length > limit)
-                    throw new InvalidDataException("文件过大。PNG 上限为 2 MiB，ZIP 上限为 12 MiB，宠物包上限为 17 MiB。");
+                    throw new InvalidDataException("文件过大。PNG 上限为 2 MiB，GLB 和 ZIP 上限为 12 MiB，宠物包上限为 17 MiB。");
                 using (var reader = new BinaryReader(stream)) return reader.ReadBytes((int)stream.Length);
             }
         }

@@ -979,7 +979,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             wheel = wheel.saturating_add(if changed { 0 } else { e.wheel });
             raw |= (e.input || caret_pending) && !probe;
             if raw {
-                next = next.min(last + 1. / display.refresh as f64);
+                next = next.min(last + 1. / scene.frame_limit(display.refresh) as f64);
             }
             if let Some(at) = scene.next_free_action() {
                 next = next.min(at);
@@ -997,7 +997,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 } else {
                     deadline
                 };
-                win.wait(deadline, !raw && hz < display.refresh)?;
+                win.wait(deadline, !raw && hz < scene.frame_limit(display.refresh))?;
                 continue;
             }
             let mut pt = POINT { x: 0, y: 0 };
@@ -1175,7 +1175,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             }
             let stats = serde_json::json!({"submitted":submitted,"active":timings.len(),"median_us":timings[timings.len()/2],
                 "free_frames":free_times.len(),"free_p95_us":free_times.get(free_times.len()*95/100),
-                "timer_wakes":timer_wakes,
+                "timer_wakes":timer_wakes,"mesh":scene.uses_mesh(),
                 "p95_us":timings[timings.len()*95/100],"refresh":display.refresh,
                 "interval_median_us":intervals[intervals.len()/2],"interval_p95_us":intervals[intervals.len()*95/100],
                 "raw_input":win.raw,"freeze_at":freeze_at,"sleep_redraws":frozen_frames,"woke":woke});

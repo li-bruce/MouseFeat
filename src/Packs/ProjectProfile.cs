@@ -95,7 +95,7 @@ namespace MouseFeat
             opt.ScenePointer=Packs.Field<string>(fields,"Pointer");
             opt.ChasePlay=Packs.Field<bool>(fields,"ChasePlay");
             Packs.ReadChase(opt,fields);
-            if(opt.Cat3D && (!String.IsNullOrEmpty(pet.Animation) || !String.IsNullOrEmpty(pet.Image) ||
+            if(opt.Cat3D && (pet.IsMesh || !String.IsNullOrEmpty(pet.Animation) || !String.IsNullOrEmpty(pet.Image) ||
                 String.IsNullOrWhiteSpace(opt.CatRig)))
                 throw new InvalidDataException("3D 作品需要独立的墨团关节配置。");
             Packs.ValidateSceneSettings(opt);

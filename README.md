@@ -1,10 +1,20 @@
 # MouseFeat · 桌宠工坊
 
-[下载已发布的 Windows x64 便携包](https://github.com/li-bruce/MouseFeat/releases/latest/download/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases) · [制作自己的动画](docs/ANIMATION.md)
+[产品演示与创作指南](https://li-bruce.github.io/MouseFeat/) · [下载 Windows x64 便携包](https://github.com/li-bruce/MouseFeat/releases/latest/download/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases) · [制作自己的动画](docs/ANIMATION.md)
 
 Windows x64 鼠标桌宠。默认的黑猫“墨团”会在光标旁迈步、伸爪、翻滚和蜷睡。程序保留系统指针，跟随窗口不接收点击、不抢焦点。支持独立的逐帧动画包，角色的体态、动作和节奏可以完全不同。
 
-**[v0.7.0 正式版](https://github.com/li-bruce/MouseFeat/releases/tag/v0.7.0)**　下载 `MouseFeat-Windows-x64.zip`，完整解压到新目录后启动 `MouseFeat.exe`。升级前请先保存编辑并从托盘退出旧版。工坊标题应显示 `v0.7.0 · 3D`。
+**[v0.8.0 正式版](https://github.com/li-bruce/MouseFeat/releases/tag/v0.8.0)**　下载 `MouseFeat-Windows-x64.zip`，完整解压到新目录后启动 `MouseFeat.exe`。升级前请先保存编辑并从托盘退出旧版。工坊标题应显示 `v0.8.0 · 3D`。
+
+## 从 Blender 带来一只狗
+
+打开「3D 动画 → 麦芽示例」，或将自己的 **GLB** 拖入工坊。保留模型自己的网格、骨架、权重和动作。工坊会尝试匹配 15 个场景，可以逐项改绑、调整朝向、慢放和试跑。未完成全部动作也能使用。
+
+![麦芽实际模型的待机、行走、奔跑、张望、伸展与扑玩](docs/dog-demo.gif)
+
+把「基础 → 点击」从 `Dog_Click` 改成 `Dog_Play`，麦芽会从抬爪变成扑玩。点「保存并启用」带到桌面。需要交给别人时，点「导出作品」保留模型和映射。
+
+[从零导入教程](docs/MODELS.md) · [动作映射界面](docs/dog-workshop.png) · [Blender 源工程](examples/dog/dog.blend) · [可导入的 GLB](examples/dog/dog.glb) · [15 条动作详解](examples/dog/README.md)
 
 ## 让它自己休息
 
@@ -44,7 +54,7 @@ Windows x64 鼠标桌宠。默认的黑猫“墨团”会在光标旁迈步、�
 
 ![墨团 3D 关键帧编辑器](docs/rig-editor.png)
 
-[完整 3D 示例](examples/ink-cat.rig.json) · [动作命名、帧数与导入指南](docs/ANIMATION.md)。3D 关节文件适用于墨团的程序化模型，暂不支持导入任意 FBX、glTF 模型或骨骼。其他物种可以用逐帧包独立绘制动作。
+[墨团 3D 示例](examples/ink-cat.rig.json) · [动作命名、帧数与导入指南](docs/ANIMATION.md)。`.rig.json` 适用于墨团的程序化模型。外部骨架走 [GLB 导入](docs/MODELS.md)，FBX 需要先转换。
 
 ## 试试「追赶」
 

@@ -70,10 +70,13 @@ namespace MouseFeat
                 frame=new Bitmap(target.PixelWidth,target.PixelHeight,PixelFormat.Format32bppPArgb);
                 g=Graphics.FromImage(frame);
             }
-            demo=mode; pet=value; art=fresh;
+            demo=mode; pet=value; art=fresh; ClipSeconds=0;
             redraw=true; live=false; clicked=wheel=releases=0; pressPoint=null;
             motion=new Motion(); guard=new CursorGuard();
         }
+        public double ClipSeconds {get;set;}
+        internal MeshAsset Catalog {get{return nativeView.Catalog;}}
+        internal void BindMesh(string mapping){nativeView.BindMesh(mapping);redraw=true;}
         public int Playing {get{return action;}}
         // Transport freezes the preview's clock, not the desktop or the UI thread.
         double sampleSpeed=1;
@@ -122,8 +125,10 @@ namespace MouseFeat
             double now=Paused?pausedAt:clock.Elapsed.TotalSeconds, elapsed=now-last;
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
             bool cat3D=Cat3DAllowed && opt.Cat3D;
+            // A 144/240 Hz WPF compositor need not reskin a preview every tick.
+            double minStep=!moving ? .030 : pet.IsMesh && opt.Economy ? .014 : .004;
             if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline && cat3D==lastCat3D &&
-                  (Frozen || RigPhase>0 || elapsed<(moving ? .004 : .030))) return;
+                  (Frozen || RigPhase>0 || elapsed<minStep)) return;
             redraw=false; lastSize=opt.Size; lastOutline=opt.Outline; lastCat3D=cat3D;
             last=now;
             double time=(now-begin)*sampleSpeed;
@@ -134,7 +139,7 @@ namespace MouseFeat
                 nativeView.Rig(cat3D?opt.CatRig:"");
                 var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
                 var state=new NativePreview.Frame {
-                    Time=time,Delta=elapsed,RigPhase=RigPhase,Action=action,Live=live?1:0,
+                    Time=time,Delta=elapsed,RigPhase=ClipSeconds>0?3+(time/ClipSeconds)%1:RigPhase,Action=action,Live=live?1:0,
                     X=(int)Math.Round(cursor.X*target.PixelWidth/Math.Max(1,host.ActualWidth)),
                     Y=(int)Math.Round(cursor.Y*target.PixelHeight/Math.Max(1,host.ActualHeight)),
                     Size=opt.Size,Sleep=opt.Sleep,
@@ -206,6 +211,7 @@ namespace MouseFeat
         {
             if(mode!=0 || Vector(value)){
                 using(var view=new NativePreview(value,mode)){
+                    if(value.IsMesh)cat3D=false;
                     if(cat3D)view.Rig(rig);
                     var still=new WriteableBitmap(186,126,192,192,PixelFormats.Pbgra32,null);
                     view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,

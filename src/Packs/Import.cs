@@ -63,6 +63,8 @@ namespace MouseFeat
             }
             switch(Path.GetExtension(path).ToLowerInvariant())
             {
+                case ".glb": return MeshAsset.Import(Packs.ReadBytes(path,MeshAsset.Limit),Path.GetFileNameWithoutExtension(path));
+                case ".blend": case ".gltf": throw new InvalidDataException("请先在 Blender 导出 glTF 2.0，格式选择 glTF 二进制 (.glb)，并勾选动画。");
                 case ".zip": return Packs.FromZip(path);
                 case ".json":
                     // pet.json may itself be a sprite sheet export. Convert
@@ -73,7 +75,7 @@ namespace MouseFeat
                         return Folder(Path.GetDirectoryName(Path.GetFullPath(path)));
                     return Packs.Read(path);
                 case ".png": return Packs.FromPng(path);
-                default: throw new InvalidDataException("请选择 ZIP、PNG、宠物 JSON、Aseprite 精灵表 JSON 或动画文件夹。");
+                default: throw new InvalidDataException("请选择 GLB、ZIP、PNG、宠物 JSON、Aseprite 精灵表 JSON 或动画文件夹。");
             }
         }
 

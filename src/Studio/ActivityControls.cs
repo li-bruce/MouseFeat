@@ -11,9 +11,9 @@ namespace MouseFeat
     // temporarily replaces the stage without mutating the current pet or the desktop.
     internal sealed partial class Studio
     {
-        enum ToolPage { None, Activity, Templates }
+        enum ToolPage { None, Activity, Templates, Mesh }
         ToolPage toolPage;
-        FrameworkElement activityPanel,templatePanel;
+        FrameworkElement activityPanel,templatePanel,meshPanel;
         readonly Slider[] weights=new Slider[4];
         readonly TextBlock[] amounts=new TextBlock[4];
         readonly Button[] activityButtons=new Button[4];
@@ -59,11 +59,12 @@ namespace MouseFeat
             toolPage=target;
             bool activity=target==ToolPage.Activity;
             Pick(Btn("ActivityTab"),activity);
-            Pick(Btn("TemplateTab"),!activity);
+            Pick(Btn("TemplateTab"),target==ToolPage.Templates);
+            Pick(Btn("RigTab"),target==ToolPage.Mesh);
             Pick(Btn("PetsTab"),false);
             Get<Border>("Editor").Visibility=Visibility.Collapsed;
             Get<Border>("ToolPanel").Visibility=Visibility.Visible;
-            Get<ContentControl>("ToolHost").Content=activity?activityPanel:templatePanel;
+            Get<ContentControl>("ToolHost").Content=activity?activityPanel:target==ToolPage.Mesh?meshPanel:templatePanel;
             Get<FrameworkElement>("Actions").Visibility=Visibility.Collapsed;
             Get<FrameworkElement>("ChaseBar").Visibility=Visibility.Collapsed;
             Get<FrameworkElement>("Transport").Visibility=Visibility.Visible;
@@ -74,7 +75,9 @@ namespace MouseFeat
         void CloseTools()
         {
             if(toolPage==ToolPage.None)return;
+            KeepMeshSettings();
             bool sample=toolPage==ToolPage.Templates;
+            stage.ClipSeconds=0; Pick(Btn("RigTab"),false);
             toolPage=ToolPage.None;
             Get<ComboBox>("DemoSpeed").SelectedIndex=1;
             Get<ContentControl>("ToolHost").Content=null;
@@ -89,7 +92,7 @@ namespace MouseFeat
                 samplePet=null; sampleOptions=null;
             }
             Label("PetName").Text=scene==0?pet.Name:SceneTitle;
-            Label("PetType").Text=scene!=0?"互动场景":Sprite(pet)?"逐帧动画":CustomPicture(pet)?"PNG 贴纸":"实时动画";
+            Label("PetType").Text=scene!=0?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":CustomPicture(pet)?"PNG 贴纸":"实时动画";
             Btn("Export").Visibility=scene==0?Visibility.Visible:Visibility.Collapsed;
             Btn("Remove").Visibility=(!imported && scene==0 && Personal(baseline)) ||
                 (scene!=0 && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;

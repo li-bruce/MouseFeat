@@ -114,7 +114,7 @@ namespace MouseFeat
             var opts=new Options();
             bool model=ProjectProfile.IsModel(pet);
             if(model)ProjectProfile.Read(pet,opts);
-            row.Kind=model?Model:!String.IsNullOrEmpty(pet.Animation)?Sprite:(byte)0;
+            row.Kind=(model || pet.IsMesh)?Model:!String.IsNullOrEmpty(pet.Animation)?Sprite:(byte)0;
             row.Image=Stage.Portrait(pet,0,0,model,opts.CatRig);
             if(row.Image.PixelWidth!=Width || row.Image.PixelHeight!=Height || row.Image.Format!=PixelFormats.Pbgra32)return;
             try {Write(row,source);}

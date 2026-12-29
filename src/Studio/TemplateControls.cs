@@ -19,10 +19,12 @@ namespace MouseFeat
         Pet samplePet;
         Options sampleOptions;
         int sampleIndex;
+        string initialProjectName;
         bool fillingSample;
 
         void CreateTemplateControls()
         {
+            Btn("DemoDog").Click+=(s,e)=>Try(LoadDog);
             Btn("Guide").Click+=(s,e)=>Try(Guide);
             Btn("Kit").Click+=(s,e)=>Try(ExportKit);
             Btn("Demo2D").Click+=(s,e)=>Try(()=>SelectExample(1));
@@ -85,6 +87,7 @@ namespace MouseFeat
 
         void SelectExample(int index)
         {
+            KeepMeshSettings();
             bool sample=index!=0;
             var next=index==1?Import.FromBytes(Import.Resource(FrameExample)):index==2?originals[0]:pet;
             var settings=options.Copy();
@@ -102,14 +105,17 @@ namespace MouseFeat
             Btn("DemoCurrent").IsEnabled=scene==0;
             Pick(Btn("Demo2D"),index==1);Pick(Btn("Demo3D"),index==2);Pick(Btn("DemoCurrent"),index==0);
             Label("PetName").Text=index==2?"墨团  ·  3D":next.Name;
-            Label("PetType").Text=settings.Cat3D?"关节动画":Sprite(next)?"逐帧动画":"实时动画";
+            Label("PetType").Text=next.IsMesh?"GLB 模型":settings.Cat3D?"关节动画":Sprite(next)?"逐帧动画":"实时动画";
             Label("PetType").Visibility=Visibility.Visible;
-            Label("TemplateIntro").Text=settings.Cat3D?
+            Label("TemplateIntro").Text=next.IsMesh?"点动作检查场景效果。用「动作映射」更换每种情境播放的 Blender 动画。":settings.Cat3D?
                 "可单独调节关节，也可导出模板用 Blender 编辑。缺少的动作沿用内置姿态。":
                 Sprite(next)?"仅待机必备。先做移动、冲刺和点击，再为互动、追赶和休息添加动作。":
                 "先选动作检查效果。点「墨团 2D」或「墨团 3D」查看可编辑的完整示例。";
-            Get<TextBox>("ProjectName").Text=Unique(index==2?"墨团 · 立体":next.Name);
-            Btn("EditRig").IsEnabled=settings.Cat3D;
+            initialProjectName=Unique(index==2?"墨团 · 立体":next.Name);
+            Get<TextBox>("ProjectName").Text=initialProjectName;
+            Btn("EditRig").Content=next.IsMesh?"动作映射":"编辑关节";
+            Btn("EditRig").ToolTip=next.IsMesh?"分配 GLB 模型的动作":"编辑当前墨团的关节";
+            Btn("EditRig").IsEnabled=settings.Cat3D||next.IsMesh;
             fillingSample=true;
             Get<ComboBox>("TemplatePointer").SelectedIndex=Math.Max(0,Array.IndexOf(TemplateProps,settings.ScenePointer));
             fillingSample=false;
@@ -117,17 +123,18 @@ namespace MouseFeat
             Get<CheckBox>("ProjectInteractive").IsChecked=settings.ChasePlay;
             Btn("TestRandom").IsEnabled=ActivityPolicy.Weights(settings).Sum()>0;
             int[] counts=settings.Cat3D?RigEditor.FrameCounts(settings.CatRig):null;
+            var map=next.IsMesh?MeshAsset.Bindings.Read(next.Mapping):null;
             int supplied=0;
             for(int i=0;i<Motions.Length;i++){
-                var info=Sprite(next)?stage.Info(Motions[i]):counts==null?"程序动作":
+                var info=next.IsMesh?(String.IsNullOrEmpty(map.Clips[i])?"沿用":map.Clips[i]):Sprite(next)?stage.Info(Motions[i]):counts==null?"程序动作":
                     counts[i]>0?counts[i]+" 个关节关键帧":"内置或沿用";
-                bool provided=counts!=null?counts[i]>0:Sprite(next)&&!info.StartsWith("沿用");
+                bool provided=next.IsMesh?!String.IsNullOrEmpty(map.Clips[i]):counts!=null?counts[i]>0:Sprite(next)&&!info.StartsWith("沿用");
                 if(provided)supplied++;
                 descriptions[i]=Motions[i]+"   ·   "+info;
                 clipButtons[i].ToolTip=descriptions[i];
-                clipButtons[i].Opacity=provided || (!Sprite(next)&&counts==null)?1:0.65;
+                clipButtons[i].Opacity=provided || (!next.IsMesh&&!Sprite(next)&&counts==null)?1:0.65;
             }
-            Label("CoverageLabel").Text=Sprite(next)||counts!=null?"自制 "+supplied+" / 15":"内置动作";
+            Label("CoverageLabel").Text=next.IsMesh?"绑定 "+supplied+" / 15":Sprite(next)||counts!=null?"自制 "+supplied+" / 15":"内置动作";
             TestClip(12);
             Note("试播不影响桌面。导入 ZIP、Aseprite JSON 或 .rig.json，也可另存到个人库。");
         }
@@ -145,6 +152,7 @@ namespace MouseFeat
 
         void EditSampleRig()
         {
+            if(samplePet.IsMesh){ShowMesh();return;}
             string data=sampleOptions.CatRig;
             int action=stage.Playing;
             if(sampleIndex==2 && (dirty || imported || pet.Name!=baseline.Name))
@@ -183,6 +191,7 @@ namespace MouseFeat
         }
         void DownloadAsset()
         {
+            if(samplePet.IsMesh){SaveModel(samplePet);return;}
             bool rig=sampleOptions.Cat3D, frames=Sprite(samplePet);
             var dialog=new SaveFileDialog {
                 FileName=sampleIndex==2?"ink-cat.rig.json":sampleIndex==1?"ink-cat-2d.zip":

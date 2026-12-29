@@ -48,8 +48,41 @@ namespace MouseFeat
             rig=json;
         }
 
+        [DefaultDllImportSearchPaths(Location)]
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
+        static extern IntPtr mf_glb_open_v1(byte[] data,int length,[Out] byte[] report,int capacity);
+        [DefaultDllImportSearchPaths(Location)]
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
+        static extern int mf_glb_map_v1(NativePreview scene,byte[] mapping,int length);
+
+        internal MeshAsset Catalog { get; private set; }
+        internal NativePreview(byte[] glb) : base(true){OpenMesh(glb);}
+        void OpenMesh(byte[] glb)
+        {
+            var report=new byte[256*1024];
+            try {
+                SetHandle(mf_glb_open_v1(glb,glb.Length,report,report.Length));
+                Catalog=new MeshAsset(report);
+                if(IsInvalid)throw new InvalidDataException("GLB 模型加载失败。");
+            }
+            catch(EntryPointNotFoundException ex){throw new IOException("需要新版 mousefeat_preview.dll，请完整解压同一个便携包。",ex);}
+            catch(DllNotFoundException ex){throw new IOException("找不到 mousefeat_preview.dll，请完整解压便携包。",ex);}
+            catch {Dispose();throw;}
+        }
+        internal void BindMesh(string mapping)
+        {
+            if(String.IsNullOrEmpty(mapping) || mapping.Length>65536)throw new InvalidDataException("模型需要有效的场景动作配置。");
+            byte[] data=Encoding.UTF8.GetBytes(mapping);
+            if(mf_glb_map_v1(this,data,data.Length)!=1)throw new InvalidDataException("请检查动作名称、朝向和绑定数量，或重新导入原始 GLB。");
+        }
+
         internal NativePreview(Pet pet,int mode) : base(true)
         {
+            if(mode==0 && pet.IsMesh) {
+                OpenMesh(MeshAsset.Bytes(pet));
+                try { BindMesh(pet.Mapping); } catch {Dispose();throw;}
+                return;
+            }
             byte[] bytes=mode==0?Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=17*1024*1024}.Serialize(pet)):new byte[]{0};
             try { SetHandle(mf_preview_new(bytes,bytes.Length,mode)); }
             catch(DllNotFoundException ex) {throw new IOException("找不到工坊绘图库。请将新版 ZIP 完整解压，保留两个程序和 mousefeat_preview.dll。",ex);}

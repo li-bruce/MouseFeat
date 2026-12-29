@@ -43,6 +43,10 @@ foreach ($item in (Get-ChildItem -LiteralPath 'src\Studio' -File -Filter '*.xaml
 $bird = Get-Item -LiteralPath ('examples\' + [char]0x84DD + [char]0x7FBD + '.zip')
 $refs += "/resource:$($bird.FullName),Bird.zip"
 $refs += '/resource:examples\ink-cat.rig.json,InkCatRig.json'
+foreach($name in @('dog.glb','dog.blend','README.md')){
+  $refs += "/resource:examples\dog\$name,kit/examples/dog/$name"
+}
+if(Test-Path 'docs\MODELS.md'){ $refs += '/resource:docs\MODELS.md,kit/docs/MODELS.md' }
 $refs += '/resource:examples\ink-cat.rig.json,kit/examples/ink-cat.rig.json'
 foreach ($asset in @('ink-cat-2d.zip','ink-cat-2d-template.zip')) {
   $refs += "/resource:examples\$asset,kit/examples/$asset"
@@ -107,7 +111,7 @@ if (!$ChecksOnly) {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.exe'),'MouseFeat.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'mousefeat_preview.dll'),'mousefeat_preview.dll')
-        $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse | Where-Object { $_.Extension -ne '.pyc' })
+        $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse | Where-Object { $_.Extension -notin '.pyc','.blend1','.blend2' -and $_.FullName -notlike "$PSScriptRoot\docs\site\*" -and $_.Name -ne 'index.html' })
         foreach($item in $items) {
           $name = $item.FullName.Substring($PSScriptRoot.Length+1).Replace('\','/')
           [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$name)

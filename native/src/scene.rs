@@ -55,6 +55,7 @@ enum Appearance {
     Shoal,
     Vector(Box<Art>),
     Model(Box<crate::volume::Volume>),
+    Mesh(Box<crate::glb::Model>),
     Frames(Media),
 }
 impl Appearance {
@@ -93,6 +94,19 @@ impl Appearance {
         {
             return None;
         }
+        if let Some(blob) = pet.mesh.take().filter(|s| !s.is_empty()) {
+            if blob.len() > 16 * 1024 * 1024
+                || pet.image.as_deref().is_some_and(|v| !v.is_empty())
+                || pet.animation.as_deref().is_some_and(|v| !v.is_empty())
+            {
+                return None;
+            }
+            let mapping = crate::model::Mapping::read(pet.mapping.as_deref()?).ok()?;
+            let bytes = STANDARD.decode(blob.as_bytes()).ok()?;
+            drop(blob);
+            let model = crate::glb::Model::load(&bytes, &mapping.clips, mapping.yaw as f32).ok()?;
+            return Some(Self::Mesh(Box::new(model)));
+        }
         if let Some(blob) = pet.animation.take().filter(|s| !s.is_empty()) {
             if blob.len() > 16 * 1024 * 1024 {
                 return None;
@@ -124,6 +138,7 @@ impl Appearance {
     }
     fn clip_duration(&self, index: usize) -> Option<f64> {
         match self {
+            Self::Mesh(m) => m.duration(crate::model::STATES[leisure::FIRST + index]),
             Self::Frames(m) => m.duration(crate::model::STATES[leisure::FIRST + index]),
             _ => None,
         }
@@ -1002,6 +1017,7 @@ impl Scene {
             }
         }
         let duration = match &self.skin {
+            Appearance::Mesh(m) => a.action.cue().and_then(|cue| m.duration(cue)),
             Appearance::Frames(m) => a.action.cue().and_then(|cue| m.duration(cue)),
             _ => None,
         };
@@ -1019,7 +1035,7 @@ impl Scene {
         let reach = match self.skin {
             Appearance::Shoal => 112.,
             Appearance::Model(_) | Appearance::Vector(_) => 108.,
-            Appearance::Frames(_) => 130.,
+            Appearance::Mesh(_) | Appearance::Frames(_) => 130.,
         };
         2 * ((scale * reach).ceil() as i32 + 2).min(1024)
     }
@@ -1078,6 +1094,7 @@ impl Scene {
         actor.scale *= 1. - p.portal as f32;
         let p = &actor;
         match &mut self.skin {
+            Appearance::Mesh(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Model(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Frames(v) => v.draw(s, p, x, y),
@@ -1088,7 +1105,20 @@ impl Scene {
             }
         }
     }
+    pub fn uses_mesh(&self) -> bool {
+        matches!(self.skin, Appearance::Mesh(_))
+    }
+    /// Don't let high-polling mice or 240 Hz displays force a software-skinned
+    /// mesh through more frames than the economical desktop policy requests.
+    pub fn frame_limit(&self, refresh: u32) -> u32 {
+        if self.opt.economy && self.uses_mesh() {
+            refresh.min(60)
+        } else {
+            refresh
+        }
+    }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
+        let refresh = self.frame_limit(refresh);
         if self.leisure.playing() {
             if let Appearance::Frames(m) = &self.skin {
                 if m.playing_free_clip() {
@@ -1141,6 +1171,9 @@ mod commands;
 #[cfg(test)]
 #[path = "scene/leisure_tests.rs"]
 mod leisure_tests;
+#[cfg(test)]
+#[path = "scene/mesh_tests.rs"]
+mod mesh_tests;
 #[cfg(test)]
 #[path = "scene/preview.rs"]
 mod preview;

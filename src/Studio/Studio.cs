@@ -52,7 +52,8 @@ namespace MouseFeat
         public T Get<T>(string key) where T:FrameworkElement
         {
             return (T)(win.FindName(key) ?? (activityPanel==null?null:activityPanel.FindName(key))
-                ?? (templatePanel==null?null:templatePanel.FindName(key)));
+                ?? (templatePanel==null?null:templatePanel.FindName(key))
+                ?? (meshPanel==null?null:meshPanel.FindName(key)));
         }
         Button Btn(string key) { return Get<Button>(key); }
         TextBlock Label(string key) { return Get<TextBlock>(key); }
@@ -82,16 +83,17 @@ namespace MouseFeat
             win.PreviewDragOver+=(s,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
             win.PreviewDrop+=(s,e)=>{
                 var data=e.Data.GetData(DataFormats.FileDrop) as string[];
-                if(data!=null && data.Length>0) Try(()=>Open(data[0]));
+                if(data!=null && data.Length>0) Try(()=>{if(CanReplaceMesh())Open(data[0]);});
                 e.Handled=true;
             };
             Btn("FollowTab").Click+=(s,e)=>Tab(false);
-            Btn("SkinTab").Click+=(s,e)=>Tab(true);
+            Btn("SkinTab").Click+=(s,e)=>Try(()=>{if(pet.IsMesh)ShowMesh();else Tab(true);});
             Btn("Pause").Click+=(s,e)=>pause();
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             Get<RadioButton>("View25D").Checked+=(s,e)=>ChangeView(false);
             Get<RadioButton>("View3D").Checked+=(s,e)=>ChangeView(true);
             InitializeTools();
+            InitializeMesh();
             Settings=new Interaction();
             Settings.Committed=code=>{
                 if(Notify!=null)Notify(code);
@@ -356,6 +358,7 @@ namespace MouseFeat
             SyncView();
             Label("Applied").Text="已保存到桌面  ·  "+SavedName+(committed.Cat3D?"  ·  3D":"");
             bool modified=scene==0 && (dirty || imported || pet.Name!=baseline.Name);
+            if(toolPage!=ToolPage.None){Btn("Keep").Visibility=Visibility.Collapsed;return;}
             Btn("Keep").Visibility=modified?Visibility.Visible:Visibility.Collapsed;
             Btn("Apply").Content=modified?"保存并启用":"应用到桌面";
         }
@@ -383,7 +386,7 @@ namespace MouseFeat
                 Get<ComboBox>("ScenePointer").SelectedIndex=Array.IndexOf(Props,options.ScenePointer);
                 Get<TextBox>("SceneName").Text=Unique(SceneTitle);
             }else{
-                if(leaving || (pet!=null && !String.IsNullOrEmpty(pet.Profile)))options=committed.Copy();
+                if(leaving || (pet!=null && (pet.IsMesh || !String.IsNullOrEmpty(pet.Profile))))options=committed.Copy();
                 options.Cat3D=committed.Cat3D;
                 options.Scene=options.SceneName=options.ScenePointer="";
                 options.SceneDistance=options.SceneResponse=-1;
@@ -393,9 +396,9 @@ namespace MouseFeat
             imported=fresh; dirty=false; baseline=value.Copy(); pet=value.Copy();
             stage.Change(pet,mode);
             bool media=CustomPicture(pet),demo=mode>0,fish=mode==2;
-            if(demo || leaving || rulesOpen)Tab(false);
+            if(demo || leaving || rulesOpen || pet.IsMesh)Tab(false);
             Label("PetName").Text=demo?SceneTitle:pet.Name;
-            Label("PetType").Text=demo?"互动场景":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":"实时动画";
+            Label("PetType").Text=demo?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":"实时动画";
             Get<Border>("Backdrop").Background=Color(fish?"#D2EDEE":mode==1?"#F8E8DC":"#D9EFE6");
             var rowActions=Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
             rowActions.Visibility=demo?Visibility.Collapsed:Visibility.Visible;
@@ -412,7 +415,7 @@ namespace MouseFeat
             Get<CheckBox>("Gestures").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Get<CheckBox>("Outline").Visibility=fish?Visibility.Collapsed:Visibility.Visible;
             Get<CheckBox>("Outline").IsEnabled=!media;
-            Btn("SkinTab").Content=demo?"场景编辑":media?"素材详情":"造型编辑";
+            Btn("SkinTab").Content=pet.IsMesh?"动作映射":demo?"场景编辑":media?"素材详情":"造型编辑";
             Panel("Parts").Visibility=media?Visibility.Collapsed:Visibility.Visible;
             var details=Panel("Details");
             details.Visibility=media?Visibility.Visible:Visibility.Collapsed;
@@ -458,22 +461,26 @@ namespace MouseFeat
             }
             var value=Import.Load(path);
             value.Name=Unique(value.Name);
-            Page(false); mine=false; Choose(value,true); Tab(true);
+            Page(false); mine=false; Choose(value,true);
+            if(value.IsMesh){ShowMesh();return;}
+            Tab(true);
             Note("已读入预览。检查动作后可仅保存到本地，或保存并启用。");
         }
         void ChooseFile()
         {
-            var dialog=new OpenFileDialog{Title="导入桌宠、动作 ZIP、Aseprite JSON、墨团 .rig.json 或透明 PNG",
-                Filter="桌宠文件|*.zip;*.json;*.png|动画包|*.zip|宠物、Aseprite 精灵表或 3D 关节配置|*.json|透明图片|*.png"};
-            if(dialog.ShowDialog(win)==true) Open(dialog.FileName);
+            var dialog=new OpenFileDialog{Title="导入 GLB、桌宠、动作 ZIP、Aseprite JSON、墨团 .rig.json 或透明 PNG",
+                Filter="桌宠文件|*.glb;*.zip;*.json;*.png|Blender 三维模型|*.glb|动画包|*.zip|宠物、Aseprite 精灵表或 3D 关节配置|*.json|透明图片|*.png"};
+            if(dialog.ShowDialog(win)==true && CanReplaceMesh()) Open(dialog.FileName);
         }
         void SavePet()
         {
             if(NameTaken(pet.Name))
             {
-                Tab(true); Get<TextBox>("NameBox").Focus();
+                if(pet.IsMesh){ShowMesh();Get<TextBox>("MeshName").Focus();}
+                else {Tab(true); Get<TextBox>("NameBox").Focus();}
                 throw new InvalidDataException("已经有同名桌宠或场景，请换个名字另存。");
             }
+            if(pet.IsMesh)pet=ProjectProfile.Snapshot(pet,options,pet.Name);
             Packs.Save(pet);
             library.Add(catalog.Remember(pet));
         }
@@ -495,7 +502,7 @@ namespace MouseFeat
                 Filter=zip?"动作帧包|*.zip":"桌宠包|*.pet.json",OverwritePrompt=true};
             if(dialog.ShowDialog(win)!=true) return;
             if(zip) File.WriteAllBytes(dialog.FileName,Import.RenamedZip(pet));
-            else Packs.Export(pet,dialog.FileName);
+            else Packs.Export(pet.IsMesh?ProjectProfile.Snapshot(pet,options,pet.Name):pet,dialog.FileName);
             Note("已导出 "+Path.GetFileName(dialog.FileName));
         }
         void Guide()

@@ -3,6 +3,7 @@
 mod art;
 mod chase;
 mod control;
+mod glb;
 mod leisure;
 mod media;
 mod model;

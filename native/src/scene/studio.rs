@@ -123,6 +123,10 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
     } else {
         Appearance::Shoal
     };
+    make_preview(skin, mode)
+}
+
+fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
     let mut scene = Scene::new(Options::default(), skin);
     if mode != 0 {
         let mut ctl = Controls::default();
@@ -139,6 +143,63 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         last_time: 0.,
         taps: ChaseClicks::default(),
     }))
+}
+
+/// Decode a self-contained GLB without marshaling a base64 project through
+/// the preview ABI. The caller owns the output bytes; no Rust slice survives.
+#[no_mangle]
+pub unsafe extern "C" fn mf_glb_open_v1(
+    data: *const u8,
+    size: i32,
+    out: *mut u8,
+    capacity: i32,
+) -> *mut Preview {
+    let none = std::ptr::null_mut();
+    if data.is_null()
+        || out.is_null()
+        || !(1..=12 * 1024 * 1024).contains(&size)
+        || !(2..=256 * 1024).contains(&capacity)
+    {
+        return none;
+    }
+    let bytes = std::slice::from_raw_parts(data, size as usize);
+    let (ptr, report) = match crate::glb::Model::load(bytes, &[], 0.) {
+        Ok(model) => {
+            let report = serde_json::json!({"clips":model.clips()});
+            (make_preview(Appearance::Mesh(Box::new(model)), 0), report)
+        }
+        Err(message) => (none, serde_json::json!({"error":message})),
+    };
+    let report = report.to_string();
+    if report.len() >= capacity as usize {
+        mf_preview_free(ptr);
+        return none;
+    }
+    std::ptr::copy_nonoverlapping(report.as_ptr(), out, report.len());
+    *out.add(report.len()) = 0;
+    ptr
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_glb_map_v1(ptr: *mut Preview, bytes: *const u8, size: i32) -> i32 {
+    let Some(view) = ptr.as_mut() else { return 0 };
+    let Appearance::Mesh(model) = &mut view.scene.skin else {
+        return 0;
+    };
+    if bytes.is_null() || !(1..=65536).contains(&size) {
+        return 0;
+    }
+    let Ok(raw) = std::str::from_utf8(std::slice::from_raw_parts(bytes, size as usize)) else {
+        return 0;
+    };
+    let Ok(map) = crate::model::Mapping::read(raw) else {
+        return 0;
+    };
+    if model.rebind(&map.clips, map.yaw as f32).is_err() {
+        return 0;
+    }
+    view.last_action = -1;
+    1
 }
 
 #[no_mangle]
@@ -320,7 +381,8 @@ impl Preview {
             }
         }
         let fish = scene.play.mode == Mode::Fish;
-        let model = args.cat_3d != 0 && !fish;
+        let mesh = matches!(scene.skin, Appearance::Mesh(_));
+        let model = args.cat_3d != 0 && !fish && !mesh;
         if model && self.flat.is_none() {
             self.flat = Some(std::mem::replace(
                 &mut scene.skin,
@@ -392,6 +454,19 @@ impl Preview {
         } else {
             5.4 * zoom
         };
+        // The mapping editor can study an action at its native pace, without
+        // the pursuit path, gates, or live pointer shortening the source clip.
+        if mesh && args.rig_phase >= 3. && (0..15).contains(&args.action) {
+            let mut pose = sample(0, t, 4.9 * zoom.min(1.1), w, h);
+            pose.x = w * 0.5;
+            pose.y = h * 0.46;
+            pose.state = crate::model::STATES[args.action as usize];
+            pose.cue = Some(pose.state);
+            pose.rig_phase = 1. + (args.rig_phase - 3.).clamp(0., 0.999999);
+            pose.free_phase = pose.rig_phase - 1.;
+            scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
+            return 255;
+        }
         if model && (1.0..2.0).contains(&args.rig_phase) {
             let phase = args.rig_phase - 1.;
             let base = match args.action {
@@ -420,6 +495,10 @@ impl Preview {
                 4.2 * zoom.min(1.15)
             };
             let mut pose = sample(0, t, k, w, h);
+            if mesh {
+                pose.x = w * 0.5;
+                pose.y = h * 0.46;
+            }
             if let Some((index, phase)) = leisure_preview(scene, args, t) {
                 leisure::perform(
                     &mut pose,
@@ -447,6 +526,11 @@ impl Preview {
                 1.84
             };
             let mut pose = sample(if demo { 2 } else { 0 }, t, k, w, h);
+            if mesh {
+                pose.x = w * 0.5;
+                pose.y = h * 0.5;
+                pose.scale = 1.42;
+            }
             if demo {
                 pose.x = w * 0.56;
                 pose.y = h * 0.52;
@@ -474,6 +558,11 @@ impl Preview {
         }
         if !live && !demo && !pursuit {
             let mut pose = sample(args.action, t, scale, w, h);
+            if mesh {
+                pose.x = w * 0.5;
+                pose.y = h * 0.46;
+                pose.scale = 4.9 * zoom.min(1.1);
+            }
             self.transition.apply(&mut pose, changed, dt);
             scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
             return 255;

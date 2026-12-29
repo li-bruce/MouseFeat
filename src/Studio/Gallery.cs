@@ -33,7 +33,7 @@ namespace MouseFeat
                 bool model,sprite;
                 if(!catalog.Thumbnail(item,out img,out model,out sprite)){
                     sprite=Sprite(item);
-                    model=mode==0 && custom && ProjectProfile.IsModel(item);
+                    model=mode==0 && custom && (item.IsMesh || ProjectProfile.IsModel(item));
                     if(!portraits.TryGetValue(key,out img)){
                         var card=preset??new Options();
                         if(model) ProjectProfile.Read(item,card);
@@ -56,6 +56,7 @@ namespace MouseFeat
                 System.Windows.Automation.AutomationProperties.SetAutomationId(button,preset!=null?"CustomScene"+container.Children.Count:mode==1?"LaserCard":mode==2?"FishCard":"PetCard"+container.Children.Count);
                 if(chosen)selected=container.Children.Count;
                 button.Click+=(s,e)=>Try(()=>{
+                    if(!CanReplaceMesh())return;
                     Choose(catalog.Resolve(item),false,mode,preset);
                     Note(mode==0?"预览中，点击「应用到桌面」切换。":"正在工坊内试玩。应用到桌面后，下次启动也会使用此场景。");
                 });

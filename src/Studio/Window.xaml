@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   Width="912" Height="731" MinWidth="660" MinHeight="510" WindowStartupLocation="CenterScreen"
-  Title="MouseFeat · 桌宠工坊  v0.7.0 · 3D" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#203332"
+  Title="MouseFeat · 桌宠工坊  v0.8.0 · 3D" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#203332"
   Background="#FBFAF6" AllowDrop="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <SolidColorBrush x:Key="Leaf" Color="#13695A"/>
@@ -119,12 +119,12 @@
               <Button Name="ActivityTab" Content="自由行为" FontWeight="SemiBold" BorderThickness="0" Padding="10,7" ToolTip="设置等待、间隔和随机动作"/>
               <Button Name="Interactions" Content="交互配置" FontWeight="SemiBold" BorderThickness="0" Padding="10,7" ToolTip="阅读与打字避让、快捷键、鼠标指令和道具"/>
               <Button Name="TemplateTab" Content="模板与创作" FontWeight="SemiBold" BorderThickness="0" Padding="10,7" ToolTip="黑猫 2D 和 3D 示例、动作分组、指针、场景测试和个人库"/>
-              <Button Name="RigTab" Content="3D 动画" FontWeight="SemiBold" BorderThickness="0" Padding="10,7" ToolTip="打开立体墨团，试播和编辑关节动作，导入或导出 .rig.json"/>
+              <Button Name="RigTab" Content="3D 动画" FontWeight="SemiBold" BorderThickness="0" Padding="10,7" ToolTip="导入 GLB、绑定场景动作，体验麦芽或编辑墨团关节"/>
             </StackPanel>
           </Border>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-          <Button Name="ImportButton" ToolTip="导入桌宠包、动画 ZIP、透明 PNG、Aseprite 精灵表 JSON 或墨团 .rig.json">
+          <Button Name="ImportButton" ToolTip="导入 GLB 模型、桌宠包、动画 ZIP、透明 PNG、Aseprite 精灵表 JSON 或墨团 .rig.json">
             <StackPanel Orientation="Horizontal">
               <Path Stroke="#203332" StrokeThickness="1.5" StrokeLineJoin="Round" Margin="0,3,7,0" Data="M 7,0 L 7,10 M 3,6 L 7,10 11,6 M 1,10 L 1,14 13,14 13,10"/>
               <TextBlock Text="导入桌宠"/>
@@ -196,7 +196,9 @@
           <DockPanel Height="32" VerticalAlignment="Top" Margin="5,0">
             <Button DockPanel.Dock="Right" Name="RigBack" Content="返回设置" Style="{StaticResource Flat}" FontSize="12" Padding="3,2"/>
             <Button DockPanel.Dock="Right" Name="FrameLock" Content="定格" Background="#E0F1E9" BorderThickness="0" Foreground="#13695A" Margin="0,2,9,2" FontSize="12" Padding="10,2" ToolTip="放大查看当前关键帧，调整后点击播放"/>
-            <TextBlock Text="墨团 · 3D 动画" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+            <Button DockPanel.Dock="Right" Name="DogDemo" Content="麦芽示例" Padding="6,2" FontSize="12" Margin="0,2,6,2" ToolTip="查看独立骨架的 GLB 小狗和 15 种动作"/>
+            <Button DockPanel.Dock="Right" Name="GlbImport" Content="导入 GLB" Padding="6,2" FontSize="12" Margin="0,2,6,2" Foreground="#146959"/>
+            <TextBlock Text="墨团" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
           </DockPanel>
           <ContentControl Name="RigHost" Margin="0,34,0,0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
         </Grid>

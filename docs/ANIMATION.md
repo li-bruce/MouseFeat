@@ -4,6 +4,8 @@
 
 ## 从完整示例开始
 
+已有独立骨架的角色可以从 [Blender 导出 GLB](MODELS.md)，在「3D 动画 → 麦芽示例」试用 15 个场景。下方的墨团关节配置只针对内置形体。
+
 打开工坊 **模板与创作**。选「墨团 2D」可以单独播放或下载 230 帧的黑猫示例，选「墨团 3D」可查看关节姿势。要做一只会自主休息的新角色，先读[模型规范和随机动作表](TEMPLATES.md)。在制作指南里同时勾选「自由动作」和「追赶扩展」，就能展开全部 15 组动作。
 
 [完整帧包](../examples/ink-cat-2d.zip) · [配套工作文件](../examples/ink-cat-2d-template.zip) · [Aseprite 导入](EDITORS.md) · [Blender 控制骨脚本](../templates/blender/README.md)

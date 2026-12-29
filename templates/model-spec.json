@@ -4,7 +4,16 @@
   "demo": {
     "frames": "examples/ink-cat-2d.zip",
     "drawingKit": "examples/ink-cat-2d-template.zip",
-    "rig": "examples/ink-cat.rig.json"
+    "rig": "examples/ink-cat.rig.json",
+    "glb": "examples/dog/dog.glb",
+    "blend": "examples/dog/dog.blend"
+  },
+  "external3D": {
+    "format": "glTF 2.0 Binary",
+    "maxBytes": 12582912, "maxTriangles": 32768, "maxVertices": 49152,
+    "maxJoints": 256, "influencesPerVertex": 4, "maxActions": 128,
+    "mapping": "Mapping contains JSON with Version 1, Yaw in degrees and Clips in sequences order. Empty strings use fallback.",
+    "guide": "docs/MODELS.md"
   },
   "frames": {
     "manifest": "pet.json",

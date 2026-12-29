@@ -139,6 +139,31 @@ pub struct Pet {
     pub image: Option<String>,
     #[serde(default)]
     pub animation: Option<String>,
+    #[serde(default)]
+    pub mesh: Option<String>,
+    #[serde(default)]
+    pub mapping: Option<String>,
+}
+/// Bindings are a compact, versioned string in the flat portable pet file.
+/// Keep the GLB payload separate so reassigning an action never re-parses its geometry.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+pub struct Mapping {
+    pub version: u8,
+    pub clips: [String; STATES.len()],
+    pub yaw: i32,
+}
+impl Mapping {
+    pub fn read(s: &str) -> Result<Self, String> {
+        if s.len() > 65536 {
+            return Err("动作绑定数据过大".into());
+        }
+        let value: Self = serde_json::from_str(s).map_err(|_| "请检查 15 项动作绑定的格式")?;
+        if value.version != 1 || !(-180..=180).contains(&value.yaw) {
+            return Err("不支持的动作版本或朝向".into());
+        }
+        Ok(value)
+    }
 }
 fn one() -> f32 {
     1.0
