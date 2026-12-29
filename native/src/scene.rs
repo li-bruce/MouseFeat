@@ -684,12 +684,31 @@ impl Scene {
             255
         }
     }
-    pub fn caret(&mut self, point: Option<(i32, i32)>) {
+    fn leave_paragraph(&mut self) {
+        let rest = &mut self.play.rest;
+        let mut visible = rest.last;
+        if rest.release(&mut visible) {
+            self.motion.resume_from(visible);
+        }
+    }
+    pub fn caret(&mut self, point: Option<(i32, i32)>, foreground_changed: bool) {
         if self.play.reading {
+            // Different windows can have identical caret geometry. An old
+            // paragraph never establishes a safe location in a new window.
+            if foreground_changed {
+                self.leave_paragraph();
+                self.play.rest.mouse = None;
+                self.play.rest.caret = None;
+            }
             self.play.rest.caret(point);
         }
     }
     pub fn pose(&mut self, f: Input, dt: f64) -> Pose {
+        if self.play.rest.target.is_some() && (f.down || f.clicks != 0 || f.wheel != 0) {
+            // Reset pursuit before consuming the event so the first click or
+            // roll survives the transition out of a paragraph.
+            self.leave_paragraph();
+        }
         let a = &mut self.play;
         let playing = a.mode != Mode::Off;
         let opt = a.tuned.as_ref().unwrap_or(&self.opt);
@@ -813,7 +832,8 @@ impl Scene {
         if self.play.rest.animating() {
             return refresh;
         }
-        if !self.play.parked && self.motion.chasing() {
+        let perched = self.play.rest.target.is_some() && !self.has_pointer();
+        if !perched && !self.play.parked && self.motion.chasing() {
             return refresh;
         }
         if self.play.action != Action::None
@@ -824,7 +844,7 @@ impl Scene {
         if self.opt.economy && quiet > self.opt.sleep as f64 + 2.8 && p.nap > 0.999 {
             return 0;
         }
-        if quiet < 1.35 || (0.005..0.99).contains(&p.nap) {
+        if (!perched && quiet < 1.35) || (0.005..0.99).contains(&p.nap) {
             return refresh;
         }
         let idle = match &self.skin {
@@ -983,6 +1003,75 @@ mod tests {
         assert_eq!((calls, resumed), (1, 1));
     }
 
+    #[test]
+    fn leaving_a_paragraph_preserves_the_first_gesture_and_forgets_old_windows() {
+        let dt = 1. / 60.;
+        let f = Input {
+            dpi: 1.,
+            x: 470,
+            y: 200,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 840.,
+                bottom: 540.,
+            },
+            ..Default::default()
+        };
+        for event in 0..4 {
+            let mut scene = Scene::new(
+                Options {
+                    gestures: true,
+                    ..Default::default()
+                },
+                Appearance::from_pet(CAT, "墨团").unwrap(),
+            );
+            let pose = Pose {
+                x: 126.,
+                y: 134.,
+                scale: 1.,
+                ..Default::default()
+            };
+            scene.play.reading = true;
+            scene.play.rest.last = pose;
+            scene.play.rest.anchor = Some((470, 200));
+            scene.play.rest.checked = true;
+            scene.play.rest.target = Some(reading::Advice {
+                x: pose.x,
+                y: pose.y,
+                alpha: 1.,
+                face: 0.,
+                block: None,
+            });
+            assert!(scene.hz(&pose, 0., 60) < 60);
+            if event < 2 {
+                let first = scene.pose(
+                    Input {
+                        clicks: if event == 0 { 1 } else { 0 },
+                        wheel: if event == 1 { 120 } else { 0 },
+                        ..f
+                    },
+                    dt,
+                );
+                assert!((first.x - pose.x).abs() < 6.);
+                let next = scene.pose(f, dt);
+                assert!(if event == 0 {
+                    next.hit > 0.
+                } else {
+                    next.roll > 0.
+                });
+            } else {
+                let point = (event == 2).then_some((470, 200));
+                scene.caret(point, true);
+                assert_eq!(scene.play.rest.caret, point);
+                assert!(!scene.play.rest.checked);
+                let next = scene.pose(f, dt);
+                assert!((next.x - pose.x).abs() < 6.);
+                assert_eq!(scene.hz(&next, 0., 60), 60);
+            }
+            assert!(scene.play.rest.target.is_none());
+        }
+    }
     #[test]
     fn one_caret_event_wakes_just_long_enough_for_a_single_read() {
         let mut rest = Rest::default();

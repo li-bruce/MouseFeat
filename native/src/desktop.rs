@@ -998,12 +998,14 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 command |= win.ctl.action != Action::None || edge_count > 0;
             }
             edge_count = 0;
+            let foreground_changed = std::mem::take(&mut focus_pending);
             let caret_event = if std::mem::take(&mut caret_pending) {
-                watch.sample(f.bounds, std::mem::take(&mut focus_pending))
+                watch.sample(f.bounds, foreground_changed)
             } else {
                 None
             };
-            let active = changed
+            let active = foreground_changed
+                || changed
                 || command
                 || f.x != prev.x
                 || f.y != prev.y
@@ -1034,7 +1036,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 scene.resume();
             }
             if let Some(position) = caret_event {
-                scene.caret(position);
+                scene.caret(position, foreground_changed);
             }
             let pose = scene.pose(f, dt);
             let side = scene.extent(pose.scale);
