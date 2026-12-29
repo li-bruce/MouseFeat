@@ -207,6 +207,26 @@ function roam() {
     assert.equal(dodge > .9, !!enabled);
     assert.equal(shake > .9, !!enabled);
   }
+  // A two-unit approach on a high-refresh screen used to cause a full
+  // sidestep. Stay planted through noise and yield to a genuine pass.
+  for (const hz of [30, 60, 144, 240]) {
+    frame(-1);
+    const x = cat.anchor_x(), y = cat.anchor_y();
+    const gap = Math.hypot(x, y);
+    for (let i = 0; i < hz; i++) {
+      const inward = 2 * (i % 2) / gap;
+      frame(0, x * inward, y * inward, hz);
+      assert.equal(cat.pass(), 0);
+      assert.ok(Math.hypot(cat.anchor_x() - x, cat.anchor_y() - y) < .01);
+    }
+    let peak = 0;
+    for (let i = 0; i < hz / 2; i++) {
+      const inward = Math.min(140, 550 * i / hz) / gap;
+      frame(0, x * inward, y * inward, hz);
+      peak = Math.max(peak, cat.pass());
+    }
+    assert.ok(peak > .9, `missing dodge at ${hz} Hz`);
+  }
   // A held pointer can cross the cat many times during one selection.
   // Measure total body rotation, including turns that cancel each other.
   for (const hz of [30, 60, 144, 240]) {

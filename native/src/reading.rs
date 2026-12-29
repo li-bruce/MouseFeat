@@ -59,6 +59,23 @@ pub struct Advice {
     pub face: f64,
 }
 
+impl Advice {
+    /// A native insertion caret and the physical cursor can be far apart.
+    /// Never walk to a margin underneath the cursor. Hold the current
+    /// position at low opacity and keep the same paragraph instead.
+    pub fn guard_cursor(self, f: Input, p: &Pose) -> Self {
+        let clearance = 19. * p.scale as f64 + 15. * f.dpi as f64;
+        if (self.x - f.x as f64).hypot(self.y - f.y as f64) < clearance {
+            Self {
+                block: self.block,
+                ..fade(p)
+            }
+        } else {
+            self
+        }
+    }
+}
+
 fn fade(p: &Pose) -> Advice {
     Advice {
         x: p.x,

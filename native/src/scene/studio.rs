@@ -427,10 +427,7 @@ impl Preview {
             if let Some(last) = self.transition.last {
                 scene.motion.resume_from(last);
             }
-            scene.guard = Guard {
-                prev: None,
-                alpha: 1.,
-            };
+            scene.guard = Guard::default();
         }
         let zoom = (size as f32 / 100.).sqrt();
         let scale = if pursuit {

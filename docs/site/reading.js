@@ -8,11 +8,19 @@ function smooth(t) {
   return t * t * (3 - 2 * t);
 }
 
-function margin(node, {x, y, w, h, unit:s}) {
+function outsideBy(r, x, y) {
+  return Math.max(r.left - x, x - r.right, r.top - y, y - r.bottom);
+}
+
+function margin(node, {x, y, w, h, unit:s}, previous) {
   const range = document.createRange();
   range.selectNodeContents(node);
   const b = range.getBoundingClientRect();
   if (!b.width || !b.height || b.top >= h || b.bottom <= 0) return null;
+  // Compare with the last committed box so many small scrolls still add
+  // up. A few pixels cannot flip the choice of side at a viewport edge.
+  if (node === previous?.node && ["left", "right", "top", "bottom"].every(
+    key => Math.abs(b[key] - previous.b[key]) < 5*s)) return previous;
 
   // Prefer an outside corner, then the space over or below the paragraph.
   // On a narrow screen with text on every side, fade near a corner.
@@ -31,12 +39,24 @@ function margin(node, {x, y, w, h, unit:s}) {
     const distance = Math.hypot(cx - x, cy - y);
     const cost = distance + s * (penalty + (occupied ? 800 : 0));
     if (best && cost >= best.cost) continue;
-    // The gait stops one snout length short of its target.
-    const extra = 22 * s / Math.max(1, distance);
-    best = { b, cost, x:cx + (cx - x) * extra, y:cy + (cy - y) * extra,
-      fade:occupied ? .18 : 1 };
+    best = { b, cost, cx, cy, fade:occupied ? .18 : 1 };
   }
-  return best || { b, x:corner, y:clamp(top, 0, h), fade:.12 };
+  if (!best) return { b, x:corner, y:clamp(top, 0, h), fade:.12 };
+
+  // The gait stops one snout length short of its target. Recomputing this
+  // direction from a settled actor magnifies subpixel layout noise into a
+  // full turn. Carry the last approach direction for small layout changes.
+  const {cx, cy} = best;
+  const shift = previous?.cx != null ? Math.hypot(cx - previous.cx, cy - previous.cy) : Infinity;
+  if (shift < 28*s) {
+    best.x = previous.x + (cx - previous.cx);
+    best.y = previous.y + (cy - previous.cy);
+  } else {
+    const extra = 22 * s / Math.max(1, Math.hypot(cx - x, cy - y));
+    best.x = cx + (cx - x) * extra;
+    best.y = cy + (cy - y) * extra;
+  }
+  return best;
 }
 
 // Project the existing walk onto a leap, as in native/src/scene/vault.rs.
@@ -67,15 +87,34 @@ function crossing(now, {x, y, unit:s}, tx, ty, b) {
 }
 
 export function reader() {
-  let node, startX, startY, since, measured, perch, leaving, leap;
+  let node, startX, startY, since, measured, perch, leaving, leap, outside, stale;
   function clear() {
-    node = since = perch = leaving = leap = null;
-    measured = false;
+    node = since = perch = leaving = leap = outside = null;
+    measured = stale = false;
   }
   clear();
 
+  // Scroll changes the document under the mouse, not the player's aim.
+  // Retain the last screen-space target until the debounced hit test.
+  function scroll() {
+    stale = true;
+    node = since = outside = leaving = null;
+    measured = false;
+  }
+
   function point(el, px, py) {
-    const next = el?.closest(controls) ? null : el?.closest(prose);
+    let next = el?.closest(controls) ? null : el?.closest(prose);
+    if (perch && !stale) {
+      // A paragraph may contain links, and its line box is larger than
+      // the ink. Keep one owner across the boundary until a clear exit.
+      if (outsideBy(perch.bounds, px, py) <= 9) next = perch.node;
+      if (next === perch.node) {
+        node = next;
+        measured = true;
+        since = outside = null;
+        return;
+      }
+    }
     if (next !== node || (!measured && Math.hypot(px - startX, py - startY) > 9)) {
       node = next;
       startX = px;
@@ -87,21 +126,37 @@ export function reader() {
 
   function frame(now, view) {
     const {x, y, px, py, unit:s} = view;
-    if (perch && !measured) {
-      if (perch.fade === 1) leaving = { b:perch.b, until:now + 450 };
-      perch = null;
+    if (!view.scrolling && stale && !node && perch && outside == null) {
+      // A scroll can end on a link or a few pixels outside the same line.
+      // Recheck its box once, after the scroll debounce, never per move.
+      const r = perch.node.getBoundingClientRect();
+      if (r.width && r.height && outsideBy(r, px, py) <= 9) node = perch.node;
     }
-    if (node && !measured && !leap) {
+    if (!view.scrolling && node && !measured && !leap) {
       since ??= now;
-      if (now - since >= 220) {
+      if (now - since >= (stale ? 90 : 220)) {
         measured = true;
-        perch = margin(node, view);
+        perch = margin(node, view, perch);
         if (perch) {
-          leaving = null;
-          if (perch.fade === 1) leap = crossing(now, view, perch.x, perch.y, perch.b);
+          perch.node = node;
+          perch.bounds = node.getBoundingClientRect();
+          outside = leaving = null;
+          if (!stale && perch.fade === 1) leap = crossing(now, view, perch.x, perch.y, perch.b);
         }
       }
     }
+    if (!view.scrolling && perch && !measured) {
+      // Keep the old corner through line gaps and the next paragraph's
+      // dwell. A deliberate pull into open space still leaves immediately.
+      outside ??= now;
+      const distance = outsideBy(perch.bounds, px, py);
+      if ((!stale && distance > (node ? 120 : 44)*s) ||
+          now - outside >= (node ? 340 : 130)) {
+        if (!stale && perch.fade === 1) leaving = { b:perch.b, until:now + 450 };
+        perch = outside = null;
+      }
+    }
+    if (!view.scrolling && (measured || (!node && !perch))) stale = false;
     const tx = perch ? perch.x : px, ty = perch ? perch.y : py - 9*s;
     if (leaving && !leap) {
       if (now > leaving.until) leaving = null;
@@ -136,5 +191,5 @@ export function reader() {
     }
     return { x:tx, y:ty, fade, reading:!!perch, lift, height, tilt };
   }
-  return { point, clear, frame };
+  return { point, clear, scroll, frame };
 }

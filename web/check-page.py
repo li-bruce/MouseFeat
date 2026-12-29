@@ -195,6 +195,8 @@ def page_gestures(browser):
           if ("gestures" in data) {
             this.play=true;
             if (data.command) track.codes.push(data.command);
+            if (track.park) track.park.push([data.x,data.y,
+              !!document.querySelector("#playground.reading"), data.lift || 0]);
           }
           return super.postMessage(data,...rest);
         }
@@ -283,6 +285,23 @@ def page_gestures(browser):
     wait("track.last.speed<1 && !track.last.busy")
     p.wait_for_function("Number(document.querySelector('.field .cat').style.opacity) > .9")
     capture(p, "reading")
+    # Browsing the edge of a line must not alternate between two targets.
+    # Include long enough pauses to catch dwell-based re-parking, and a
+    # tiny scroll to exercise the approach direction after a remeasure.
+    p.evaluate("track.park=[]")
+    for dx in [-3, 2, -2, 3, -4, 1]:
+        mouse.move(b["x"]+dx, b["y"]+.4*b["height"])
+        p.wait_for_timeout(115 if dx != -2 else 315)
+    mouse.move(b["x"]-3, b["y"]+.4*b["height"])
+    for dy in [3, -3]:
+        p.evaluate("y=>scrollBy({top:y,behavior:'instant'})", dy)
+        p.wait_for_timeout(415)
+    assert p.evaluate("""() => {
+      const samples = track.park;
+      track.park = null;
+      return samples.length > 8 && samples.every(([x,y,reading,lift])=>
+        reading && !lift && Math.hypot(x-samples[0][0],y-samples[0][1]) < .01);
+    }""")
     count = p.evaluate("track.hero")
     mouse.move(1428, b["y"]+b["height"]-6)
     p.wait_for_selector("#playground.vaulting")

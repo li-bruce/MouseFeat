@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=drag1", import.meta.url);
+  const url = new URL("ink.wasm?v=steady2", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());

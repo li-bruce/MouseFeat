@@ -194,12 +194,48 @@ pub struct Input {
     pub wheel: i32,
     pub down: bool,
 }
-#[derive(Default)]
 struct Guard {
     prev: Option<(i32, i32)>,
+    projection: (f64, f64),
+    settling: bool,
     alpha: f64,
 }
+impl Default for Guard {
+    fn default() -> Self {
+        Self {
+            prev: None,
+            projection: (0., 0.),
+            settling: false,
+            alpha: 1.,
+        }
+    }
+}
 impl Guard {
+    // Keep the real hotspot exact. Only extrapolate a filtered velocity:
+    // one pixel at 240 Hz would otherwise punch a 20 px tunnel for one frame.
+    fn forecast(&mut self, dx: f64, dy: f64, dt: f64, dpi: f64) -> (f64, f64, f64) {
+        let ramp = |t: f64| {
+            let u = t.clamp(0., 1.);
+            u * u * (3. - 2. * u)
+        };
+        let distance = (dx * dx + dy * dy).sqrt();
+        let travel = distance / dpi;
+        // A real flick must protect its destination immediately. Require
+        // both speed and travel so isolated high-refresh ticks stay quiet.
+        let flick = ramp((travel - 2.) / 8.) * ramp((travel / dt - 380.) / 520.);
+        let gain = 1. - (1. - flick) * (-32. * dt).exp();
+        let factor = (0.085 / dt).min(140. * dpi / distance.max(0.001));
+        let (x, y) = &mut self.projection;
+        *x += (dx * factor - *x) * gain;
+        *y += (dy * factor - *y) * gain;
+        let length = (*x * *x + *y * *y).sqrt();
+        if length <= 6. * dpi {
+            return (0., 0., 0.);
+        }
+        let ahead = length.min(140. * dpi) * ramp((length / dpi - 6.) / 15.);
+        (*x / length, *y / length, ahead)
+    }
+
     fn protect(
         &mut self,
         frame: Input,
@@ -214,15 +250,9 @@ impl Guard {
             .replace((frame.x, frame.y))
             .unwrap_or((frame.x, frame.y));
         let (dx, dy) = ((frame.x - x) as f64, (frame.y - y) as f64);
-        let dist = (dx * dx + dy * dy).sqrt();
         let dt = dt.clamp(0.001, 0.1);
-        let dpi = frame.dpi as f64;
-        let mut ahead = (dist * 0.085 / dt).min(140. * dpi);
-        let (ux, uy) = if dist == 0. {
-            (0., 0.)
-        } else {
-            (dx / dist, dy / dist)
-        };
+        let dpi = f64::from(frame.dpi).max(0.1);
+        let (ux, uy, mut ahead) = self.forecast(dx, dy, dt, dpi);
         let (hx, hy) = (p.x - frame.x as f64, p.y - frame.y as f64);
         let t = (hx * ux + hy * uy).clamp(0., ahead);
         let nearest = ((hx - t * ux).powi(2) + (hy - t * uy).powi(2)).sqrt();
@@ -247,11 +277,13 @@ impl Guard {
         let r = if frame.down { 22. } else { 15. } * frame.dpi;
         let (cx, cy) = ((frame.x - left) as f32, (frame.y - top) as f32);
         let (tx, ty) = ((ux * ahead) as f32, (uy * ahead) as f32);
+        self.settling = (desired - self.alpha).abs() > 0.003;
         if cx.min(cx + tx) - r < surface.width() as f32
             && cy.min(cy + ty) - r < surface.height() as f32
             && cx.max(cx + tx) + r > 0.
             && cy.max(cy + ty) + r > 0.
         {
+            self.settling |= ahead > 0.5;
             corridor::erase(surface, cx, cy, tx, ty, r);
         }
         (self.alpha * 255.).round() as u8
@@ -264,7 +296,8 @@ struct Rest {
     anchor: Option<(i32, i32)>,
     mouse: Option<(i32, i32)>,
     caret: Option<(i32, i32)>,
-    invalidated: bool,
+    caret_lost: bool,
+    outside: f64,
     quiet: f64,
     cooldown: f64,
     checked: bool,
@@ -283,8 +316,8 @@ impl Rest {
     fn caret(&mut self, point: Option<(i32, i32)>) {
         if point.is_none() || self.caret.is_none() {
             self.checked = false;
-            self.invalidated = point.is_none();
         }
+        self.caret_lost = point.is_none() && self.caret.is_some() && self.target.is_some();
         self.caret = point;
     }
 
@@ -292,6 +325,7 @@ impl Rest {
         let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
         self.leap.is_some()
             || self.exiting.is_some()
+            || self.outside > 0.
             || self.elapsed < self.flight
             || (self.veil - goal).abs() > 0.002
             // A single caret event must be enough to finish the short dwell
@@ -320,7 +354,8 @@ impl Rest {
         self.checked = false;
         self.quiet = 0.;
         self.flight = 0.;
-        self.invalidated = false;
+        self.caret_lost = false;
+        self.outside = 0.;
         if self.target.take().is_none() {
             return false;
         }
@@ -329,6 +364,9 @@ impl Rest {
         p.face = self.last.face;
         p.spine = self.last.spine;
         p.tail = self.last.tail;
+        p.tail_load = self.last.tail_load;
+        p.tail_sway = self.last.tail_sway;
+        p.pass_age = 1.;
         p.scale = self.last.scale;
         p.step = self.last.step;
         p.bank = self.last.bank;
@@ -359,13 +397,14 @@ impl Rest {
         let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
         self.veil += (goal - self.veil) * (1. - (-16. * dt).exp());
         self.cooldown = (self.cooldown - dt).max(0.);
-        if !enabled || f.down || f.clicks != 0 || f.wheel != 0 || self.invalidated {
+        if !enabled || f.down || f.clicks != 0 || f.wheel != 0 {
             self.caret = None;
             return self.release(p);
         }
         if (old.0 as f64 - f.x as f64).hypot(old.1 as f64 - f.y as f64) > dpi {
             *old = mouse;
             self.caret = None;
+            self.caret_lost = false;
         }
         if self.caret.is_some_and(|(x, y)| {
             let b = f.bounds;
@@ -380,20 +419,28 @@ impl Rest {
             (pt.0 as f64 - x as f64).hypot(pt.1 as f64 - y as f64)
         });
         if let Some(to) = self.target {
-            let pad = 9. * dpi;
-            let hold = to.block.is_some_and(|b| b.contains(pt.0, pt.1, pad)) || delta <= pad;
-            let cover =
-                (to.x - f.x as f64).hypot(to.y - f.y as f64) < 19. * p.scale as f64 + 15. * dpi;
-            if cover
-                || (self.origin.scale - p.scale).abs() > 0.01
+            if (self.origin.scale - p.scale).abs() > 0.01
                 || !(f.bounds.left..f.bounds.right).contains(&to.x)
                 || !(f.bounds.top..f.bounds.bottom).contains(&to.y)
             {
                 return self.release(p);
             }
-            if !hold {
+            // A line can be detected up to 11 DIP outside its ink. Keep a
+            // wider exit band, including at the chosen corner where the
+            // cursor mask already protects the pointer. A brief brush of the
+            // edge or a transient missing IME caret shouldn't restart pursuit.
+            let near = |pad: f64| {
+                delta <= pad * dpi || to.block.is_some_and(|b| b.contains(pt.0, pt.1, pad * dpi))
+            };
+            if near(16.) {
+                self.outside = 0.;
+            } else {
+                self.outside += dt;
+            }
+            if self.outside >= 0.14 || (!self.caret_lost && !near(40.)) {
                 let depart = self.elapsed >= self.flight
                     && self.caret.is_none()
+                    && !self.caret_lost
                     && self.leap.is_none()
                     && to.block.is_some_and(|b| b.ink);
                 let released = self.release(p);
@@ -449,6 +496,7 @@ impl Rest {
             let Some(advice) = inspect(input, p, typing) else {
                 return false;
             };
+            let advice = advice.guard_cursor(f, p);
             self.target = Some(advice);
             self.anchor = Some(pt);
             self.origin = *p;
@@ -519,7 +567,12 @@ impl Rest {
         let frame = dt.min(1. / 24.).max(0.0001);
         self.velocity = (dx / frame, dy / frame);
         let speed = dx.hypot(dy) / (frame * p.scale.max(0.1) as f64);
-        let heading = if speed > 20. && u < 0.85 {
+        // A slow first step already has a direction. Looking at the final
+        // resting angle first and then at the path causes a double reversal.
+        let heading = if u < 0.85
+            && (to.x - from.x).hypot(to.y - from.y) > 24. * p.scale as f64
+            && speed > 0.
+        {
             dy.atan2(dx)
         } else {
             to.face
@@ -532,6 +585,12 @@ impl Rest {
         p.spine = steer(self.last.spine, p.face, 10.);
         p.tail = steer(self.last.tail, p.spine, 6.4);
         p.bank = self.last.bank * (-12. * frame).exp();
+        // The invisible follower is still responding to the pointer. Its
+        // acceleration and dodge clock must not animate the resting tail.
+        let decay = (-10. * frame).exp() as f32;
+        p.tail_load = self.last.tail_load * decay;
+        p.tail_sway = self.last.tail_sway * decay;
+        p.pass_age = 1.;
         p.speed = speed;
         p.run = (speed / 125.).min(1.);
         p.step = (self.last.step + std::f64::consts::TAU * crate::motion::cadence(speed) * frame)
@@ -727,10 +786,7 @@ impl Scene {
             pinned_input: None,
             play: Interaction::default(),
             motion: Motion::new(),
-            guard: Guard {
-                prev: None,
-                alpha: 1.,
-            },
+            guard: Guard::default(),
         }
     }
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
@@ -770,10 +826,7 @@ impl Scene {
             if let Some(pose) = continuity {
                 self.motion.resume_from(pose);
             }
-            self.guard = Guard {
-                alpha: 1.,
-                prev: None,
-            };
+            self.guard = Guard::default();
         }
         let a = &mut self.play;
         if a.pointer != c.pointer {
@@ -1176,8 +1229,10 @@ impl Scene {
             // Far-away drags must neither dim nor steer a resting animal.
             let radius = (s.width() as i32 / 2 + (22. * f.dpi).ceil() as i32) as f64;
             if (p.x - f.x as f64).abs() > radius || (p.y - f.y as f64).abs() > radius {
-                self.guard.prev = Some((f.x, f.y));
-                self.guard.alpha = 1.;
+                self.guard = Guard {
+                    prev: Some((f.x, f.y)),
+                    ..Default::default()
+                };
                 return 255;
             }
             mask.down = false;
@@ -1237,6 +1292,11 @@ impl Scene {
     /// The scene requests a cadence. The resident applies the measured CPU
     /// and compositor budget separately, even during high-rate raw input.
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
+        // Finish retracting a visible cursor cutout before a sleeping or
+        // parked cat stops drawing. Distant pointer motion stays cheap.
+        if self.guard.settling {
+            return refresh;
+        }
         if self.leisure.playing() {
             if let Appearance::Frames(m) = &self.skin {
                 if m.playing_free_clip() {
@@ -1302,6 +1362,9 @@ mod mesh_tests;
 #[cfg(test)]
 #[path = "scene/preview.rs"]
 mod preview;
+#[cfg(test)]
+#[path = "scene/reading_tests.rs"]
+mod reading_tests;
 #[cfg(test)]
 #[path = "scene/vault_reel.rs"]
 mod vault_reel;
@@ -2012,6 +2075,66 @@ mod tests {
     }
 
     #[test]
+    fn guard_ignores_quantized_pointer_noise_but_tracks_the_real_hotspot() {
+        let mut pixels = Pixmap::new(160, 80).unwrap();
+        for hz in [60, 144, 240, 360] {
+            for dpi in [1., 1.5, 2.] {
+                let mut guard = Guard::default();
+                let p = Pose {
+                    x: 64. + 42. * dpi,
+                    y: 40.,
+                    scale: dpi as f32,
+                    pass_age: 1.,
+                    ..Default::default()
+                };
+                for n in 0..48 {
+                    let x = 64 + [0, 2, 2, 0][n % 4];
+                    let frame = Input {
+                        x,
+                        y: 40,
+                        dpi: dpi as f32,
+                        ..Default::default()
+                    };
+                    pixels.data_mut().fill(255);
+                    let alpha =
+                        guard.protect(frame, 1. / hz as f64, &p, &mut pixels.as_mut(), 0, 0);
+                    assert_eq!(alpha, 255);
+                    let r = (15. * dpi) as u32;
+                    assert_eq!(pixels.pixel(x as u32 + r - 1, 40).unwrap().alpha(), 0);
+                    assert_eq!(pixels.pixel(x as u32 + r + 1, 40).unwrap().alpha(), 255);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn guard_follows_a_fast_reversal_and_retracts_after_stopping() {
+        for hz in [60, 144, 240, 360] {
+            let dt = 1. / hz as f64;
+            let mut guard = Guard::default();
+            for direction in [1., -1.] {
+                let travel = (1440. * dt).round() * direction;
+                let mut ahead = 0.;
+                for _ in 0..(hz / 24) {
+                    let (x, _, length) = guard.forecast(travel, 0., dt, 1.);
+                    ahead = direction * x * length;
+                }
+                assert!(ahead > 78. && ahead <= 140., "{hz} Hz, ahead {ahead}");
+            }
+            let mut last = 140.;
+            for n in 0..(hz / 6) {
+                let (_, _, ahead) = guard.forecast(0., 0., dt, 1.);
+                assert!(ahead <= last);
+                if n == 0 {
+                    assert!(ahead > 30.);
+                }
+                last = ahead;
+            }
+            assert_eq!(last, 0.);
+        }
+    }
+
+    #[test]
     fn cursor_and_predicted_corridor_are_clear_in_all_directions() {
         let mut pixels = Pixmap::new(320, 320).unwrap();
         let p = Pose {
@@ -2029,7 +2152,7 @@ mod tests {
                     160 - (dx * 24.).round() as i32,
                     160 - (dy * 24.).round() as i32,
                 )),
-                alpha: 1.,
+                ..Default::default()
             };
             for down in [false, true] {
                 pixels.data_mut().fill(255);

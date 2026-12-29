@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=drag1";
-import { showcase } from "./showcase.js?v=drag1";
-import { gestures } from "./gestures.js?v=drag1";
-import { reader } from "./reading.js?v=drag1";
+import { connect } from "./channel.js?v=steady2";
+import { showcase } from "./showcase.js?v=steady2";
+import { gestures } from "./gestures.js?v=steady2";
+import { reader } from "./reading.js?v=steady2";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -53,16 +53,18 @@ function resize() {
     : clamp(width / 810, 1.2, 1.95);
   const scale = Math.max(size, Math.max(width, height) / 1900);
   if (width === w && height === h && scale === unit) return;
-  w = width; h = height;
   // Mobile browser chrome changes the viewport height during ordinary
   // scrolling. Do not reset the pursuit, nap, or pin on those resizes.
+  const heightOnly = width === w && scale === unit && playing;
+  w = width; h = height;
   unit = zoom = scale;
   px = clamp(px ?? w * .56, 6, w - 6);
   py = clamp(py ?? h * .51, 6, h - 6);
   tx = px; ty = py; vx = vy = 0;
   quality = maxQuality();
   samples = cost = 0;
-  reading.clear();
+  if (heightOnly) scroll();
+  else reading.clear();
   ask(true);
 }
 
@@ -89,7 +91,7 @@ function stop() {
   clearTimeout(timer);
   clearTimeout(idleTimer);
   clearTimeout(scrollTimer);
-  raf = timer = idleTimer = lastFrame = lastTick = 0;
+  raf = timer = idleTimer = scrollTimer = lastFrame = lastTick = 0;
 }
 function ask(now = false) {
   if (now) {
@@ -140,9 +142,12 @@ function frame(now) {
   pivot = ease(pivot, Number(orbiting), 9, dt);
   yaw = ease(yaw, angle, 17, dt);
   advanceToy(dt);
-  const read = avoid && !expanded && !pressed && !dragging && !pinned && !sleeping && now >= readingLock;
+  // A wheel command or a brief click inside prose must not briefly pull
+  // the actor off its perch. A committed drag takes over right away.
+  const read = avoid && !expanded && !dragging && !selecting && !pinned && !sleeping &&
+    (advice?.reading || (!pressed && now >= readingLock));
   advice = read && pose ? reading.frame(now, {
-    x:pose.x * unit, y:pose.y * unit, px:tx, py:ty, w, h, unit
+    x:pose.x * unit, y:pose.y * unit, px:tx, py:ty, w, h, unit, scrolling:!!scrollTimer
   }) : null;
   room.classList.toggle("reading", !!advice?.reading);
   room.classList.toggle("vaulting", advice?.lift > 0);
@@ -174,10 +179,13 @@ function showPose(next) {
   // Dim just the small sprite, never the document. A link, a text
   // selection or crossing the head should leave the destination readable.
   const distance = Math.hypot(x - px, y - py) / z;
+  // A parked cat already clears the paragraph. A link inside that text
+  // must not flicker the sprite as the pointer skims its hit box.
+  const linkFade = overLink && !advice?.reading ? .33 + .67 * clamp((distance - 52) / 22, 0, 1) : 1;
   // Keep a continuous drag at one visibility, even as the pointer
   // repeatedly crosses the head, a link or a selection boundary.
   const opacity = orbiting || pinned ? 1 : selecting ? .14 : dragging ? .78 :
-    Math.min(advice?.fade ?? 1, overLink && distance < 65 ? .33 : 1,
+    Math.min(advice?.fade ?? 1, linkFade,
       1 - .64 * pose.pass, clamp((distance - 4) / 13, .22, 1));
   alpha = ease(alpha, opacity, 20, frameTime);
   canvas.style.opacity = alpha.toFixed(3);
@@ -277,7 +285,7 @@ function move(x, y, element, link = false) {
   py = clamp(y, 6, h - 6);
   overLink = link && !dragging;
   room.classList.toggle("is-link", overLink || selecting);
-  if (avoid && !expanded && !pressed && !dragging) reading.point(element, px, py);
+  if (avoid && !scrollTimer && !expanded && !pressed && !dragging) reading.point(element, px, py);
   if (sleeping) action(8, false);
   room.classList.remove("with-ball");
   appear();
@@ -307,7 +315,6 @@ const cancel = gestures({
 function refreshPoint() {
   if (!active() || !playing || expanded || pinned || sleeping || pressed || dragging) return;
   const element = document.elementFromPoint(px, py);
-  reading.clear();
   if (avoid) reading.point(element, px, py);
   overLink = !!element?.closest("a,button,summary,input,select,textarea");
   room.classList.toggle("is-link", overLink || selecting);
@@ -316,9 +323,12 @@ function refreshPoint() {
 function scroll() {
   if (!active() || expanded || pinned || sleeping) return;
   if (!playing) appear();
-  reading.clear();
+  reading.scroll();
   clearTimeout(scrollTimer);
-  scrollTimer = setTimeout(refreshPoint, 150);
+  scrollTimer = setTimeout(() => {
+    scrollTimer = 0;
+    refreshPoint();
+  }, 150);
 }
 window.addEventListener("scroll", scroll, {passive:true});
 // Multi-click can leave a native selection in the document. Only fade
