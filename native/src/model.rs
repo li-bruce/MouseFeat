@@ -67,6 +67,10 @@ pub struct Pose {
     pub pass_age: f64,
     pub cue: Option<&'static str>,
     pub scale: f32,
+    /// Delayed drive (+ launch, - braking) and cornering load, both in [-1,1].
+    /// These are visual signals, independent of the follow position and yaw.
+    pub tail_load: f32,
+    pub tail_sway: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

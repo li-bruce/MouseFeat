@@ -2,6 +2,7 @@
 //! The renderer owns just the selected pet's palette and static contours.
 pub(crate) mod cat;
 pub(crate) mod raster;
+pub(crate) mod tail;
 
 use crate::model::{Pet, Pose};
 use raster::{line, oval, Rgba, Shade};

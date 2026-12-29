@@ -24,7 +24,7 @@ namespace MouseFeat
         WriteableBitmap target;
         Motion motion=new Motion();
         CursorGuard guard=new CursorGuard();
-        double last, begin, animateUntil;
+        double last, begin, animateUntil, drawBudget, scheduled;
         int clicked, wheel, action, releases;
         System.Windows.Point? pressPoint;
         int pressTime;
@@ -72,7 +72,7 @@ namespace MouseFeat
                 frame=new Bitmap(target.PixelWidth,target.PixelHeight,PixelFormat.Format32bppPArgb);
                 g=Graphics.FromImage(frame);
             }
-            demo=mode; pet=value; art=fresh; ClipSeconds=0;
+            demo=mode; pet=value; art=fresh; ClipSeconds=0; drawBudget=0;
             redraw=true; live=false; clicked=wheel=releases=0; pressPoint=null;
             motion=new Motion(); guard=new CursorGuard();
         }
@@ -121,16 +121,26 @@ namespace MouseFeat
             int count=art.Player.Frames(action);
             frameNumber=(frameNumber+step+count)%count; Frozen=true;
         }
+        // Retain fractional time between presentation ticks. Resetting to
+        // "now" on every draw would halve throughput just over a tick budget.
+        internal static bool Due(double now,double step,ref double scheduled)
+        {
+            if(now<scheduled+step) return false;
+            scheduled=Math.Max(scheduled+step,now-step);
+            return true;
+        }
         public void Render(Options opt,bool force=false)
         {
             if(Paused)return;
             double now=Paused?pausedAt:clock.Elapsed.TotalSeconds, elapsed=now-last;
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
             bool cat3D=Cat3DAllowed && opt.Cat3D;
-            // A 144/240 Hz WPF compositor need not reskin a preview every tick.
-            double minStep=!moving ? .030 : pet.IsMesh && opt.Economy ? .014 : .004;
-            if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline && cat3D==lastCat3D &&
-                  (Frozen || RigPhase>0 || elapsed<minStep)) return;
+            // WPF supplies presentation ticks. Give an expensive rig room
+            // for the UI thread without capping light scenes on fast screens.
+            double minStep=moving?drawBudget:Math.Max(.030,drawBudget);
+            if(force || redraw || opt.Size!=lastSize || opt.Outline!=lastOutline || cat3D!=lastCat3D)
+                scheduled=now;
+            else if(Frozen || RigPhase>0 || !Due(now,minStep,ref scheduled)) return;
             redraw=false; lastSize=opt.Size; lastOutline=opt.Outline; lastCat3D=cat3D;
             last=now;
             double time=(now-begin)*sampleSpeed;
@@ -157,8 +167,11 @@ namespace MouseFeat
                 };
                 clicked=wheel=releases=0;
                 host.Opacity=nativeView.Draw(target,state);
+                double work=Math.Min(.100,clock.Elapsed.TotalSeconds-now);
+                drawBudget+=(work*1.14-drawBudget)*(work>drawBudget?.24:.12);
                 return;
             }
+            if(nativeView!=null)nativeView.InvalidateSurface();
             float scale=5.4f*(float)Math.Sqrt(opt.Size/100f);
             if(!String.IsNullOrEmpty(pet.Animation)) scale*=1.1f;
             g.Clear(Color.Transparent);

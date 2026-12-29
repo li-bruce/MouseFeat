@@ -1,5 +1,7 @@
 #[path = "scene/feline.rs"]
 mod feline;
+#[path = "scene/vault.rs"]
+mod vault;
 use crate::{
     art::Art,
     chase::{self, Effects},
@@ -18,7 +20,9 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use tiny_skia::{BlendMode, FillRule, Paint, PathBuilder, PixmapMut, Rect, Transform};
+use tiny_skia::PixmapMut;
+#[path = "scene/corridor.rs"]
+mod corridor;
 
 const CAT: &[u8] = include_bytes!("../../pets/cat.pet.json");
 const FOX: &[u8] = include_bytes!("../../pets/fox.pet.json");
@@ -248,32 +252,7 @@ impl Guard {
             && cx.max(cx + tx) + r > 0.
             && cy.max(cy + ty) + r > 0.
         {
-            let mut paint = Paint::default();
-            paint.anti_alias = false;
-            paint.blend_mode = BlendMode::Clear;
-            if let Some(circle) = PathBuilder::from_circle(cx, cy, r) {
-                surface.fill_path(
-                    &circle,
-                    &paint,
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
-                if ahead > 0.5 {
-                    let transform =
-                        Transform::from_row(ux as f32, uy as f32, -uy as f32, ux as f32, cx, cy);
-                    if let Some(rect) = Rect::from_xywh(0., -r, ahead as f32, 2. * r) {
-                        surface.fill_rect(rect, &paint, transform, None);
-                    }
-                    surface.fill_path(
-                        &circle,
-                        &paint,
-                        FillRule::Winding,
-                        Transform::from_translate(tx, ty),
-                        None,
-                    );
-                }
-            }
+            corridor::erase(surface, cx, cy, tx, ty, r);
         }
         (self.alpha * 255.).round() as u8
     }
@@ -290,6 +269,8 @@ struct Rest {
     cooldown: f64,
     checked: bool,
     target: Option<reading::Advice>,
+    leap: Option<vault::Leap>,
+    exiting: Option<(reading::Advice, f64)>,
     origin: Pose,
     last: Pose,
     elapsed: f64,
@@ -309,19 +290,32 @@ impl Rest {
 
     fn animating(&self) -> bool {
         let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
-        self.elapsed < self.flight || (self.veil - goal).abs() > 0.002
+        self.leap.is_some()
+            || self.exiting.is_some()
+            || self.elapsed < self.flight
+            || (self.veil - goal).abs() > 0.002
             // A single caret event must be enough to finish the short dwell
             // when an otherwise idle renderer has cancelled its sleep timer.
             || (self.caret.is_some() && self.target.is_none() && !self.checked)
     }
 
     fn opacity(&self) -> f64 {
-        1. - self.veil
+        (1. - self.veil) * self.leap.as_ref().map_or(1., vault::Leap::opacity)
+    }
+
+    fn draw_leap(&mut self, p: &mut Pose, f: Input, dt: f64) {
+        if self.leap.as_mut().is_some_and(|leap| leap.draw(p, f, dt)) {
+            self.leap = None;
+        }
     }
 
     // A cleared target hands its final visible pose back to the pursuit
     // controller. Never interpolate from the invisible companion at the mouse.
     fn release(&mut self, p: &mut Pose) -> bool {
+        self.exiting = None;
+        if let Some(leap) = &mut self.leap {
+            leap.interrupt();
+        }
         self.anchor = None;
         self.checked = false;
         self.quiet = 0.;
@@ -390,15 +384,38 @@ impl Rest {
             let hold = to.block.is_some_and(|b| b.contains(pt.0, pt.1, pad)) || delta <= pad;
             let cover =
                 (to.x - f.x as f64).hypot(to.y - f.y as f64) < 19. * p.scale as f64 + 15. * dpi;
-            if !hold
-                || cover
+            if cover
                 || (self.origin.scale - p.scale).abs() > 0.01
                 || !(f.bounds.left..f.bounds.right).contains(&to.x)
                 || !(f.bounds.top..f.bounds.bottom).contains(&to.y)
             {
                 return self.release(p);
             }
+            if !hold {
+                let depart = self.elapsed >= self.flight
+                    && self.caret.is_none()
+                    && self.leap.is_none()
+                    && to.block.is_some_and(|b| b.ink);
+                let released = self.release(p);
+                if depart {
+                    self.leap = vault::Leap::depart(f, p, to);
+                    if self.leap.is_none() {
+                        // A high-polling mouse crosses the edge one pixel at
+                        // a time. Give it a short lead before choosing a jump.
+                        self.exiting = Some((to, 0.22));
+                    }
+                }
+                return released;
+            }
         } else {
+            if let Some((to, left)) = self.exiting.take() {
+                if left > dt && self.caret.is_none() && (self.origin.scale - p.scale).abs() < 0.01 {
+                    self.leap = vault::Leap::depart(f, p, to);
+                    if self.leap.is_none() {
+                        self.exiting = Some((to, left - dt));
+                    }
+                }
+            }
             // Tolerate hand tremor and slow motion into text. A native insertion
             // point shortens dwell, but key repeats cannot bypass the rate limit.
             let typing = self.caret.is_some();
@@ -409,6 +426,8 @@ impl Rest {
             }
             self.quiet += dt;
             if self.checked
+                || self.leap.is_some()
+                || self.exiting.is_some()
                 || self.cooldown > 0.
                 || self.quiet < if typing { 0.05 } else { 0.25 }
                 || chasing
@@ -460,6 +479,15 @@ impl Rest {
                 distance
             };
             self.flight = 0.25 + 1.5 * extent / (325. * scale);
+            // A live insertion caret gets the quiet walk, even on a page
+            // with enough real text and headroom for a leap.
+            if !typing {
+                if let Some(leap) = vault::Leap::approach(f, p, advice) {
+                    self.bend = (0., 0.);
+                    self.flight = leap.seconds(scale);
+                    self.leap = Some(leap);
+                }
+            }
         }
         let to = self.target.unwrap();
         self.elapsed += if self.elapsed < self.flight {
@@ -993,6 +1021,8 @@ impl Scene {
             ) {
                 self.motion.leave_path(p, a.rest.velocity);
             }
+            // Only the ground tangent is handed to the pursuit controller.
+            a.rest.draw_leap(&mut p, f, dt);
             if a.rest.target.is_some() {
                 a.chase = 0.;
             }
@@ -1024,7 +1054,8 @@ impl Scene {
             p.cue = None;
         } else {
             a.fixed = None;
-            if a.mode == Mode::Laser && !f.down && a.rest.target.is_none() {
+            if a.mode == Mode::Laser && !f.down && a.rest.target.is_none() && a.rest.leap.is_none()
+            {
                 // Commit the short lunge to the nearby spot. A cursor flick
                 // during the pounce cannot pull the cat across the monitor.
                 if a.pounce.is_none() {
@@ -1086,6 +1117,7 @@ impl Scene {
         a.last = Some(p);
         if cat && !a.parked {
             let busy = self.motion.chasing()
+                || a.rest.leap.is_some()
                 || p.speed > 68.
                 || p.run > 0.52
                 || p.lift > 0.1
@@ -1141,8 +1173,18 @@ impl Scene {
             }
             mask.down = false;
         }
-        (self.guard.protect(mask, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round()
-            as u8
+        // A text jump fades only over the lettering. The pointer corridor
+        // still applies once the cat has cleared the paragraph.
+        let mut guard_pose;
+        let guarded = if self.play.rest.leap.is_some() {
+            guard_pose = *p;
+            guard_pose.lift = 0.;
+            &guard_pose
+        } else {
+            p
+        };
+        (self.guard.protect(mask, dt, guarded, s, left, top) as f64 * self.play.rest.opacity())
+            .round() as u8
     }
     fn draw_actor(
         &mut self,
@@ -1180,24 +1222,16 @@ impl Scene {
     pub fn uses_mesh(&self) -> bool {
         matches!(self.skin, Appearance::Mesh(_))
     }
-    /// Don't let high-polling mice or 240 Hz displays force a software-skinned
-    /// mesh through more frames than the economical desktop policy requests.
-    pub fn frame_limit(&self, refresh: u32) -> u32 {
-        if self.opt.economy && self.uses_mesh() {
-            refresh.min(60)
-        } else {
-            refresh
-        }
-    }
+    /// The scene requests a cadence. The resident applies the measured CPU
+    /// and compositor budget separately, even during high-rate raw input.
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
-        let refresh = self.frame_limit(refresh);
         if self.leisure.playing() {
             if let Appearance::Frames(m) = &self.skin {
                 if m.playing_free_clip() {
                     return m.rate().clamp(6, 60).min(refresh);
                 }
             }
-            return refresh.min(60);
+            return refresh;
         }
         if self.cat.active()
             || self.release.playing()
@@ -1256,6 +1290,9 @@ mod mesh_tests;
 #[cfg(test)]
 #[path = "scene/preview.rs"]
 mod preview;
+#[cfg(test)]
+#[path = "scene/vault_reel.rs"]
+mod vault_reel;
 
 #[cfg(test)]
 mod tests {
@@ -1367,6 +1404,7 @@ mod tests {
                         alpha: 1.,
                         face: 0.1,
                         block: Some(reading::Block {
+                            ink: true,
                             left: 154.,
                             top: 145.,
                             right: 450.,

@@ -16,10 +16,10 @@ fn portable_mesh_respects_pin_and_refresh_budget() {
     let skin = Appearance::from_pet(&bytes, "dog").expect("load a portable GLB");
     let mut scene = Scene::new(Options::default(), skin);
     assert!(scene.uses_mesh());
-    assert_eq!(scene.frame_limit(240), 60);
-    assert_eq!(scene.frame_limit(30), 30);
+    assert_eq!(scene.hz(&Pose::default(), 0., 240), 240);
+    assert_eq!(scene.hz(&Pose::default(), 0., 30), 30);
     scene.opt.economy = false;
-    assert_eq!(scene.frame_limit(144), 144);
+    assert_eq!(scene.hz(&Pose::default(), 0., 144), 144);
     scene.opt.economy = true;
     scene.opt.look_weight = 0;
     scene.opt.groom_weight = 0;
@@ -62,7 +62,7 @@ fn portable_mesh_respects_pin_and_refresh_budget() {
     let awake = scene.resident_pose(input, 1. / 60., 2., true);
     assert!(scene.motion.chasing());
     assert!((awake.x - first.x).abs() < 4.);
-    assert_eq!(scene.hz(&awake, 0., 240), 60);
+    assert_eq!(scene.hz(&awake, 0., 240), 240);
 
     pack["Mapping"] = serde_json::json!({"Version":1,"Yaw":0,"Clips":["invalid"]})
         .to_string()

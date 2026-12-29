@@ -52,61 +52,9 @@ pub struct Preview {
     last_time: f64,
 }
 
-// Only for taking over from the automatic preview. Decay the initial offset
-// instead of re-interpolating to the latest angle across the ±π boundary.
-#[derive(Default)]
-struct Handoff {
-    last: Option<Pose>,
-    offset: Pose,
-    elapsed: f64,
-}
-impl Handoff {
-    fn apply(&mut self, p: &mut Pose, changed: bool, dt: f64) {
-        const SPAN: f64 = 0.18;
-        if let Some(prev) = self.last {
-            if changed {
-                let wrap = |d: f64| d - (d / TAU).round() * TAU;
-                self.offset = Pose {
-                    x: prev.x - p.x,
-                    y: prev.y - p.y,
-                    scale: prev.scale - p.scale,
-                    face: wrap(prev.face - p.face),
-                    spine: wrap(prev.spine - p.spine),
-                    tail: wrap(prev.tail - p.tail),
-                    step: wrap(prev.step - p.step),
-                    run: prev.run - p.run,
-                    bank: prev.bank - p.bank,
-                    nap: prev.nap - p.nap,
-                    blink: prev.blink - p.blink,
-                    speed: prev.speed - p.speed,
-                    roll: wrap(prev.roll - p.roll),
-                    ..Default::default()
-                };
-                self.elapsed = 0.;
-            }
-            if self.elapsed < SPAN {
-                self.elapsed += dt.min(1. / 30.);
-                let u = (self.elapsed / SPAN).min(1.);
-                let k = 1. - u * u * (3. - 2. * u);
-                let d = &self.offset;
-                p.x += k * d.x;
-                p.y += k * d.y;
-                p.scale += k as f32 * d.scale;
-                p.face += k * d.face;
-                p.spine += k * d.spine;
-                p.tail += k * d.tail;
-                p.step += k * d.step;
-                p.run = (p.run + k * d.run).clamp(0., 1.);
-                p.bank = (p.bank + k * d.bank).clamp(-1., 1.);
-                p.speed = (p.speed + k * d.speed).max(0.);
-                p.nap = (p.nap + k * d.nap).clamp(0., 1.);
-                p.blink = (p.blink + k * d.blink).clamp(0., 1.);
-                p.roll += k * d.roll;
-            }
-        }
-        self.last = Some(*p);
-    }
-}
+#[path = "handoff.rs"]
+mod handoff;
+use handoff::Handoff;
 
 #[no_mangle]
 pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) -> *mut Preview {
@@ -390,7 +338,7 @@ fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f6
 }
 
 impl Preview {
-    fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame) -> u8 {
+    fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame, smooth: bool) -> u8 {
         let scene = &mut self.scene;
         let (w, h) = (dst.width() as f64, dst.height() as f64);
         let t = args.time.max(0.);
@@ -401,6 +349,10 @@ impl Preview {
         let demo = scene.play.mode != Mode::Off;
         let scripted = matches!(args.action, 9 | 10);
         let pursuit = (!demo && args.action == PURSUIT) || scripted || props;
+        let switch_clip = smooth
+            && self.last_action != args.action
+            && self.last_action >= 0
+            && scene.skin.is_cat();
         let reset = self.last_action != args.action || t < self.last_time || (self.live != live);
         let before = if reset { 0. } else { self.last_time };
         self.last_time = t;
@@ -544,7 +496,7 @@ impl Preview {
                     scene.skin.clip_duration(index).is_some(),
                 );
             }
-            self.transition.last = Some(pose);
+            self.transition.apply(&mut pose, changed || switch_clip, dt);
             let f = Input {
                 x: (w * 0.7) as i32,
                 y: (h * 0.45) as i32,
@@ -619,7 +571,7 @@ impl Preview {
                 pose.y = h * 0.46;
                 pose.scale = 4.9 * zoom.min(1.1);
             }
-            self.transition.apply(&mut pose, changed, dt);
+            self.transition.apply(&mut pose, changed || switch_clip, dt);
             scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
             return 255;
         }
@@ -710,7 +662,7 @@ impl Preview {
             a.chase = 0.;
         }
         let mut pose = scene.pose(f, dt);
-        self.transition.apply(&mut pose, changed, dt);
+        self.transition.apply(&mut pose, changed || switch_clip, dt);
         if props {
             let prop = match args.prop {
                 1 => "laser",
@@ -775,6 +727,21 @@ pub unsafe extern "C" fn mf_preview_frame_v5(
     stride: i32,
     args: *const Frame,
 ) -> i32 {
+    mf_preview_frame_v6(ptr, pixels, w, h, stride, args, std::ptr::null_mut())
+}
+
+/// Optional output bounds are in pixels, relative to the locked buffer.
+/// v4/v5 callers still receive exactly the same fully cleared BGRA image.
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame_v6(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+    bounds: *mut [i32; 4],
+) -> i32 {
     let (Some(view), Some(input)) = (ptr.as_mut(), args.as_ref()) else {
         return -1;
     };
@@ -791,9 +758,10 @@ pub unsafe extern "C" fn mf_preview_frame_v5(
     let Some(mut dst) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else {
         return -1;
     };
-    let alpha = view.render(&mut dst, input);
-    for pixel in bytes.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
+    let alpha = view.render(&mut dst, input, !bounds.is_null());
+    let ink = crate::surface::windows_pixels(bytes, w as usize);
+    if !bounds.is_null() {
+        bounds.write(ink.map(|v| v as i32));
     }
     alpha as i32
 }

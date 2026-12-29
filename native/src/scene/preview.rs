@@ -3,7 +3,7 @@ use super::*;
 use crate::art::raster::{line, oval};
 use crate::control::ChaseClicks;
 use std::f64::consts::TAU;
-use tiny_skia::{Color, Pixmap, PixmapPaint};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 const W: u32 = 720;
 const H: u32 = 400;

@@ -186,12 +186,13 @@ function enableTabs(section) {
 }
 
 function enableDemo() {
-  const [choose] = all(".player").map(makePlayer);
+  const choose = makePlayer(one("#chase .player"));
+  all(".player").filter(box => !box.closest("#chase")).forEach(makePlayer);
   const choices = all(".choices button");
   const hint = one("#chase .hint");
   const hints = [
     hint.innerHTML,
-    '左侧是 v0.8.0，右侧是新版墨团。<a href="cat-motion.mp4">播放 60 帧完整对照视频</a>，继续看折返与伸懒腰。',
+    '左侧是 v0.8.0，右侧是 v0.9.0 的墨团。<a href="cat-motion.mp4">播放 60 帧完整对照视频</a>，继续看折返与伸懒腰。',
     "<kbd>Ctrl + Alt + 1</kbd> 切换黑猫追激光，按 <kbd>Ctrl + Alt + 0</kbd> 回到普通跟随。",
     "<kbd>Ctrl + Alt + 2</kbd> 切换鱼群追饵，按 <kbd>Ctrl + Alt + 0</kbd> 回到普通跟随。",
     "在「追赶规则」选「完整」，追赶途中在空白处双击提速，连击四次打开传送门。"

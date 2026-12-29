@@ -103,10 +103,19 @@ impl Volume {
 
     pub(super) fn light_coat(&mut self) {
         let [left, top, right, bottom] = self.bounds;
+        // Preserve capacity across frames, clear stale spans after a crop.
+        self.spans.clear();
+        self.spans.resize(self.height, [self.width, 0]);
         let scale = 1. / self.zoom;
         for y in top..bottom {
             let start = y * self.width;
-            for pixel in &mut self.pixels[start + left..start + right] {
+            let row = &mut self.pixels[start + left..start + right];
+            let Some(first) = row.iter().position(|px| px.color != 0) else {
+                continue;
+            };
+            let end = row.iter().rposition(|px| px.color != 0).unwrap() + 1;
+            self.spans[y] = [left + first, left + end];
+            for pixel in &mut row[first..end] {
                 if pixel.color == 0 || pixel.color >> 24 != 0 {
                     continue;
                 }

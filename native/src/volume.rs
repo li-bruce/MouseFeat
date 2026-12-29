@@ -132,6 +132,8 @@ pub struct Volume {
     coat: coat::Palette,
     rig: Option<Box<Rig>>,
     pixels: Vec<Pixel>,
+    /// Occupied subpixel columns [first, end) gathered by the lighting pass.
+    spans: Vec<[usize; 2]>,
     width: usize,
     height: usize,
     zoom: f32,
@@ -616,25 +618,10 @@ impl Volume {
         let root = (hips - hind * 6.6 - Y * 3.5).mix(V(-16., 4., -2.), rest);
         let mut prev = root;
         let mut radius = 5.9;
-        let sweep = joints.sway.to_radians();
-        let relax = 1. - run;
-        let mut extended = V::default();
-        for k in 1..=18 {
-            let u = k as f32 / 18.;
-            let v = u - 0.5 / 18.;
-            let wave = (t * 2.4 - 3.35 * v).sin() * relax + 0.39 * run * (a - 3.7 * v).sin();
-            let pitch = 0.18
-                + relax * (2.25 * v + 0.37 * (3.9 * v).sin())
-                + run * (0.22 * (std::f32::consts::TAU * v - 1.1).sin() + 0.20 * v)
-                + (0.18 + 0.46 * v) * wave;
-            let outward = hind.rotate(-Y, sweep * v + (0.24 + v * 0.58) * wave + cycle.bank * v);
-            let (sn, cs) = pitch.sin_cos();
-            extended = extended - (outward * cs + Y * sn) * (1.94 + 0.14 * relax);
-            let b = root + posture::tail(p, u, f, extended, nap) * tail;
-            let next = 3.12 + 2.78 * (1. - u).powi(7) - 1.17 * u * u
-                + 1.3 * c.arch * (1. - u.powi(5))
-                + 0.72 * nap;
-            self.sweep(prev, b, radius, next, fur(if k == 1 { 6. } else { 0.68 }));
+        let links = posture::tail(p, run, cycle.bank, f, joints.sway.to_radians());
+        for (i, (segment, next)) in links.enumerate() {
+            let b = prev + segment * tail;
+            self.sweep(prev, b, radius, next, fur(if i == 0 { 6. } else { 0.68 }));
             prev = b;
             radius = next;
         }
@@ -693,6 +680,104 @@ impl Volume {
         }
     }
     fn composite<const SS: usize>(
+        &self,
+        dst: &mut PixmapMut<'_>,
+        left: usize,
+        top: usize,
+        outline: bool,
+    ) {
+        let (w, h) = (self.width, self.height);
+        let [a, b, c, d] = self.bounds;
+        if a >= c || b >= d {
+            return;
+        }
+        let r = if outline {
+            (self.zoom * 1.33).round().max(1.) as usize
+        } else {
+            0
+        };
+        let m = (r * 7 + 5) / 10;
+        let stride = dst.width() as usize;
+        let out = dst.data_mut();
+        // Expand only rows that can supply a horizontal, vertical or diagonal
+        // outline tap. A thin tail used to cost as much as a solid rectangle.
+        for v in b.saturating_sub(r) / SS..(d + r).min(h).div_ceil(SS) {
+            let mut start = w;
+            let mut end = 0;
+            let mut cover = |y: usize, pad: usize| {
+                let [x0, x1] = self.spans[y];
+                if x1 != 0 {
+                    start = start.min(x0.saturating_sub(pad));
+                    end = end.max(x1 + pad);
+                }
+            };
+            for y in v * SS..v * SS + SS {
+                cover(y, r);
+                if outline {
+                    cover(y.saturating_sub(r), 0);
+                    cover((y + r).min(h - 1), 0);
+                    cover(y.saturating_sub(m), m);
+                    cover((y + m).min(h - 1), m);
+                }
+            }
+            if end == 0 {
+                continue;
+            }
+            let lo = start / SS;
+            let hi = end.min(w).div_ceil(SS);
+            let offset = (top + v) * stride + left;
+            let row = &mut out[4 * (offset + lo)..4 * (offset + hi)];
+            for (u, px) in (lo..hi).zip(row.chunks_exact_mut(4)) {
+                let x = u * SS;
+                let y = v * SS;
+                let sample = |x: usize, y: usize| {
+                    let rgba = self.pixels[y * w + x].color;
+                    if rgba != 0 || !outline {
+                        return rgba;
+                    }
+                    let l = x.saturating_sub(m);
+                    let rt = (x + m).min(w - 1);
+                    let t = y.saturating_sub(m) * w;
+                    let bot = (y + m).min(h - 1) * w;
+                    let occupied = |i: usize| self.pixels[i].color != 0;
+                    if occupied(y * w + x.saturating_sub(r))
+                        || occupied(y * w + (x + r).min(w - 1))
+                        || occupied(y.saturating_sub(r) * w + x)
+                        || occupied((y + r).min(h - 1) * w + x)
+                        || occupied(t + l)
+                        || occupied(t + rt)
+                        || occupied(bot + l)
+                        || occupied(bot + rt)
+                    {
+                        u32::from_le_bytes([255, 255, 248, 255])
+                    } else {
+                        0
+                    }
+                };
+                let color = if SS == 1 {
+                    sample(x, y)
+                } else {
+                    // Separate channels into 16-bit lanes. Four bytes sum to
+                    // at most 1020, so no carry crosses into a neighbour.
+                    const MASK: u64 = 0x00ff_00ff_00ff_00ff;
+                    let wide = |c: u32| ((c as u64) | ((c as u64) << 24)) & MASK;
+                    let sum = wide(sample(x, y))
+                        + wide(sample(x + 1, y))
+                        + wide(sample(x, y + 1))
+                        + wide(sample(x + 1, y + 1));
+                    let avg = (sum >> 2) & MASK;
+                    (avg | (avg >> 24)) as u32
+                };
+                if color >> 24 != 0 {
+                    px.copy_from_slice(&color.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    // Scalar oracle for the row culling and integer supersample resolve.
+    #[cfg(test)]
+    fn composite_reference<const SS: usize>(
         &self,
         dst: &mut PixmapMut<'_>,
         left: usize,
@@ -763,6 +848,51 @@ impl Volume {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn scanline_resolve_matches_scalar_at_both_sample_rates_and_cropped_edges() {
+        let mut v = Volume::default();
+        for outline in [false, true] {
+            for (k, (scale, x, y)) in [
+                (1.0_f32, 104.3_f32, 94.2_f32),
+                (1.25, 0.5, 1.),
+                (2.19, 188.1, 172.),
+                (2.2, 79., 87.),
+                (3., 4., 173.),
+                (2.6, 191., 0.),
+                (0.5, -36., 22.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pose = Pose {
+                    scale,
+                    face: k as f64 * 0.96,
+                    step: 1.7,
+                    nap: if k == 1 || k == 3 { 1. } else { 0. },
+                    run: if k % 2 == 0 { 1. } else { 0. },
+                    speed: 250.,
+                    ..Default::default()
+                };
+                let mut result = Pixmap::new(191, 173).unwrap();
+                result.fill(tiny_skia::Color::from_rgba8(3, 155, 250, 180));
+                let mut reference = result.clone();
+                v.draw(&mut result.as_mut(), &pose, x, y, outline);
+                let radius = (84. * scale).ceil();
+                let left = (x.floor() - radius).max(0.) as usize;
+                let top = (y.floor() - radius).max(0.) as usize;
+                if scale < 2.2 {
+                    v.composite_reference::<2>(&mut reference.as_mut(), left, top, outline);
+                } else {
+                    v.composite_reference::<1>(&mut reference.as_mut(), left, top, outline);
+                }
+                assert!(
+                    result.data() == reference.data(),
+                    "case {k}, outline {outline}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn palette_does_not_change_the_rig_and_can_be_reset() {

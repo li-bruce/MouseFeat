@@ -35,7 +35,22 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v5(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
+        static extern int mf_preview_frame_v6(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Ink
+        {
+            internal int Left,Top,Right,Bottom;
+            internal Int32Rect Union(Ink last)
+            {
+                int l=Math.Min(Left,last.Left), t=Math.Min(Top,last.Top);
+                int r=Math.Max(Right,last.Right), b=Math.Max(Bottom,last.Bottom);
+                return l<r && t<b?new Int32Rect(l,t,r-l,b-t):Int32Rect.Empty;
+            }
+        }
+        Ink previous;
+        WriteableBitmap previousTarget;
+        internal void InvalidateSurface() {previousTarget=null;}
 
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
@@ -97,9 +112,15 @@ namespace MouseFeat
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
-                int alpha=mf_preview_frame_v5(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
+                Ink ink;
+                int alpha=mf_preview_frame_v6(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
-                target.AddDirtyRect(new Int32Rect(0,0,w,h));
+                // Erase the last silhouette too. A different renderer may
+                // have used this bitmap between two native playback passes.
+                var dirty=previousTarget==target?ink.Union(previous):new Int32Rect(0,0,w,h);
+                if(!dirty.IsEmpty)target.AddDirtyRect(dirty);
+                previous=ink;
+                previousTarget=target;
                 return alpha/255.0;
             } catch(EntryPointNotFoundException ex) {
                 throw new IOException("工坊与绘图库版本不匹配。请完整解压同一版本的 ZIP，包含 mousefeat_preview.dll。",ex);

@@ -14,6 +14,8 @@ pub struct Block {
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
+    /// A native caret can mark a blank field. It merits a margin, not a leap.
+    pub ink: bool,
 }
 
 impl Block {
@@ -21,6 +23,30 @@ impl Block {
         let (x, y) = (x as f64, y as f64);
         (self.left - pad..=self.right + pad).contains(&x)
             && (self.top - pad..=self.bottom + pad).contains(&y)
+    }
+
+    /// Clip a segment against the detected paragraph. Both parameters are
+    /// fractions of the straight ground path. No second screen read is needed.
+    pub fn crossing(self, x: f64, y: f64, dx: f64, dy: f64) -> Option<(f64, f64)> {
+        if !self.ink {
+            return None;
+        }
+        let (mut enter, mut exit) = (0_f64, 1_f64);
+        for (v, delta, lo, hi) in [
+            (x, dx, self.left, self.right),
+            (y, dy, self.top, self.bottom),
+        ] {
+            if delta.abs() < 0.001 {
+                if v < lo || v > hi {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((lo - v) / delta, (hi - v) / delta);
+            enter = enter.max(a.min(b));
+            exit = exit.min(a.max(b));
+        }
+        (enter < exit).then_some((enter, exit))
     }
 }
 
@@ -237,6 +263,7 @@ impl Texture {
             return None;
         }
         Some(Block {
+            ink: true,
             left: a.left as f64 + left as f64 * dx,
             top: a.top as f64 + top as f64 * dy,
             right: a.left as f64 + right as f64 * dx,
@@ -307,6 +334,7 @@ impl Texture {
             // Empty input fields and the beginning of an IME composition can
             // have a native caret before any strokes can be detected.
             (typing && (p.x - cx).hypot(p.y - cy) < 112. * dpi + 50. * scale).then_some(Block {
+                ink: false,
                 left: cx - 32. * dpi,
                 right: cx + 78. * dpi,
                 top: cy - 10. * dpi,
@@ -469,6 +497,36 @@ pub fn assess(f: Input, p: &Pose, typing: bool) -> Option<Advice> {
     }
 }
 
+/// Render an authored test paragraph on an isolated memory DC, then return
+/// the same detector result and pixels for the optional offline replay.
+#[cfg(test)]
+pub(crate) fn test_page(
+    f: Input,
+    p: &Pose,
+    paint: impl FnOnce(HDC),
+) -> (tiny_skia::Pixmap, Advice) {
+    let (w, h) = (f.bounds.right as i32, f.bounds.bottom as i32);
+    let page = Sample::new(ptr::null_mut(), w, h).unwrap();
+    paint(page.dc);
+    unsafe {
+        GdiFlush();
+    }
+    let area = Area::around(f, p).unwrap();
+    let advice = analyze(page.dc, area)
+        .unwrap()
+        .choose(f, p, false)
+        .expect("no paragraph");
+    let mut frame = tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+    for (dst, &src) in frame
+        .data_mut()
+        .chunks_exact_mut(4)
+        .zip(unsafe { slice::from_raw_parts(page.bits, (w * h) as usize) })
+    {
+        dst.copy_from_slice(&[(src >> 16) as u8, (src >> 8) as u8, src as u8, 255]);
+    }
+    (frame, advice)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,6 +656,7 @@ mod tests {
         let t = Texture::new(area, &vec![0xffffff; W * H]);
         assert!(t.choose(f, &p, false).is_none());
         let a = t.choose(f, &p, true).unwrap();
+        assert!(!a.block.unwrap().ink);
         assert!(a.block.unwrap().contains(f.x, f.y, 0.));
         assert!((a.x - f.x as f64).hypot(a.y - f.y as f64) > 46.);
     }

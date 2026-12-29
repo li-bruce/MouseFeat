@@ -608,62 +608,49 @@ impl Gait {
                 perspective,
             }
         });
-        let len = length * (1. - 0.58 * tuck);
+        let len = length;
         let tail = (len >= 0.10).then(|| {
-            let (ty, tx) = (p.tail as f32).sin_cos();
-            let trail = V::from_xy(-tx, -ty);
-            let curl = normal(trail);
-            let wave = (p.time * 3.5).sin() as f32 * (5. - 2. * run)
-                + p.lean as f32 * 8.
-                + cycle.bank * 6.;
-            let turn = (tx + 0.6 * ty).clamp(-1., 1.);
+            let bend = crate::art::tail::Bend::new(p, run, cycle.bank);
+            let (ty, tx) = bend.heading.sin_cos();
+            let turn = (tx + 0.34 * ty).clamp(-1., 1.);
             let root = hip - along(DOWN, 2.);
-            let tip = root
-                + along(trail, (34. - 18. * turn.abs() * (1. - run)) * len)
-                + along(
-                    curl,
-                    ((25. - 13. * run) * turn + wave + 4. * run * (phase - 2.).sin()) * len,
-                );
-            // Split one centreline at t=1/2 before offsetting its contours.
-            // The midpoint derivative follows the same smooth bend as the tip.
-            let a =
-                root - along(fw, (29. - 13. * run) * len) - along(DOWN, (2.5 + run * 2.2) * len);
-            let b = tip + along(trail, (16. * turn.abs() * (1. - run) - 10. * run) * len)
-                - along(
-                    curl,
-                    (5. * turn
-                        + 3.2 * run * (phase - 0.93).sin()
-                        + 2.6 * (p.time * 4.6).cos() as f32)
-                        * len,
-                );
+            // Build the curve from three unit tangents. The constraint on
+            // each half prevents a flick or airborne tuck stretching the tip.
+            let tangent = |u: f32| {
+                let side = bend.counter * (0.05 + 0.4 * u) + 0.09 * bend.wave(u);
+                let yaw = bend.heading + turn * bend.elevation(u) + side;
+                // The inside bend starts at the hips. Turning towards our
+                // own tail rotates this tangent in the ground plane.
+                let orbit = p.spine as f32
+                    - cat.turn.signum() * (0.56 + 3.25 * u + 0.26 * bend.flick * u * u);
+                let (s, c) = (yaw + (orbit - yaw) * cat.coil).sin_cos();
+                V::from_xy(-c, -s)
+            };
+            let start = tangent(0.);
+            let mid = tangent(0.5);
+            let end = tangent(1.);
+            let half = len * 18.6;
+            let span = |a: V, b: V| {
+                let dot = a.x * b.x + a.y * b.y;
+                along(unit(a + b), half * (0.90 + 0.10 * dot))
+            };
+            let elbow = root + span(start, mid);
+            let tip = elbow + span(mid, end);
             let mut curve = TailCurve {
                 root,
-                elbow: along(root + tip, 0.125) + along(a + b, 0.375),
+                elbow,
                 tip,
-                start: along(a - root, 0.5),
-                mid: along(b + tip - root - a, 0.125),
-                end: along(tip - b, 0.5),
+                start: along(start, half / 3.),
+                mid: along(mid, half / 3.),
+                end: along(end, half / 3.),
             };
-            if cat.coil > 0. {
-                let inward = along(side, cat.turn.signum());
-                curve.blend(
-                    TailCurve {
-                        root,
-                        elbow: root + along(along(fw, -9.) + along(inward, 20.), len),
-                        tip: root + along(along(fw, 12.) + along(inward, 20. + wave * 0.6), len),
-                        start: along(fw, -14. * len),
-                        mid: along(along(fw, 7.) + along(inward, 6.), len),
-                        end: along(fw - inward, 6. * len),
-                    },
-                    cat.coil,
-                );
-            }
             if cat.arch > 0. {
                 curve.blend(
                     TailCurve {
                         root,
                         elbow: root - along(along(fw, 18.) + along(DOWN, 12.), len),
-                        tip: root - along(along(fw, 25.) + along(DOWN, 30. + 0.5 * wave), len),
+                        tip: root
+                            - along(along(fw, 22.) + along(DOWN, 26. + 2. * bend.wave(1.)), len),
                         start: along(fw, -12. * len),
                         mid: along(DOWN, -8. * len),
                         end: along(fw, -8. * len),
@@ -678,12 +665,12 @@ impl Gait {
                     TailCurve {
                         root: V::from_xy(x + 5., -7.),
                         elbow: V::from_xy(x + 6., 13.),
-                        tip: V::from_xy(7. + 8. * (len - 1.), 13.),
+                        tip: V::from_xy(7. + 8. * (len - 1.), 13. + 0.64 * bend.flick),
                         start: V::from_xy(-10., 1.),
                         mid: V::from_xy(8., 5.7),
                         end: V::from_xy(8., -4.),
                     },
-                    nap,
+                    bend.wrap,
                 );
             }
             curve
@@ -980,6 +967,36 @@ mod tests {
             for (l, r) in a.legs.iter().zip(&b.legs) {
                 assert!(l.toe.distance(r.toe) < 0.001);
             }
+        }
+    }
+
+    #[test]
+    fn the_turn_seam_and_tuck_do_not_stretch_the_tail() {
+        for i in 0..120 {
+            let u = i as f64 / 120.;
+            let curve = |angle| {
+                Gait::new(
+                    &Pose {
+                        spine: angle,
+                        tail: angle - 0.35,
+                        step: TAU * u,
+                        time: u * 2.,
+                        lift: u,
+                        speed: 220.,
+                        ..Default::default()
+                    },
+                    (1. - u) as f32,
+                    1.,
+                    1.,
+                )
+                .tail
+                .unwrap()
+            };
+            let l = curve(std::f64::consts::PI - 0.0001);
+            let r = curve(-std::f64::consts::PI + 0.0001);
+            assert!(l.tip.distance(r.tip) < 0.04);
+            let chord = l.root.distance(l.elbow) + l.elbow.distance(l.tip);
+            assert!((29.5..=37.21).contains(&chord));
         }
     }
 

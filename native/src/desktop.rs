@@ -1,10 +1,13 @@
 mod blank;
 mod caret;
 mod launch;
+mod pacing;
+mod viewport;
 use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
 use crate::scene::{Input, Scene};
 use launch::{Startup, Workspace};
+use pacing::Pacer;
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},
@@ -14,6 +17,7 @@ use std::{
     slice,
     time::Instant,
 };
+use viewport::Viewport;
 use windows_sys::{
     core::w,
     Win32::{
@@ -179,6 +183,7 @@ struct Surface {
     old: HGDIOBJ,
     bits: *mut u8,
     side: i32,
+    view: Viewport,
 }
 impl Surface {
     unsafe fn new(side: i32) -> Result<Self, String> {
@@ -210,6 +215,7 @@ impl Surface {
             bitmap,
             old,
             bits: p.cast(),
+            view: Viewport::default(),
             side,
         })
     }
@@ -224,7 +230,7 @@ impl Surface {
         pointer: bool,
     ) -> Result<(), String> {
         let side = self.side;
-        let dst = POINT {
+        let mut dst = POINT {
             x: (if pointer { f.x } else { p.x.round() as i32 }) - side / 2,
             y: (if pointer { f.y } else { p.y.round() as i32 }) - side / 2,
         };
@@ -236,9 +242,10 @@ impl Surface {
         } else {
             scene.draw(&mut pixmap, f, p, dt, dst.x, dst.y)
         };
-        for px in pixels.chunks_exact_mut(4) {
-            px.swap(0, 2)
-        }
+        let bounds = crate::surface::windows_pixels(pixels, side as usize);
+        let (x, y, w, height) = self.view.fit(bounds, side, dt);
+        dst.x += x;
+        dst.y += y;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
@@ -249,9 +256,9 @@ impl Surface {
             h,
             null_mut(),
             &dst,
-            &SIZE { cx: side, cy: side },
+            &SIZE { cx: w, cy: height },
             self.dc,
-            &POINT { x: 0, y: 0 },
+            &POINT { x, y },
             0,
             &blend,
             ULW_ALPHA,
@@ -273,17 +280,25 @@ impl Drop for Surface {
 }
 struct Display {
     monitor: HMONITOR,
+    primary: bool,
     refresh: u32,
     bounds: Bounds,
     dpi: f32,
 }
 impl Display {
-    unsafe fn update(&mut self, pt: POINT, h: HWND) {
-        let m = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    unsafe fn update(&mut self, pt: POINT, h: HWND, pinned: bool) {
+        // A parked pet stays on its display even when the pointer leaves.
+        // Keep the real cursor position for the click-through safety mask.
+        let m = if pinned {
+            MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+        };
         if m != self.monitor || self.monitor.is_null() {
             let mut info: MONITORINFOEXW = zeroed();
             info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
             if GetMonitorInfoW(m, &mut info.monitorInfo) != 0 {
+                self.primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
                 let r = info.monitorInfo.rcMonitor;
                 self.bounds = Bounds {
                     left: r.left as f64,
@@ -298,9 +313,9 @@ impl Display {
                     ENUM_CURRENT_SETTINGS,
                     &mut mode,
                 ) != 0
-                    && mode.dmDisplayFrequency >= 30
+                    && (2..=2000).contains(&mode.dmDisplayFrequency)
                 {
-                    mode.dmDisplayFrequency.min(240)
+                    mode.dmDisplayFrequency
                 } else {
                     60
                 };
@@ -931,6 +946,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         }
         let mut display = Display {
             monitor: null_mut(),
+            primary: false,
             refresh: 60,
             bounds: Bounds::default(),
             dpi: 1.,
@@ -945,6 +961,9 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut wheel = 0i32;
         let mut clicks = 0i32;
         let mut hz = 60;
+        let mut pacer = Pacer::new(hz, false);
+        let mut probe_pixels = 0u64;
+        let mut probe_canvas = 0u64;
         let mut raw = false;
         let mut watch = caret::Caret::default();
         let mut caret_pending = false;
@@ -1028,7 +1047,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             wheel = wheel.saturating_add(if changed { 0 } else { e.wheel });
             raw |= (e.input || caret_pending) && !probe;
             if raw {
-                next = next.min(last + 1. / scene.frame_limit(display.refresh) as f64);
+                next = next.min(last + pacer.period(display.refresh));
             }
             if let Some(at) = scene.next_free_action() {
                 next = next.min(at);
@@ -1046,7 +1065,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 } else {
                     deadline
                 };
-                win.wait(deadline, !raw && hz < scene.frame_limit(display.refresh))?;
+                win.wait(deadline, !raw && hz < pacer.limit())?;
                 continue;
             }
             let mut pt = POINT { x: 0, y: 0 };
@@ -1055,7 +1074,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 win.wait(Some(0.5), true)?;
                 continue;
             }
-            display.update(pt, win.handle);
+            let prior = display.monitor;
+            display.update(pt, win.handle, win.visible && win.ctl.fixed());
+            if prior != display.monitor || changed {
+                pacer = Pacer::new(display.refresh, display.primary);
+            }
             let down = GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
             let mut f = Input {
                 x: pt.x,
@@ -1158,11 +1181,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 continue;
             }
             let dt = if !win.visible || changed || hz == 0 {
-                1. / display.refresh as f64
+                pacer.period(display.refresh)
             } else {
                 now - last
             };
-            let t0 = if probe { Some(Instant::now()) } else { None };
+            let t0 = Instant::now();
             scene.control(&mut win.ctl, probe);
             if std::mem::take(&mut hidden) {
                 scene.resume();
@@ -1173,7 +1196,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             let pose = if probe && !probe_activity {
                 scene.pose(f, dt)
             } else {
-                scene.resident_pose(f, dt, now, active || caret_event.is_some() || e.display)
+                let steps = pacer.physics_steps(hz, dt);
+                let step = dt / f64::from(steps);
+                let mut input = f;
+                for _ in 1..steps {
+                    scene.pose(input, step);
+                    // Only the first step is allowed to consume input edges.
+                    input.clicks = 0;
+                    input.wheel = 0;
+                }
+                scene.resident_pose(
+                    input,
+                    step,
+                    now,
+                    active || caret_event.is_some() || e.display,
+                )
             };
             let side = scene.extent(pose.scale);
             if surface.as_ref().is_none_or(|s| s.side != side) {
@@ -1185,13 +1222,16 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 .draw(win.handle, &mut scene, f, &pose, dt, probe, false)?;
             win.draw_target(&mut pointer_surface, &mut scene, f, &pose, dt)?;
             submitted += 1;
-            if let Some(t) = t0 {
+            let work = t0.elapsed().as_micros();
+            if probe {
+                probe_pixels += surface.as_ref().unwrap().view.area();
+                probe_canvas += (side * side) as u64;
                 if (0.25..4.).contains(&now) {
-                    timings.push(t.elapsed().as_micros());
+                    timings.push(work);
                     intervals.push((dt * 1e6) as u64);
                 }
                 if probe_activity && crate::leisure::slot(pose.state).is_some() {
-                    free_times.push(t.elapsed().as_micros());
+                    free_times.push(work);
                     if free_due && hz == 0 {
                         timer_wakes += 1;
                     }
@@ -1203,11 +1243,17 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 }
             }
             win.show(true);
-            hz = scene.hz(&pose, now - activity, display.refresh);
+            let demand = scene.hz(&pose, now - activity, display.refresh);
+            if demand == display.refresh && hz > 0 && dt < 0.25 {
+                pacer.observe(now, dt, work.min(u32::MAX as u128) as u32);
+            } else {
+                pacer.clear_samples(now);
+            }
+            hz = demand.min(pacer.limit());
             if probe && hz == 0 && freeze_at.is_none() {
                 freeze_at = Some(now);
             }
-            let period = if hz == 0 { 0.4 } else { 1. / hz as f64 };
+            let period = if hz == 0 { 0.4 } else { pacer.period(hz) };
             if next > now || next + period <= now {
                 next = now;
             }
@@ -1227,6 +1273,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 "timer_wakes":timer_wakes,"mesh":scene.uses_mesh(),
                 "p95_us":timings[timings.len()*95/100],"refresh":display.refresh,
                 "interval_median_us":intervals[intervals.len()/2],"interval_p95_us":intervals[intervals.len()*95/100],
+                "budget_hz":pacer.limit(),"downshifts":pacer.changes(),"submitted_pixels":probe_pixels,"canvas_pixels":probe_canvas,
                 "raw_input":win.raw,"freeze_at":freeze_at,"sleep_redraws":frozen_frames,"woke":woke});
             let root = std::path::PathBuf::from(std::env::var_os("MOUSEFEAT_DATA").unwrap());
             std::fs::write(root.join("probe.json"), stats.to_string())

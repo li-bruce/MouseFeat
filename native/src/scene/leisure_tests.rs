@@ -1,5 +1,5 @@
 use super::*;
-use tiny_skia::Pixmap;
+use tiny_skia::{Pixmap, Transform};
 
 fn pointer() -> Input {
     Input {
@@ -69,7 +69,7 @@ fn automatic_actions_wake_after_sleep_then_suspend_and_cancel_on_input() {
     assert_eq!(s.next_free_action(), Some(20.));
     let p = s.resident_pose(f, 1. / 60., 20., false);
     assert!(leisure::slot(p.state).is_some());
-    assert_eq!(s.hz(&p, 20., 144), 60);
+    assert_eq!(s.hz(&p, 20., 144), 144);
     assert!(s.next_free_action().is_none());
     let awake = s.resident_pose(f, 1. / 60., 20.7, false);
     assert!(awake.nap < 0.01);

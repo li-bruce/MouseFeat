@@ -42,35 +42,138 @@ pub(super) fn bat(p: &Pose, foot: V, side: f32) -> V {
     foot.mix(paw, c.ball * weight)
 }
 
-/// Tail targets relative to the sacrum. A chase curves the tip back towards
-/// the nose. At rest it settles last, wrapping around the tucked toes.
-pub(super) fn tail(p: &Pose, u: f32, f: V, mut path: V, sleep: f32) -> V {
+// Unit tangents on the resting, chasing and arched curves. Only their
+// blend weights change between frames. Keep these coefficients off the heap.
+const LINKS: usize = 18;
+const STEP: f32 = 36.6 / LINKS as f32;
+struct Link {
+    u: f32,
+    v: f32,
+    radius: f32,
+    fluff: f32,
+    orbit: V,
+    arch: V,
+    sleep: V,
+}
+
+fn links() -> &'static [Link; LINKS] {
+    static CHAIN: std::sync::OnceLock<[Link; LINKS]> = std::sync::OnceLock::new();
+    CHAIN.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let u = (i + 1) as f32 / LINKS as f32;
+            let v = (i as f32 + 0.5) / LINKS as f32;
+            let (s, c) = (v * 2.64).sin_cos();
+            let (a, b) = (v * 1.84).sin_cos();
+            let (e, h) = (v * 2.20 - 0.36).sin_cos();
+            Link {
+                u,
+                v,
+                radius: 3.12 + 2.78 * (1. - u).powi(7) - 1.17 * u * u,
+                fluff: 1.30 * (1. - u.powi(5)),
+                orbit: V(s, 0.5 * v - 0.42 * c, c).unit(),
+                arch: V(-b, -a, 0.),
+                sleep: V(e, 0.26 + 0.36 * (1. - v), h).unit(),
+            }
+        })
+    })
+}
+
+/// Transition directions, never positions. Pass through a raised arc when
+/// two opposite tangents would otherwise cancel during a change of stance.
+fn steer(a: V, b: V, u: f32) -> V {
+    let clearance = (-a.dot(b)).max(0.) * 2.4 * u * (1. - u);
+    (a.mix(b, u) - Y * clearance).unit()
+}
+
+pub(super) fn tail(
+    p: &Pose,
+    run: f32,
+    bank: f32,
+    f: V,
+    sweep: f32,
+) -> impl Iterator<Item = (V, f32)> + '_ {
+    let bend = crate::art::tail::Bend::new(p, run, bank);
     let c = p.cat;
-    if c.coil > 0. {
-        let (s, cos) = (u * 2.64).sin_cos();
-        let flick = (p.time as f32 * 7.4 - 4.6 * u).sin();
-        // The tip passes below the chin on the near side of the orbit.
-        let target = f * (14.4 * (1. - cos)) - f.right() * (14.6 * s * c.turn)
-            + Y * (9.2 * u * u - 5.8 * s + 2.8 * u * flick);
-        path = path.mix(target, c.coil);
-    }
-    if c.arch > 0. {
-        let angle = 1.84 * u;
-        let target = -f * (20. * angle.sin()) - Y * (18. * (1. - angle.cos()));
-        path = path.mix(target, c.arch);
-    }
-    if sleep > 0. {
-        let (s, cos) = (u * 2.25).sin_cos();
-        let curl = V(18. * (1. - cos), 8. * s + 4. * u, 23. * s + 3. * u);
-        let flick = (p.time as f32 * 1.9 - 1.2 * u).sin();
-        path = path.mix(curl + Y * (0.57 * u.powi(4) * flick), sleep);
-    }
-    path
+    let right = f.right();
+    links().iter().map(move |link| {
+        let v = link.v;
+        let wave = bend.wave(v);
+        let pitch = bend.elevation(v);
+        let yaw = bend.heading
+            + v * (sweep + bend.counter)
+            + (0.22 + 0.54 * v) * wave
+            + 0.28 * bend.flick * v * v;
+        let (sn, cs) = pitch.sin_cos();
+        let mut direction = -V::heading(yaw) * cs - Y * sn;
+        if c.coil > 0. {
+            let V(x, y, z) = link.orbit;
+            let aim = f * x - right * (c.turn.signum() * z) + Y * (y + 0.24 * v * bend.flick);
+            direction = steer(direction, aim.unit(), c.coil);
+        }
+        if c.arch > 0. {
+            let V(x, y, _) = link.arch;
+            direction = steer(direction, f * x + Y * y, c.arch);
+        }
+        if bend.wrap > 0. {
+            let aim = link.sleep + Y * (0.066 * link.u.powi(3) * bend.flick);
+            direction = steer(direction, aim.unit(), bend.wrap);
+        }
+        let radius = link.radius + link.fluff * c.arch + 0.72 * bend.wrap;
+        (direction * STEP, radius)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tail_keeps_its_length_during_sleep_arch_and_both_orbits() {
+        let (mut kink, mut jump) = (1.0_f32, 0.0_f32);
+        for heading in 0..16 {
+            let yaw = heading as f32 * TAU / 16.;
+            let f = V::heading(yaw);
+            for action in 0..4 {
+                let mut previous = None;
+                for i in 0..=120 {
+                    let u = i as f32 / 120.;
+                    let mut p = Pose {
+                        spine: yaw as f64,
+                        tail: yaw as f64,
+                        time: u as f64,
+                        ..Default::default()
+                    };
+                    match action {
+                        0 => p.nap = u as f64,
+                        1 => p.cat.arch = u,
+                        _ => {
+                            p.cat.coil = u;
+                            p.cat.turn = if action == 2 { u } else { -u };
+                        }
+                    }
+                    let mut tip = V::default();
+                    let mut before = None;
+                    for (segment, _) in tail(&p, 0., 0., f, 0.) {
+                        assert!((segment.dot(segment) - STEP * STEP).abs() < 0.0001);
+                        tip = tip + segment;
+                        if let Some(a) = before {
+                            kink = kink.min(segment.dot(a) / (STEP * STEP));
+                        }
+                        before = Some(segment);
+                    }
+                    if let Some(a) = previous {
+                        let d = tip - a;
+                        jump = jump.max(d.dot(d).sqrt());
+                    }
+                    previous = Some(tip);
+                }
+            }
+        }
+        assert!(
+            kink > 0.45 && jump < 3.,
+            "worst tangent cosine {kink}, max tip delta {jump}"
+        );
+    }
 
     #[test]
     fn both_wrists_meet_the_ball_at_the_same_projected_height() {

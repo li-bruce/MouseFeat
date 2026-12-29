@@ -165,6 +165,7 @@ pub struct Motion {
     old_x: f64,
     old_y: f64,
     idle: f64,
+    nap_phase: f64,
     press_x: f64,
     press_y: f64,
     hit_age: f64,
@@ -210,8 +211,12 @@ impl Motion {
         pose.cat = Default::default();
         pose.wash = 0.;
         pose.stretch = 0.;
+        // Invert smoothstep once at a handoff, including a parked cat
+        // halfway through curling up. The first wake frame starts there.
+        let nap_phase = 0.5 - ((1. - 2. * pose.nap.clamp(0., 1.)).asin() / 3.).sin();
         *self = Self {
             pose,
+            nap_phase,
             started: true,
             resuming: true,
             ..Self::new()
@@ -332,7 +337,12 @@ impl Motion {
         // physical step independently, so a wake-up after a long wait stays gentle.
         let elapsed = elapsed.max(0.00001);
         let resumed = std::mem::take(&mut self.resuming);
-        let dt = elapsed.min(if resumed { 1. / 60. } else { 1. / 24. });
+        let suspended = elapsed > 0.10 && self.pose.nap > 0.99;
+        let dt = elapsed.min(if resumed || suspended {
+            1. / 60.
+        } else {
+            1. / 24.
+        });
         let first = !self.started;
         let gap = (20.0 * scale) as f64
             + ((15 + opt.distance) as f32 * scale * 100.0 / opt.size as f32) as f64;
@@ -417,11 +427,14 @@ impl Motion {
         };
         p.tuck = ease(spin * 4.0) * (1.0 - ease((spin - 0.7) / 0.3));
         p.dizzy = ease(self.dizzy_age * 9.0) * (1.0 - ease((self.dizzy_age - 0.75) / 0.68));
-        p.nap = if preview_nap || self.idle > opt.sleep as f64 {
-            mix(p.nap, 1.0, 4.0, elapsed.min(0.25))
+        // A reversible, bounded clock starts and ends at zero velocity.
+        // A long timer sleep must not consume the opening wake frames.
+        self.nap_phase = if preview_nap || self.idle > opt.sleep as f64 {
+            (self.nap_phase + elapsed.min(0.25) / 1.10).min(1.)
         } else {
-            mix(p.nap, 0.0, 17.0, dt)
+            (self.nap_phase - dt / 0.225).max(0.)
         };
+        p.nap = ease(self.nap_phase);
         p.blink = p.nap.max(1.0 - (p.time % 4.71 - 2.16).abs() / 0.095);
 
         let vx = x - p.x;
@@ -531,7 +544,14 @@ impl Motion {
         let vy = (p.y - old_y) / (dt * scale);
         let speed = length(vx, vy);
         // Keep actual speed for imported clip selection and pounce detection.
+        let last_speed = p.speed;
         p.speed = mix(p.speed, speed, 12.0, dt);
+        // The pelvis reacts before the tail. Reuse the filtered speed to
+        // estimate acceleration without differentiating noisy mouse samples.
+        // Both filters advance in seconds, including at fractional refresh.
+        let load = ((p.speed - last_speed) / (1200. * dt)).clamp(-1., 1.);
+        p.tail_load = mix(p.tail_load as f64, load, 10., dt) as f32;
+        p.tail_sway = mix(p.tail_sway as f64, p.bank, 8., dt) as f32;
         // Filter signed velocity so tiny reversals cancel. Limit only the gait
         // input so a screen jump cannot leave the paws running in place.
         let limit = 600.0 / speed.max(600.0);
@@ -556,6 +576,63 @@ mod tests {
         bottom: 1000.0,
     };
     const RATES: [i32; 5] = [30, 60, 120, 144, 240];
+
+    #[test]
+    fn wake_after_suspension_preserves_the_first_uncurl_frames() {
+        let opt = Options::default();
+        for hz in RATES {
+            let mut m = Motion::new();
+            let mut p = m.advance(-1350., 350., SCREEN, 1., 1., &opt, 0, 0, false, false);
+            p.nap = 1.;
+            m.resume_from(p);
+            let wake = m.advance(-800., 350., SCREEN, 45., 1., &opt, 0, 0, false, false);
+            assert!(wake.nap > 0.975, "skipped out of sleep at {hz}Hz");
+            let mut last = wake.nap;
+            for _ in 0..hz / 4 {
+                let next = m.advance(
+                    -800.,
+                    350.,
+                    SCREEN,
+                    1. / hz as f64,
+                    1.,
+                    &opt,
+                    0,
+                    0,
+                    false,
+                    false,
+                );
+                assert!((0.0..=7. / hz as f64).contains(&(last - next.nap)));
+                last = next.nap;
+            }
+            assert_eq!(last, 0.);
+        }
+    }
+
+    #[test]
+    fn tail_carries_momentum_at_launch_braking_and_on_a_turn() {
+        let opt = Options::default();
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut motion = Motion::new();
+            let mut p = motion.advance(-1590., 350., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            let (mut launch, mut braking, mut bank) = (0_f32, 0_f32, 0_f32);
+            for tick in 0..7 * hz {
+                let y = if tick < hz { 350. } else { 840. };
+                let prev = p;
+                p = motion.advance(-450., y, SCREEN, dt, 1., &opt, 0, 0, false, false);
+                launch = launch.max(p.tail_load);
+                braking = braking.min(p.tail_load);
+                bank = bank.max(p.tail_sway.abs());
+                assert!((prev.tail_load - p.tail_load).abs() < 20. * dt as f32);
+                assert!(p.tail_load.abs() <= 1. && p.tail_sway.abs() <= 1.);
+            }
+            assert!(
+                launch > 0.55 && braking < -0.38 && bank > 0.13,
+                "{hz}Hz: launch {launch}, braking {braking}, bank {bank}"
+            );
+            assert!(p.tail_load.abs() + p.tail_sway.abs() < 0.001);
+        }
+    }
 
     #[test]
     fn flick_and_resume_both_crouch_accelerate_and_land_outside_hotspot() {

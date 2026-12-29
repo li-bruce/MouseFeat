@@ -81,6 +81,17 @@ namespace MouseFeat
                     System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArchWeight").ToInt32()==124,
                     "native preview v5 layout");
                 CheckGuide(kit);
+                double scheduled=0;
+                int draws=0;
+                for(int tick=1;tick<=144;tick++)
+                    if(Stage.Due(tick/144.0,.0062*1.14,ref scheduled)) draws++;
+                Checks.Require(draws>=140 && draws<=142,"preserve fractional WPF presentation budget");
+                var previousInk=new NativePreview.Ink{Left=8,Top=4,Right=40,Bottom=25};
+                var currentInk=new NativePreview.Ink{Left=28,Top=1,Right=92,Bottom=51};
+                var emptyInk=new NativePreview.Ink{Left=100,Top=70};
+                Checks.Require(currentInk.Union(previousInk)==new Int32Rect(8,1,84,50) &&
+                    emptyInk.Union(previousInk)==new Int32Rect(8,4,32,21) && emptyInk.Union(emptyInk).IsEmpty,
+                    "preview upload includes old ink after an actor moves or vanishes");
                 var flat=Import.ExportKit(root,false);
                 var model=Import.ExportKit(root,true);
                 foreach(bool three in new[]{false,true}){

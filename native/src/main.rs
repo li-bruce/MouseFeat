@@ -4,6 +4,10 @@ mod chase;
 mod control;
 mod desktop;
 mod glb;
+// Exercise the editor-only transition model with the resident's Rust tests.
+#[cfg(test)]
+#[path = "scene/handoff.rs"]
+mod handoff;
 mod leisure;
 mod media;
 mod model;
