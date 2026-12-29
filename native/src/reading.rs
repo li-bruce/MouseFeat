@@ -159,7 +159,9 @@ impl Texture {
         let cy = (f.y - a.top) as f64 / dy;
         let dpi = f.dpi as f64;
         let join = (15. * dpi / dx).ceil() as usize;
-        let line_gap = (12. * dpi / dy).ceil() as usize;
+        // Allow the whitespace between short lowercase glyphs on a 26 px
+        // baseline grid, but keep a blank line as a paragraph boundary.
+        let line_gap = (18. * dpi / dy).ceil() as usize;
         let mut rows = [(W, 0usize); H];
         let mut seed = None;
         let mut best = 11. * dpi;
@@ -190,7 +192,14 @@ impl Texture {
                     last = x;
                 }
             }
-            let distance = ((y as f64 - cy).abs() * dy).hypot(closest);
+            // Prefer a full scanline over a tiny ascender or punctuation
+            // fragment directly under the pointer.
+            let distance = ((y as f64 - cy).abs() * dy).hypot(closest)
+                + if row.1.saturating_sub(row.0) as f64 * dx < 16. * dpi {
+                    4. * dpi
+                } else {
+                    0.
+                };
             if distance <= best {
                 seed = Some(y);
                 best = distance;
@@ -212,7 +221,9 @@ impl Texture {
                     continue;
                 }
                 if l > right + join || r + join < left {
-                    break;
+                    // An isolated stroke in the adjacent column is not a
+                    // boundary. Skip it without extending our vertical reach.
+                    continue;
                 }
                 left = left.min(l);
                 right = right.max(r);
@@ -589,6 +600,77 @@ mod tests {
         let a = t.choose(f, &p, true).unwrap();
         assert!(a.block.unwrap().contains(f.x, f.y, 0.));
         assert!((a.x - f.x as f64).hypot(a.y - f.y as f64) > 46.);
+    }
+
+    #[test]
+    fn locates_printed_text_on_a_memory_surface() {
+        use windows_sys::core::w;
+        let (mut f, mut p) = setup();
+        f.bounds.right = 608.;
+        f.bounds.bottom = 368.;
+        f.x = 285;
+        f.y = 161;
+        p.x = 242.;
+        p.y = 160.;
+        let area = Area::around(f, &p).unwrap();
+        for label in [
+            "The quick brown fox went over the hill.",
+            "桌宠在段落旁边停下，等我打完这行字。",
+        ] {
+            let text: Vec<u16> = label.encode_utf16().collect();
+            let src = Sample::new(ptr::null_mut(), 608, 368).unwrap();
+            unsafe {
+                ptr::write_bytes(src.bits, 255, 608 * 368);
+                let font = CreateFontW(
+                    -18,
+                    0,
+                    0,
+                    0,
+                    400,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    4,
+                    0,
+                    w!("Microsoft YaHei UI"),
+                );
+                assert!(!font.is_null());
+                let old = SelectObject(src.dc, font);
+                SetTextColor(src.dc, 0x2a2420);
+                // A blank line separates the two rows above from the target.
+                for line in [-3, -2, 0, 1, 2, 3, 4, 5] {
+                    assert_ne!(
+                        TextOutW(
+                            src.dc,
+                            134,
+                            104 + 26 * line,
+                            text.as_ptr(),
+                            text.len() as i32
+                        ),
+                        0
+                    );
+                }
+                GdiFlush();
+                SelectObject(src.dc, old);
+                DeleteObject(font);
+            }
+            let t = analyze(src.dc, area).unwrap();
+            let advice = t.choose(f, &p, false).expect("no text");
+            let b = advice.block.expect("missing text block");
+            assert!(
+                (b.top - 108.).abs() < 9.
+                    && (b.left - 134.).abs() < 15.
+                    && (b.bottom - 253.).abs() < 11.,
+                "{label}: {advice:?}"
+            );
+            assert!(
+                advice.x < b.left - 24. && (advice.y - b.top).abs() < 8.,
+                "{label}: {advice:?}"
+            );
+        }
     }
 
     #[test]
