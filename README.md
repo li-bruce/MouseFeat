@@ -4,9 +4,21 @@
 
 Windows x64 鼠标桌宠。默认的黑猫“墨团”会在光标旁迈步、伸爪、翻滚和蜷睡。程序保留系统指针，跟随窗口不接收点击、不抢焦点。支持独立的逐帧动画包，角色的体态、动作和节奏可以完全不同。
 
-**[v0.8.0 正式版](https://github.com/li-bruce/MouseFeat/releases/tag/v0.8.0)**　下载 `MouseFeat-Windows-x64.zip`，完整解压到新目录后启动 `MouseFeat.exe`。升级前请先保存编辑并从托盘退出旧版。此下载对应 `v0.8.0 · 3D`。
+**[下载 v0.9.0 · Windows x64](https://github.com/li-bruce/MouseFeat/releases/download/v0.9.0/MouseFeat-Windows-x64.zip)**　完整解压后启动 `MouseFeat.exe`，或直接打开下面的 2D、3D 工坊。升级前先保存编辑，从托盘退出旧版，解压到新目录即可沿用个人库和配置。
 
-## v0.9.0 本地构建 · 两个工坊
+本版尚未进行代码签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从[官方发布页](https://github.com/li-bruce/MouseFeat/releases/tag/v0.9.0)下载，运行前核对 [SHA-256 校验值](https://github.com/li-bruce/MouseFeat/releases/download/v0.9.0/SHA256SUMS.txt)。
+
+## 新版墨团，跑起来看看
+
+甩开鼠标，墨团会蹬地加速。中途折返时先转头，再收步，腰背和尾巴顺着弯过来。打开「3D 工坊 → 墨团」，点预览下方的「追赶」就能试。
+
+![新版 3D 墨团追赶、折返、停留和重新起步](docs/chase-3d.gif)
+
+## 两个工坊，先选作品再编辑
+
+| 2D 工坊 · 造型和逐帧动画 | 3D 工坊 · 关节和模型动作 |
+| --- | --- |
+| [![2D 桌宠库](docs/library-2d.png)](docs/library-2d.png) | [![3D 桌宠库](docs/library-3d.png)](docs/library-3d.png) |
 
 | 打开 | 首屏内容 | 进入作品后 |
 | --- | --- | --- |
@@ -16,11 +28,11 @@ Windows x64 鼠标桌宠。默认的黑猫“墨团”会在光标旁迈步、�
 
 先选作品，再调跟随和动作。右上角「全局设置」管理两个工坊共用的鼠标指令、道具、避让和快捷键。只浏览、试播或切换工坊时，桌面保持原来的作品。两个入口共用一个常驻进程，请保留解压后的目录结构。
 
-![2D 工坊的六张内置作品卡](docs/library-2d.png)
-
-[3D 工坊](docs/library-3d.png) · [页面与操作指南](docs/WORKSPACES.md) · [Blender 制作指南](docs/blender-guide.png)
+[造型编辑](docs/editor.png) · [关节动画](docs/rig-editor.png) · [页面与操作指南](docs/WORKSPACES.md) · [Blender 制作指南](docs/blender-guide.png)
 
 ## 3D 动作对照
+
+![左侧为 v0.8.0，右侧为新版墨团，同步对比行走与奔跑](docs/cat-gait.gif)
 
 在「3D 工坊」打开墨团，依次试「移动」「冲刺」「追赶」。先看后腿蹬地时腰背怎样拉开，再看转向时尾尖如何跟上。麦芽在「3D 工坊」首页，既有个人作品保留原来的模型。
 

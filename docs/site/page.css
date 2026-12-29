@@ -105,6 +105,11 @@ h1 span { color: var(--accent) }
 /* Each topic has its own link target, including when JavaScript is off. */
 section { padding-block: clamp(48px, 6.6vw, 92px); scroll-margin-top: 0 }
 .demo { padding-top: clamp(34px, 4vw, 58px) }
+.studios { border-top: 1px solid var(--line) }
+.libraries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(26px, 3.4vw, 56px) }
+.libraries h3 { margin: 1em 0 .48em }
+.libraries .shot { box-shadow: 0 8px 28px #0739270a }
+.libraries p { text-wrap: pretty }
 .section-head { gap: 30px; justify-content: space-between; margin-bottom: clamp(35px, 3.5vw, 54px) }
 .tabs { gap: clamp(12px, 3.75vw, 52px); white-space: nowrap; font-size: clamp(16px, 1.62vw, 26px); font-weight: 700 }
 .tabs a { position: relative; padding: .44em .12em; text-align: center }
@@ -204,6 +209,7 @@ footer .download:hover { background: #a8f9d7 }
   .sequence .pup { width: 60px; bottom: calc(100% - 76px) }
 }
 @media (max-width: 800px) {
+  .libraries { grid-template-columns: minmax(0, 1fr); gap: 40px }
   :root { --wrap: min(90%, 630px); --title: clamp(26px, 5.9vw, 39px) }
   nav { flex-wrap: wrap; padding: 18px 0 0; row-gap: 16px }
   .brand { font-size: clamp(19px, 4.6vw, 25px) }
