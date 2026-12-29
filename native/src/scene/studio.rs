@@ -27,6 +27,7 @@ pub struct Frame {
 pub struct Preview {
     scene: Scene,
     live: bool,
+    pursuit: bool,
     transition: Handoff,
     flat: Option<Appearance>,
 }
@@ -54,6 +55,7 @@ impl Handoff {
                     tail: wrap(prev.tail - p.tail),
                     step: wrap(prev.step - p.step),
                     run: prev.run - p.run,
+                    bank: prev.bank - p.bank,
                     nap: prev.nap - p.nap,
                     blink: prev.blink - p.blink,
                     speed: prev.speed - p.speed,
@@ -75,6 +77,7 @@ impl Handoff {
                 p.tail += k * d.tail;
                 p.step += k * d.step;
                 p.run = (p.run + k * d.run).clamp(0., 1.);
+                p.bank = (p.bank + k * d.bank).clamp(-1., 1.);
                 p.speed = (p.speed + k * d.speed).max(0.);
                 p.nap = (p.nap + k * d.nap).clamp(0., 1.);
                 p.blink = (p.blink + k * d.blink).clamp(0., 1.);
@@ -112,6 +115,7 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
     Box::into_raw(Box::new(Preview {
         scene,
         live: false,
+        pursuit: false,
         transition: Handoff::default(),
         flat: None,
     }))
@@ -174,6 +178,46 @@ fn sample(action: i32, t: f64, scale: f32, w: f64, h: f64) -> Pose {
     p
 }
 
+// Only the target is scripted. The pet runs the same motion controller as on
+// the desktop, including through the reversal before the first catch.
+const PURSUIT: i32 = 8;
+fn chase_target(t: f64, w: f64, h: f64) -> (i32, i32) {
+    let mut x = 0.175;
+    let mut y = 0.575;
+    let time = t % 8.;
+    for (start, duration, to_x, to_y, arc) in [
+        (0.92, 0.46, 0.830, 0.48, -0.21),
+        (1.67, 0.50, 0.180, 0.44, 0.24),
+        (3.92, 0.46, 0.825, 0.57, -0.20),
+        (6.10, 0.52, 0.175, 0.575, -0.21),
+    ] {
+        if time < start {
+            break;
+        }
+        let u = ((time - start) / duration).min(1.);
+        let s = u * u * (3. - 2. * u);
+        x += (to_x - x) * s;
+        y += (to_y - y) * s + 4. * s * (1. - s) * arc;
+    }
+    ((x * w).round() as i32, (y * h).round() as i32)
+}
+
+fn draw_target(dst: &mut PixmapMut<'_>, f: Input) {
+    use std::sync::OnceLock;
+    use tiny_skia::{FillRule, Paint, PathBuilder, Transform};
+    static DISCS: OnceLock<[tiny_skia::Path; 3]> = OnceLock::new();
+    let discs = DISCS.get_or_init(|| {
+        [13., 10., 7.5].map(|radius| PathBuilder::from_circle(0., 0., radius).unwrap())
+    });
+    let transform = Transform::from_translate(f.x as f32, f.y as f32);
+    let mut paint = Paint::default();
+    let colors = [(255, 255, 255), (186, 83, 17), (255, 169, 41)];
+    for (path, (r, g, b)) in discs.iter().zip(colors) {
+        paint.set_color_rgba8(r, g, b, 255);
+        dst.fill_path(path, &paint, FillRule::Winding, transform, None);
+    }
+}
+
 impl Preview {
     fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame) -> u8 {
         let scene = &mut self.scene;
@@ -182,6 +226,7 @@ impl Preview {
         let dt = args.delta.clamp(0.0001, 0.1);
         let live = args.live != 0;
         let demo = scene.play.mode != Mode::Off;
+        let pursuit = !demo && args.action == PURSUIT;
         let fish = scene.play.mode == Mode::Fish;
         let model = args.cat_3d != 0 && !fish;
         if model && self.flat.is_none() {
@@ -220,25 +265,31 @@ impl Preview {
             tuned.sleep = opt.sleep;
             tuned.gestures = opt.gestures;
         }
-        let changed = live != self.live;
-        if changed {
-            self.live = live;
-            if !demo {
-                scene.motion = Motion::new();
-                scene.guard = Guard {
-                    prev: None,
-                    alpha: 1.,
-                };
+        // Mouse takeover in pursuit changes only the target, never the cat's
+        // current position, velocity or phase. Keep this true on mouse exit.
+        let changed = pursuit != self.pursuit || (!pursuit && live != self.live);
+        self.live = live;
+        self.pursuit = pursuit;
+        if changed && !demo {
+            scene.motion = Motion::new();
+            if let Some(last) = self.transition.last {
+                scene.motion.resume_from(last);
             }
-        }
-        let scale = (size as f32 / 100.).sqrt()
-            * if demo {
-                2.35
-            } else if live {
-                3.25
-            } else {
-                5.4
+            scene.guard = Guard {
+                prev: None,
+                alpha: 1.,
             };
+        }
+        let zoom = (size as f32 / 100.).sqrt();
+        let scale = if pursuit {
+            (1.85 * zoom).clamp(1.5, 2.1)
+        } else if demo {
+            2.35 * zoom
+        } else if live {
+            3.25 * zoom
+        } else {
+            5.4 * zoom
+        };
         if args.action == -1 {
             let k = if fish {
                 1.34
@@ -273,7 +324,7 @@ impl Preview {
             }
             return 255;
         }
-        if !live && !demo {
+        if !live && !demo && !pursuit {
             let mut pose = sample(args.action, t, scale, w, h);
             self.transition.apply(&mut pose, changed, dt);
             scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
@@ -283,6 +334,8 @@ impl Preview {
         // Two continuous arcs with a short pause at each end for the pounce.
         let (x, y) = if live {
             (args.x, args.y)
+        } else if pursuit {
+            chase_target(t, w, h)
         } else {
             let u = if fish {
                 (t + 0.32) * TAU / 4.6
@@ -296,15 +349,20 @@ impl Preview {
                 (h * (0.50 + 0.124 * (u * 2.).sin())).round() as i32,
             )
         };
+        // Keep room for the tail and the hint even if a manual target reaches
+        // the edge. This is a viewport inset, never a clamp on the drawn pose.
+        let inset = if pursuit { 56. * scale as f64 } else { 0. };
+        let mx = inset.min(w * 0.2);
+        let my = (inset * 1.2).min(h * 0.28);
         let f = Input {
             dpi: scale * 100. / size as f32,
             x,
             y,
             bounds: Bounds {
-                left: 0.,
-                top: 0.,
-                right: w,
-                bottom: h,
+                left: mx,
+                top: my,
+                right: w - mx,
+                bottom: h - my,
             },
             clicks: args.clicks,
             wheel: args.wheel,
@@ -323,9 +381,13 @@ impl Preview {
         }
         let mut pose = scene.pose(f, dt);
         self.transition.apply(&mut pose, changed, dt);
-        if !live && demo {
+        if !live && (demo || pursuit) {
             pose.nap = 0.;
             scene.draw_actor(dst, f, &pose, dt, 0, 0);
+            if pursuit {
+                draw_target(dst, f);
+                return 255;
+            }
         } else {
             let alpha = scene.draw(dst, f, &pose, dt, 0, 0);
             if !demo {

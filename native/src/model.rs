@@ -23,6 +23,8 @@ pub struct Pose {
     pub lift: f64,
     pub squash: f64,
     pub lean: f64,
+    /// Signed, filtered steering load, independent of the dodge animation.
+    pub bank: f64,
     pub pass_age: f64,
     pub cue: Option<&'static str>,
     pub scale: f32,

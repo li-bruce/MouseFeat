@@ -1,7 +1,7 @@
 //! Project a single short spine, a pair of shoulder/hip girdles and four
 //! footfalls into the plane of the desktop. Coordinates are in pet units.
 use super::*;
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use Point as V;
 
 const DOWN: V = V { x: 0., y: 1. };
@@ -9,6 +9,73 @@ const DOWN: V = V { x: 0., y: 1. };
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
     x * x * (3. - 2. * x)
+}
+
+// Both renderers sample the same feet against a fixed ground plane. The head
+// moves first in a turn, followed by the chest, the hips and finally the tail.
+pub(crate) struct Stride {
+    phase: f32,
+    length: f32,
+    contact: f32,
+    pub(crate) gallop: f32,
+    pub(crate) extension: f32,
+    pub(crate) bank: f32,
+    pub(crate) bob: f32,
+}
+
+pub(crate) struct Footfall {
+    pub(crate) reach: f32,
+    pub(crate) lift: f32,
+    pub(crate) fold: f32,
+}
+
+impl Stride {
+    pub(crate) fn new(p: &Pose, run: f32) -> Self {
+        let phase = p.step as f32;
+        let gallop = smooth((p.speed as f32 - 100.) / 136.) * run;
+        // Clamp only outside the walking/running range. During slow settling
+        // the cadence falls to zero, and a dodge can exceed running speed.
+        let speed = p.speed.clamp(24., 400.);
+        let length = (speed / crate::motion::cadence(speed)) as f32;
+        let bank = p.bank as f32 * run;
+        let extension = -phase.sin() * gallop;
+        // Two weight transfers per cycle, with higher clearance during
+        // extended flight. The head bobs less than the shoulders and pelvis.
+        let bounce = (phase * 2. - 0.25).cos() * (0.82 + 0.36 * gallop) - 1.15 - extension * 0.82;
+        Self {
+            phase,
+            length,
+            contact: 0.51 - 0.30 * gallop,
+            gallop,
+            extension,
+            bank,
+            bob: run * bounce,
+        }
+    }
+
+    pub(crate) fn foot(&self, rear: bool, side: f32) -> Footfall {
+        // Walk on alternating diagonals. At speed the lead and trailing
+        // feet arrive a little apart, leaving two short aerial phases.
+        let offset = PI * 0.5 * (1. - self.gallop) + 0.38 * self.gallop;
+        let hind = if rear {
+            PI - 0.46 + 0.25 * self.gallop
+        } else {
+            0.
+        };
+        let phase = (self.phase + side * offset + hind) / TAU;
+        let half = self.contact * 0.5;
+        let u = (phase + half).rem_euclid(1.) - half;
+        let swing = ((u - half) / (1. - self.contact)).max(0.);
+        // The foot travels backwards exactly one body displacement while
+        // planted. Cubic recovery matches that velocity at lift-off and landing.
+        let lift = (4. * swing * (1. - swing)).powi(2);
+        let reach = self.length * (smooth(swing) - u);
+        Footfall {
+            reach: reach * (1. - 0.12 * self.bank * side),
+            lift,
+            fold: lift * (1. - swing) * self.gallop,
+        }
+    }
 }
 
 // A shallow orbit around an ellipsoidal skull. Bias the camera towards a
@@ -324,29 +391,22 @@ impl Gait {
         let nap = p.nap as f32;
         let tuck = p.tuck.max(0.84 * p.lift) as f32;
         let phase = p.step as f32;
-        // Speed is smoothed by the motion integrator. The loop-only editor
-        // can also supply an explicit gait without a moving world position.
-        let gallop = if p.speed > 0. {
-            ((p.speed as f32 - 86.) / 136.).clamp(0., 1.) * run
-        } else {
-            ((run - 0.76) / 0.24).clamp(0., 1.)
-        };
-        let gallop = gallop * gallop * (3. - 2. * gallop);
+        let cycle = Stride::new(p, run);
         let (dy, dx) = (p.spine as f32).sin_cos();
         let fw = V::from_xy(dx, dy * 0.71);
         let side = V::from_xy(-dy, dx);
         let (look_y, look_x) = (p.face as f32).sin_cos();
         let look = V::from_xy(look_x, look_y);
         let breath = (p.time * 3.).sin() as f32;
-        let extension = -phase.sin() * gallop;
-        let bounce = (phase * 2. - 0.55).cos() * 0.92 - 1.25 - extension * 0.92;
-        let bob = breath * 0.5 * (1. - run) + run * bounce;
-        let tilt = (9. - 4.8 * run) * look_x + 2.8 * run * (phase - 0.46).sin() - 18. * nap;
+        let extension = cycle.extension;
+        let bob = breath * 0.5 * (1. - run) + cycle.bob;
+        let tilt = (9. - 4.8 * run) * look_x + 2.8 * run * (phase - 0.46).sin() + 6. * cycle.bank
+            - 18. * nap;
         let stride = (24. * bulk + run * 5.) * (1. - 0.60 * tuck);
         let lengthening = 4.5 * extension + 0.95 * run * (phase * 2. - 1.1).sin();
         // The shoulder line turns into a corner before the pelvis. Rotate
         // their transversal axes separately instead of skewing a flat sprite.
-        let bank = (p.face - p.spine).sin() as f32 * (1. - nap);
+        let bank = (p.face - p.spine).sin() as f32 * (1. - nap) + 0.46 * cycle.bank;
         let trailing = (p.tail - p.spine).sin() as f32 * (1. - nap);
         let hip_axis = unit(side - along(fw, 0.32 * trailing - 0.22 * run * phase.cos()));
         let shoulder_axis = unit(side - along(fw, 0.48 * bank + 0.22 * run * phase.cos()));
@@ -376,14 +436,8 @@ impl Gait {
             let perspective =
                 1. + (depth * 0.14 + dy * if rear { -0.085 } else { 0.085 }) * (1. - nap);
             let axis = if rear { hip_axis } else { shoulder_axis };
-            // Diagonal walk resolves to two offset fore and hind contacts.
-            // During support only the foot advances backwards. Lifting and
-            // folding the wrist belong to the returning half of the cycle.
-            let offset = PI * 0.5 * (1. - gallop) + 0.47 * gallop;
-            let a = phase + s * offset + if rear { PI - 0.48 } else { 0. };
-            let (swing, contact) = a.sin_cos();
-            let lift = (0.5 - 0.5 * contact).powi(2);
-            let reach = -swing * (11.5 + 5.2 * gallop);
+            let foot = cycle.foot(rear, s);
+            let lift = foot.lift;
             let push = if rear {
                 0.
             } else {
@@ -398,18 +452,18 @@ impl Gait {
                     smooth(-dy),
                 )
             };
-            let fold = gallop * swing.max(0.).powi(2);
-            let reach = if rear {
-                reach - stride
-            } else {
-                reach + 4. + 5.7 * fold
-            };
-            let ground = 17.6 - 7.5 * dy * dy - if rear { 0. } else { 3.5 * fold };
-            let traveling = along(fw, reach)
-                + along(axis, s * (3.7 + 10.9 * dy * dy))
+            let ground = 17.6 - 7.5 * dy * dy;
+            // Do not inherit the spine's foreshortening or vertical bounce
+            // at the contact patch. Keep the wrist tucked on the upswing.
+            let traveling = along(fw, if rear { -stride } else { 4. })
+                + along(V::from_xy(dx, dy), foot.reach)
+                + along(between(side, axis, lift), s * (3.7 + 10.9 * dy * dy))
                 + along(
                     DOWN,
-                    ground - 6.6 * lift * perspective - bob * (1. - lift) - 2.6 * extension.max(0.),
+                    ground
+                        - (6.6 + 2.6 * cycle.gallop) * lift * perspective
+                        - bob * (1. - lift)
+                        - 2.8 * foot.fold,
                 );
             let joint = if rear { hip } else { back.shoulder };
             let root = joint + along(axis, s * 5.) + along(DOWN, 1.8);
@@ -420,7 +474,7 @@ impl Gait {
                 toe: between(toe, root, 0.55 * tuck + 0.28 * nap),
                 knee: along(
                     fw,
-                    (if rear { 4.2 } else { -3.6 }) * (1. + 0.68 * lift * run),
+                    (if rear { 4.2 } else { -3.6 }) * (1. + 0.68 * lift * run + 0.55 * foot.fold),
                 ),
                 breadth: (if rear { 8.5 } else { 6.6 }) * perspective,
                 push,
@@ -433,7 +487,9 @@ impl Gait {
             let (ty, tx) = (p.tail as f32).sin_cos();
             let trail = V::from_xy(-tx, -ty);
             let curl = normal(trail);
-            let wave = (p.time * 3.5).sin() as f32 * 5. + p.lean as f32 * 8.;
+            let wave = (p.time * 3.5).sin() as f32 * (5. - 2. * run)
+                + p.lean as f32 * 8.
+                + cycle.bank * 6.;
             let turn = (tx + 0.6 * ty).clamp(-1., 1.);
             let root = hip - along(DOWN, 2.);
             let tip = root
@@ -621,6 +677,61 @@ mod tests {
                 assert!(l.toe.distance(r.toe) < 0.001);
             }
         }
+    }
+
+    #[test]
+    fn gallop_anchors_the_paws_on_contact_and_has_two_airborne_phases() {
+        let speed = 336.;
+        let hz = crate::motion::cadence(speed);
+        let length = speed / hz;
+        let mut airborne = [false; 2];
+        let mut planted = [0; 4];
+        let mut previous = [None; 4];
+        for i in 0..240 {
+            let t = i as f64 / 240.;
+            let p = Pose {
+                step: t * TAU,
+                speed,
+                ..Pose::default()
+            };
+            let stride = Stride::new(&p, 1.);
+            let gait = Gait::new(&p, 1., 1., 1.);
+            let mut flying = true;
+            for (j, leg) in gait.legs.iter().enumerate() {
+                if stride.foot(j < 2, SIDES[j % 2]).lift > 0.000001 {
+                    previous[j] = None;
+                    continue;
+                }
+                flying = false;
+                let world = leg.toe + V::from_xy((length * t) as f32, gait.bob);
+                if let Some(last) = previous[j] {
+                    assert!(world.distance(last) < 0.01, "paw {j} slipped at {t}");
+                }
+                previous[j] = Some(world);
+                planted[j] += 1;
+            }
+            airborne[i / 120] |= flying;
+        }
+        assert_eq!(airborne, [true, true]);
+        assert!(planted.into_iter().all(|count| (45..55).contains(&count)));
+    }
+
+    #[test]
+    fn a_turn_shortens_inside_steps_and_swings_the_tail_outward() {
+        let run = |bank| {
+            let p = Pose {
+                bank,
+                step: FRAC_PI_2,
+                speed: 330.,
+                ..Pose::default()
+            };
+            let stride = Stride::new(&p, 1.);
+            let tail = Gait::new(&p, 1., 1., 1.).tail.unwrap();
+            (stride.foot(false, 1.).reach.abs(), tail.tip.y - tail.root.y)
+        };
+        let (inner, right) = run(1.);
+        let (outer, left) = run(-1.);
+        assert!(outer > inner * 1.2 && left - right > 8.);
     }
 
     #[test]

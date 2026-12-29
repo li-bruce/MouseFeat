@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 
 internal static class EncodePreviews
 {
-    const int Delay = 3;
+    static byte delayCentiseconds = 3;
     static int width,height;
     static string source;
 
@@ -89,7 +89,7 @@ internal static class EncodePreviews
                 file.Write(System.Text.Encoding.ASCII.GetBytes("NETSCAPE2.0"));
                 file.Write(new byte[]{3,1,0,0,0});
             }
-            file.Write(new byte[]{0x21,0xf9,4,4,Delay,0,0,0,0x2c});
+            file.Write(new byte[]{0x21,0xf9,4,4,delayCentiseconds,0,0,0,0x2c});
             file.Write((ushort)left);
             file.Write((ushort)top);
             file.Write(bytes,p+5,bytes.Length-p-6);
@@ -101,6 +101,8 @@ internal static class EncodePreviews
     {
         source=args[0];
         int frames=int.Parse(args[2]);
+        if(args.Length>3)delayCentiseconds=byte.Parse(args[3]);
+        if(delayCentiseconds<2)throw new ArgumentOutOfRangeException("delayCentiseconds");
         using(var img=new Bitmap(Path.Combine(source,"000.png"))){width=img.Width;height=img.Height;}
         var colors=Palette(frames);
         var known=new Dictionary<int,byte>();

@@ -28,10 +28,11 @@ try {
     }
     & "$fx\csc.exe" /nologo /platform:x64 /optimize+ "/out:$work\EncodePreviews.exe" /r:System.Drawing.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "$PSScriptRoot\EncodePreviews.cs"
     if ($LASTEXITCODE -ne 0) { throw 'GIF encoder build failed' }
-    $counts = [ordered]@{ chase = 157; 'chase-3d' = 157; laser = 180; fish = 120 }
+    $counts = [ordered]@{ chase = 500; 'chase-3d' = 500; laser = 280; fish = 120 }
     foreach ($mode in $counts.Keys) {
         $frames = $counts[$mode]
-        & "$work\EncodePreviews.exe" "$work\$mode" "$work\$mode.gif" $frames
+        $delayCentiseconds = if ($mode -like 'chase*') { 2 } else { 3 }
+        & "$work\EncodePreviews.exe" "$work\$mode" "$work\$mode.gif" $frames $delayCentiseconds
         if ($LASTEXITCODE -ne 0) { throw "GIF encoding failed for $mode" }
         Copy-Item -LiteralPath "$work\$mode.gif" -Destination "$repo\docs\$mode.gif" -Force
         Get-Item -LiteralPath "$repo\docs\$mode.gif" | Select-Object Name,Length

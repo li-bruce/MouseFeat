@@ -9,7 +9,7 @@ using Forms=System.Windows.Forms;
 
 [assembly: AssemblyTitle("MouseFeat")]
 [assembly: AssemblyDescription("桌宠工坊")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.5.1.0")]
 
 namespace MouseFeat
 {

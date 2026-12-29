@@ -139,10 +139,16 @@ namespace MouseFeat
                 Label("PetName").Text=pet.Name;
                 UpdateButton();
             };
-            for(int i=0;i<Clips.States.Length;i++)
+            // The last button exercises the controller, not a ninth imported clip.
+            for(int i=0;i<=Clips.States.Length;i++)
             {
                 int n=i;
-                var b=new Button{Content=Clips.Titles[i],Margin=new Thickness(2,0,2,0),Padding=new Thickness(2)};
+                bool chase=i==Clips.States.Length;
+                var b=new Button{Content=chase?"追赶":Clips.Titles[i],Margin=new Thickness(2,0,2,0),Padding=new Thickness(2)};
+                if(chase){
+                    b.ToolTip="跟着小球起跑、变向、减速。使用桌面上的跟随设置。";
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(b,"ChasePreview");
+                }
                 b.Click+=(s,e)=>Play(n);
                 actions.Add(b);
                 Get<System.Windows.Controls.Primitives.UniformGrid>("Actions").Children.Add(b);
@@ -296,6 +302,11 @@ namespace MouseFeat
         }
         void Play(int n)
         {
+            if(scene==0){
+                bool chase=n==Clips.States.Length;
+                Get<Canvas>("Stars").Visibility=chase?Visibility.Hidden:Visibility.Visible;
+                Label("Tip").Text=chase?"观察起跑、变向和收步，移入画布接管目标":"移动鼠标、点击或滚动，试试它的反应";
+            }
             stage.Play(n);
             for(int i=0;i<actions.Count;i++) Pick(actions[i],n==i);
         }
@@ -426,11 +437,15 @@ namespace MouseFeat
             Label("PetName").Text=demo?SceneTitle:pet.Name;
             Label("PetType").Text=demo?"互动场景":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":"实时动画";
             Get<Border>("Backdrop").Background=Color(fish?"#D2EDEE":mode==1?"#F8E8DC":"#D9EFE6");
-            Get<Canvas>("Stars").Visibility=demo?Visibility.Hidden:Visibility.Visible;
-            Get<FrameworkElement>("Actions").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
+            var rowActions=Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
+            rowActions.Visibility=demo?Visibility.Collapsed:Visibility.Visible;
+            rowActions.Columns=media?Clips.States.Length:actions.Count;
+            actions[Clips.States.Length].Visibility=media?Visibility.Collapsed:Visibility.Visible;
             Get<FrameworkElement>("ChaseBar").Visibility=demo?Visibility.Visible:Visibility.Collapsed;
-            if(demo)ChaseTip();
-            else Label("Tip").Text="移动鼠标、点击或滚动，试试它的反应";
+            if(demo){
+                Get<Canvas>("Stars").Visibility=Visibility.Hidden;
+                ChaseTip();
+            }
             Label("FollowHint").Text=demo?"在「场景编辑」更换道具并另存。按 Ctrl + Alt + 0 临时返回普通桌宠。":"始终保留系统指针，自动避开鼠标落点。";
             Btn("Export").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Btn("Remove").Visibility=(!fresh && !demo && Personal(value)) || (demo && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;

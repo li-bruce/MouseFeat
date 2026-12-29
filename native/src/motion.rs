@@ -2,7 +2,7 @@
 use crate::model::{Bounds, Options, Pose};
 use std::f64::consts::{PI, TAU};
 
-const PASS_DURATION: f64 = 0.225;
+const PASS_DURATION: f64 = 0.34;
 const ROLL_DURATION: f64 = 0.47;
 
 #[inline]
@@ -21,11 +21,12 @@ fn length(x: f64, y: f64) -> f64 {
     (x * x + y * y).sqrt()
 }
 
-// A faster cat lengthens its stride before increasing cadence. The curve
-// approaches 3.5 cycles/s without a hard change from walking to running.
+// The renderer also uses this curve to move a planted paw backwards by
+// the distance the body travels during contact.
 #[inline]
-fn cadence(speed: f64) -> f64 {
-    3.5 * speed / length(speed, 175.0) * ease((speed - 5.0) / 16.0)
+pub(crate) fn cadence(speed: f64) -> f64 {
+    let stride = 52. + 49. * speed.powi(2) / (speed.powi(2) + 185. * 185.);
+    (speed / stride).min(4.35) * ease((speed - 5.) / 16.)
 }
 
 // The signed shortest arc. Like Math.IEEERemainder, keep the sign of an exact half-turn.
@@ -39,13 +40,14 @@ fn turn(a: f64, b: f64, rate: f64, dt: f64) -> f64 {
     wrap(a + mix(0.0, wrap(b - a), rate, dt))
 }
 
-/// Velocity lives in physical pixels / second. A flick can leave the pet far
-/// behind the pointer: cap acceleration and speed, never the separation.
+// A short nudge, a long run and a redirected chase use the same velocity
+// state. "active" adds anticipation and landing, never a position shortcut.
 #[derive(Default)]
 struct Pursuit {
     active: bool,
     vx: f64,
     vy: f64,
+    yaw: f64,
     age: f64,
     prepare: f64,
     brake_age: Option<f64>,
@@ -55,8 +57,22 @@ impl Pursuit {
     fn start(&mut self, scale: f64) {
         self.active = true;
         self.age = 0.;
-        self.prepare = 1. - ease(length(self.vx, self.vy) / (480. * scale));
+        self.prepare = 1. - ease(length(self.vx, self.vy) / (145. * scale));
         self.brake_age = None;
+    }
+
+    fn look(&mut self, p: &mut Pose, target: f64, dt: f64) {
+        let mut delta = wrap(target - p.face);
+        // Keep the chosen shoulder during a U-turn, even if the cursor
+        // alternates on either side of the exact opposite bearing.
+        if delta.abs() > PI - 0.26 && self.yaw.abs() > 0.65 {
+            delta = delta.abs().copysign(self.yaw);
+        }
+        self.yaw = mix(self.yaw, (delta * 12.).clamp(-9.2, 9.2), 29., dt);
+        p.face = wrap(p.face + self.yaw * dt);
+        let load = (self.yaw / 8.).clamp(-1., 1.)
+            * ease(length(self.vx, self.vy) / (160. * p.scale as f64));
+        p.bank = mix(p.bank, load, 12., dt);
     }
 
     fn advance(
@@ -68,30 +84,42 @@ impl Pursuit {
         dt: f64,
     ) {
         let scale = p.scale as f64;
-        let acceleration = (16_000. + 14_000. * response) * scale;
-        let rate = 34. + 14. * response;
-        // Advance along the sampled cursor segment. Bounded substeps give a
-        // similar braking distance on a 30 Hz monitor and on a 240 Hz one.
+        let response = response.clamp(0., 1.);
+        let cruise = (226. + 158. * response) * scale;
+        let thrust = (760. + 580. * response) * scale;
+        let braking = (960. + 680. * response) * scale;
+        let approach = 5.6 + 1.6 * response;
         let steps = (dt * 240.).ceil() as u32;
         let h = dt / steps as f64;
-        let gain = 1. - (-rate * h).exp();
+        let gain = 1. - (-4. * approach * h).exp();
+        let (sin, cos) = p.face.sin_cos();
         for i in 0..steps {
             let remaining = 1. - (i as f64 + 0.5) / steps as f64;
             let dx = goal.0 - travel.0 * remaining - p.x;
             let dy = goal.1 - travel.1 * remaining - p.y;
             let distance = length(dx, dy).max(0.001);
             self.age += h;
-            // Crouch for a few frames only when launching from rest. A pet
-            // already running keeps its momentum when the target changes.
-            let drive = 1. - self.prepare * (1. - ease((self.age - 0.032) / 0.058));
-            let top = (1550. + 1150. * response) * scale + distance.min(1800. * scale);
-            let speed = top
-                .min((acceleration * distance).sqrt())
-                .min(distance * (14. + 7. * response));
-            let factor = drive * speed / distance;
+            let drive = if self.active {
+                1. - self.prepare * (1. - ease((self.age - 0.065) / 0.215))
+            } else {
+                1.
+            };
+            // Blend the final few strides into a critically damped stop.
+            // Distance never increases top speed. A moving target changes
+            // the intended velocity, not the pet's position or step phase.
+            let ratio = approach * distance / cruise;
+            let speed = approach * distance / (1. + ratio.powi(4)).sqrt().sqrt();
+            let forward = (dx * cos + dy * sin) / distance;
+            let alignment = 0.16 + 0.84 * ease((forward + 0.88) / 1.65);
+            let factor = drive * speed * alignment / distance;
             let ax = dx * factor - self.vx;
             let ay = dy * factor - self.vy;
-            let amount = gain.min(acceleration * h / length(ax, ay).max(0.001));
+            let limit = if ax * self.vx + ay * self.vy < 0. {
+                braking
+            } else {
+                thrust
+            };
+            let amount = gain.min(limit * h / length(ax, ay).max(0.001));
             p.x += (self.vx + ax * amount * 0.5) * h;
             p.y += (self.vy + ay * amount * 0.5) * h;
             let old_speed = length(self.vx, self.vy);
@@ -100,23 +128,25 @@ impl Pursuit {
             if let Some(age) = &mut self.brake_age {
                 *age += h;
             }
-            // Don't add a second landing bounce when leaving a short dodge.
-            if self.age > 0.14
-                && old_speed >= 185. * scale
-                && length(self.vx, self.vy) < 185. * scale
-                && distance < 20. * scale
+            if self.active
+                && self.age > 0.22
+                && old_speed >= 105. * scale
+                && length(self.vx, self.vy) < 105. * scale
+                && distance < 22. * scale
             {
                 self.brake_age = Some(0.);
             }
         }
-        let crouch =
-            self.prepare * ease(self.age / 0.044) * (1. - ease((self.age - 0.044) / 0.068));
+        if !self.active {
+            return;
+        }
+        let crouch = self.prepare * ease(self.age / 0.09) * (1. - ease((self.age - 0.09) / 0.16));
         let landing = self.brake_age.map_or(0., |age| {
-            ease(age / 0.045) * (1. - ease((age - 0.045) / 0.095))
+            ease(age / 0.085) * (1. - ease((age - 0.085) / 0.16))
         });
-        p.squash = 0.70 * crouch + 0.43 * landing;
-        p.tuck = p.tuck.max(0.21 * crouch);
-        if self.age >= 0.14
+        p.squash = 0.45 * crouch + 0.23 * landing;
+        p.tuck = p.tuck.max(0.13 * crouch);
+        if self.age >= 0.25
             && length(goal.0 - p.x, goal.1 - p.y) < 1.2 * scale
             && length(self.vx, self.vy) < 11. * scale
             && p.squash < 0.005
@@ -150,9 +180,9 @@ pub struct Motion {
     gait_vx: f64,
     gait_vy: f64,
     reversals: u8,
-    pass_start: f64,
-    pass_arc: f64,
-    pass_radius: f64,
+    pass_start: (f64, f64),
+    pass_side: (f64, f64),
+    pass_velocity: (f64, f64),
     pursuit: Pursuit,
     resuming: bool,
 }
@@ -178,6 +208,21 @@ impl Motion {
             resuming: true,
             ..Self::new()
         };
+    }
+    /// A paragraph may disappear mid-step. Continue from the visible
+    /// tangent instead of re-launching from a standstill.
+    pub fn leave_path(&mut self, p: Pose, velocity: (f64, f64)) {
+        self.resume_from(p);
+        let (vx, vy) = velocity;
+        let scale = p.scale.max(0.1) as f64;
+        if length(vx, vy) > 15. * scale {
+            self.pursuit.vx = vx;
+            self.pursuit.vy = vy;
+            self.gait_vx = vx / scale;
+            self.gait_vy = vy / scale;
+            self.pose.run = p.run;
+            self.pose.speed = p.speed;
+        }
     }
     pub fn new() -> Self {
         Self {
@@ -209,29 +254,24 @@ impl Motion {
         {
             return;
         }
-        self.pass_start = (-hy).atan2(-hx);
-        self.pass_radius = length(hx, hy);
-        self.pass_arc = wrap(dy.atan2(dx) - self.pass_start);
-        let alt = if self.pass_arc > 0.0 {
-            self.pass_arc - TAU
-        } else {
-            self.pass_arc + TAU
+        // Anchor the sidestep in world space. The pointer can continue
+        // across the whole monitor without dragging the leap along with it.
+        let (nx, ny) = (-dy / distance, dx / distance);
+        let choose = |sign: f64| {
+            let x = self.pose.x + nx * sign * 56. * scale;
+            let y = self.pose.y + ny * sign * 56. * scale;
+            let room = (x - bounds.left)
+                .min(bounds.right - x)
+                .min(y - bounds.top)
+                .min(bounds.bottom - y);
+            let offset = (hx * nx + hy * ny) * sign;
+            (room / scale - 28.).min(0.) * 4. + offset / scale - ny * sign * 10.
         };
-        if self.arc_cost(alt, gap, bounds) < self.arc_cost(self.pass_arc, gap, bounds) {
-            self.pass_arc = alt;
-        }
+        let direction = if choose(1.) >= choose(-1.) { 1. } else { -1. };
+        self.pass_start = (self.pose.x, self.pose.y);
+        self.pass_side = (nx * direction, ny * direction);
+        self.pass_velocity = (self.pursuit.vx, self.pursuit.vy);
         self.pose.pass_age = 0.0;
-    }
-
-    fn arc_cost(&self, arc: f64, gap: f64, bounds: Bounds) -> f64 {
-        let (sin, cos) = (self.pass_start + arc * 0.5).sin_cos();
-        let x = self.old_x - cos * gap;
-        let y = self.old_y - sin * gap;
-        let room = (x - bounds.left)
-            .min(bounds.right - x)
-            .min(y - bounds.top)
-            .min(bounds.bottom - y);
-        arc.abs() - sin * 0.48 + (34.0 - room / self.pose.scale as f64).max(0.0) * 0.17
     }
 
     fn cue(&mut self, name: &'static str) {
@@ -284,7 +324,7 @@ impl Motion {
         // physical step independently, so a wake-up after a long wait stays gentle.
         let elapsed = elapsed.max(0.00001);
         let resumed = std::mem::take(&mut self.resuming);
-        let dt = elapsed.min(if resumed { 1. / 60. } else { 0.1 });
+        let dt = elapsed.min(if resumed { 1. / 60. } else { 1. / 24. });
         let first = !self.started;
         let gap = (20.0 * scale) as f64
             + ((15 + opt.distance) as f32 * scale * 100.0 / opt.size as f32) as f64;
@@ -314,16 +354,7 @@ impl Motion {
         let dx = x - self.old_x;
         let dy = y - self.old_y;
         let travel = length(dx, dy);
-        if travel > (4. + 2400. * dt) * scale {
-            // A skipped cursor sample or a new monitor must not drag a jump's
-            // entire circular path to the other side of the desktop.
-            self.pose.pass_age = self.pose.pass_age.max(PASS_DURATION);
-        } else if opt.gestures
-            && !down
-            && wheel == 0
-            && clicks == 0
-            && self.spin_age > ROLL_DURATION
-        {
+        if opt.gestures && !down && wheel == 0 && clicks == 0 && self.spin_age > ROLL_DURATION {
             self.detect_pass(dx, dy, travel, dt, gap, bounds);
         }
         // Coming out of an idle wait, do not skip the take-off frames.
@@ -379,7 +410,7 @@ impl Motion {
         p.tuck = ease(spin * 4.0) * (1.0 - ease((spin - 0.7) / 0.3));
         p.dizzy = ease(self.dizzy_age * 9.0) * (1.0 - ease((self.dizzy_age - 0.75) / 0.68));
         p.nap = if preview_nap || self.idle > opt.sleep as f64 {
-            mix(p.nap, 1.0, 4.0, dt)
+            mix(p.nap, 1.0, 4.0, elapsed.min(0.25))
         } else {
             mix(p.nap, 0.0, 17.0, dt)
         };
@@ -417,28 +448,24 @@ impl Motion {
             (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
         let (old_x, old_y) = (p.x, p.y);
         let u = (p.pass_age / PASS_DURATION).clamp(0.0, 1.0);
+        self.pursuit.look(p, target, dt);
         if u < 1.0 {
             self.pursuit.active = false;
-            let progress = ((u / 0.86).min(1.0) * PI * 0.5).sin();
-            p.lift = if progress < 1.0 {
-                (progress * PI).sin()
-            } else {
-                0.0
-            };
-            p.squash = ease(u / 0.08) * (1.0 - ease((u - 0.08) / 0.13)) * 0.58
-                + ease((u - 0.64) / 0.16) * (1.0 - ease((u - 0.80) / 0.2));
-            p.lean = self.pass_arc.signum() * p.lift;
-            let angle = self.pass_start + self.pass_arc * progress;
-            p.face = turn(angle, target, 15.0 * ease((u - 0.65) / 0.35), dt);
-            let radius =
-                self.pass_radius + (reach - self.pass_radius) * progress + p.lift * 12.0 * scale;
-            p.x = x - p.face.cos() * radius;
-            p.y = y - p.face.sin() * radius;
+            let progress = ease(u / 0.90);
+            p.lift = (progress * PI).sin();
+            p.squash = ease(u / 0.08) * (1.0 - ease((u - 0.08) / 0.18)) * 0.45
+                + ease((u - 0.64) / 0.16) * (1.0 - ease((u - 0.80) / 0.2)) * 0.72;
+            p.lean = self.pass_side.0 * p.lift;
+            let slide = 0.075 * (1. - (1. - p.pass_age / 0.15).max(0.).powi(2));
+            let side = 56. * scale * progress;
+            p.x = self.pass_start.0 + self.pass_velocity.0 * slide + self.pass_side.0 * side;
+            p.y = self.pass_start.1 + self.pass_velocity.1 * slide + self.pass_side.1 * side;
+            self.pursuit.vx = (p.x - old_x) / dt;
+            self.pursuit.vy = (p.y - old_y) / dt;
         } else {
             p.lift = 0.0;
             p.squash = 0.0;
             p.lean = 0.0;
-            p.face = turn(p.face, target, 20.0 + 0.19 * opt.response as f64, dt);
             let goal = (
                 (x - p.face.cos() * reach).clamp(bounds.left + pad, bounds.right - pad),
                 (y - p.face.sin() * reach).clamp(bounds.top + pad, bounds.bottom - pad),
@@ -447,35 +474,36 @@ impl Motion {
             if !self.pursuit.active
                 && !first
                 && (error > 56.
+                    || p.x < bounds.left + pad
+                    || p.x > bounds.right - pad
+                    || p.y < bounds.top + pad
+                    || p.y > bounds.bottom - pad
                     || (resumed && error > 5.)
                     || (travel > 2. * scale && travel / dt > 740. * scale))
             {
                 self.pursuit.start(scale);
             }
+            self.pursuit
+                .advance(p, goal, (dx, dy), opt.response as f64 / 100., dt);
             if self.pursuit.active {
-                self.pursuit
-                    .advance(p, goal, (dx, dy), opt.response as f64 / 100., dt);
                 self.idle = 0.;
-            } else {
-                let rate = 13.0 + 0.39 * opt.response as f64;
-                p.x = mix(p.x, goal.0, rate, dt);
-                p.y = mix(p.y, goal.1, rate, dt);
             }
         }
+        // The gaze leads the shoulders; a runner can lean into a turn while
+        // its centre of mass is still travelling in the old direction.
         let body = if self.pursuit.active {
-            // The eyes turn first; the hips continue along the current bearing.
             let v = &self.pursuit;
-            let carry = 0.58 * ease(length(v.vx, v.vy) / (420. * scale));
-            p.face + carry * wrap(v.vy.atan2(v.vx) - p.face)
+            let carry = 0.47 * ease(length(v.vx, v.vy) / (240. * scale));
+            p.face + carry * wrap(v.vy.atan2(v.vx) - p.face).clamp(-1.35, 1.35)
         } else {
             p.face
         };
-        p.spine = turn(p.spine, body, 10.5 + 14.0 * p.lift, dt);
-        p.tail = turn(p.tail, p.spine, 6.7 + 5.0 * p.lift, dt);
+        p.spine = turn(p.spine, body, 9.5 + 4.0 * p.lift, dt);
+        p.tail = turn(p.tail, p.spine, 6.4 + 3.0 * p.lift, dt);
         // The cursor's monitor can change long before the pet crosses the
         // seam. Allow the old position while travelling towards that screen.
         let bound = |v: f64, old: f64, low: f64, high: f64| {
-            if self.pursuit.active {
+            if self.pursuit.active || u < 1. {
                 v.clamp((low + pad).min(old), (high - pad).max(old))
             } else {
                 v.clamp(low + pad, high - pad)
@@ -499,10 +527,6 @@ impl Motion {
         // Filter signed velocity so tiny reversals cancel. Limit only the gait
         // input so a screen jump cannot leave the paws running in place.
         let limit = 600.0 / speed.max(600.0);
-        if !self.pursuit.active {
-            self.pursuit.vx = vx * scale * limit;
-            self.pursuit.vy = vy * scale * limit;
-        }
         let before = length(self.gait_vx, self.gait_vy);
         self.gait_vx += (vx * limit - self.gait_vx) * blend;
         self.gait_vy += (vy * limit - self.gait_vy) * blend;
@@ -546,12 +570,12 @@ mod tests {
                 let mut peak = 0.0_f64;
                 let mut min_gap = f64::INFINITY;
                 let mut stopped = None;
-                for i in 0..hz {
+                for i in 0..5 * hz {
                     let t = (i + 1) as f64 * dt;
                     let p = motion.advance(-510., 350., SCREEN, dt, 1., &opt, 0, 0, false, false);
                     let speed = length(p.x - previous.x, p.y - previous.y) / dt;
                     let gap = length(p.x + 510., p.y - 350.);
-                    assert!(speed < 3450., "{hz} Hz, resume={resume}: {speed}");
+                    assert!(speed < 338., "{hz} Hz, resume={resume}: {speed}");
                     if i == 0 {
                         assert!(speed < 1. && motion.chasing());
                     }
@@ -559,10 +583,13 @@ mod tests {
                         crouch = crouch.max(p.squash);
                         assert!(gap > 960.);
                     }
-                    if (0.18..0.31).contains(&t) {
-                        assert!(p.run > 0.85 && speed > 2400.);
+                    if (0.52..2.86).contains(&t) {
+                        assert!(
+                            p.run > 0.95 && (325.0..338.0).contains(&speed),
+                            "{hz} {t} {speed}"
+                        );
                     }
-                    if t > 0.38 {
+                    if t > 2.94 {
                         landing = landing.max(p.squash);
                     }
                     peak = peak.max(speed);
@@ -572,11 +599,75 @@ mod tests {
                     }
                     previous = p;
                 }
-                assert!(peak > 2900. && crouch > 0.50 && landing > 0.35);
-                assert!((40.0..46.0).contains(&min_gap));
-                assert!((0.62..0.74).contains(&stopped.unwrap()));
+                eprintln!("1000px at {hz} Hz, resumed={resume}, peak={peak:.2}, gap={min_gap:.2}, stop={stopped:?}");
+                assert!(peak > 330. && crouch > 0.35 && landing > 0.18);
+                assert!((42.0..47.1).contains(&min_gap));
+                assert!((3.42..3.98).contains(&stopped.unwrap()));
                 assert!((length(previous.x + 510., previous.y - 350.) - 47.).abs() < 0.15);
                 assert!(previous.run < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn reversal_keeps_momentum_then_banks_and_runs_back() {
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            for response in [0, 70, 100] {
+                let opt = Options {
+                    response,
+                    ..Options::default()
+                };
+                let mut m = Motion::new();
+                let mut p = m.advance(-1500., 430., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                for _ in 0..hz {
+                    p = m.advance(-170., 430., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                }
+                let origin = p.x;
+                let mut ahead = 0_f64;
+                let mut bank = 0_f64;
+                let mut last_v = (m.pursuit.vx, m.pursuit.vy);
+                for i in 0..hz * 5 {
+                    let prev = p;
+                    p = m.advance(-1770., 480., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                    let vel = (m.pursuit.vx, m.pursuit.vy);
+                    let accel = length(vel.0 - last_v.0, vel.1 - last_v.1) / dt;
+                    assert!(accel <= 1641. && (p.x - prev.x).hypot(p.y - prev.y) <= 385. * dt);
+                    assert!(wrap(p.face - prev.face).abs() <= 9.21 * dt);
+                    assert!((0.0..=4.36 * dt).contains(&(wrap(p.step - prev.step) / TAU)));
+                    if i == 0 {
+                        assert!(vel.0 > 150. && p.x > origin);
+                    }
+                    ahead = ahead.max(p.x - origin);
+                    bank = bank.max(p.bank.abs());
+                    last_v = vel;
+                }
+                assert!(
+                    (18.0..65.0).contains(&ahead) && bank > 0.25,
+                    "{hz} Hz response={response} ahead={ahead} bank={bank}"
+                );
+                assert!(!m.chasing() && (p.x + 1770.).hypot(p.y - 480.) < 48.);
+            }
+        }
+    }
+
+    #[test]
+    fn short_adjustments_and_a_paused_clock_cannot_skip_a_stride() {
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            let opt = Options {
+                response: 100,
+                ..Default::default()
+            };
+            let mut last = m.advance(-1300., 500., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            for i in 0..hz * 3 {
+                let x = if i < hz { -1254. } else { -200. };
+                let elapsed = if i == hz + hz / 2 { 4. } else { dt };
+                let p = m.advance(x, 500., SCREEN, elapsed, 1., &opt, 0, 0, false, false);
+                let moved = (last.x - p.x).hypot(last.y - p.y);
+                assert!(moved <= 385. * elapsed.min(1. / 24.), "{i}: {moved}");
+                last = p;
             }
         }
     }
@@ -595,21 +686,25 @@ mod tests {
             let mut m = Motion::new();
             let mut previous = m.advance(-1300., 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
             let mut greatest = 0.0_f64;
-            for i in 1..=hz * 2 {
+            for i in 1..=hz * 7 {
                 let t = i as f64 * dt;
                 let x = -1300. + 4000. * t.min(0.45);
                 let b = if x < 0. { SCREEN } else { next };
                 let p = m.advance(x, 400., b, dt, 1., &opt, 0, 0, false, false);
                 greatest = greatest.max(x - p.x);
-                assert!(length(p.x - previous.x, p.y - previous.y) < 4200. * dt);
+                assert!(length(p.x - previous.x, p.y - previous.y) < 338. * dt);
                 if (0.33..0.40).contains(&t) {
                     assert!(x > 0. && p.x < 0. && m.chasing());
                 }
                 previous = p;
             }
-            assert!(greatest > 350. && !m.chasing());
+            assert!(
+                greatest > 1600. && !m.chasing(),
+                "{hz} {greatest} {}",
+                m.pose.x
+            );
             assert!((previous.x - 453.).abs() < 1.);
-            for _ in 0..hz * 2 {
+            for _ in 0..hz * 6 {
                 m.advance(1919., 0., next, dt, 1., &opt, 0, 0, false, false);
             }
             assert!(!m.chasing() && m.pose.x <= 1894. && m.pose.y >= 26.);
@@ -621,7 +716,7 @@ mod tests {
         let opt = Options::default();
         for hz in RATES {
             let dt = 1.0 / hz as f64;
-            for (speed, expected) in [(85., 1.5), (270., 3.), (650., 3.35)] {
+            for (speed, expected) in [(85., 1.4), (270., 3.17), (650., 3.76)] {
                 let mut m = Motion::new();
                 let mut cycles = 0.;
                 let mut last = 0.;
@@ -630,7 +725,7 @@ mod tests {
                     let p = m.advance(x, 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
                     if i > hz {
                         let increment = wrap(p.step - last) / TAU;
-                        assert!((0.0..=3.5 * dt).contains(&increment));
+                        assert!((0.0..=4.35 * dt).contains(&increment));
                         cycles += increment;
                     }
                     last = p.step;
@@ -639,9 +734,13 @@ mod tests {
                     (cycles - expected).abs() < 0.1,
                     "{hz} Hz, {speed}: {cycles}"
                 );
-                assert!((m.pose.speed - speed).abs() < 8.);
+                assert!(
+                    (m.pose.speed - speed.min(336.6)).abs() < 8.,
+                    "{}",
+                    m.pose.speed
+                );
                 let x = -1660. + 2. * speed;
-                for _ in 0..hz / 2 {
+                for _ in 0..hz * 4 {
                     m.advance(x, 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
                 }
                 let rest = m.pose;
@@ -699,8 +798,11 @@ mod tests {
                 );
                 assert!(p.x.is_finite() && p.y.is_finite());
             }
-            assert!(p.run > 0.95 && (-420.0..-380.0).contains(&p.x));
-            for _ in 0..14 * hz {
+            assert!(
+                p.run > 0.95 && (-1010.0..-885.0).contains(&p.x),
+                "{hz} {p:?}"
+            );
+            for _ in 0..17 * hz {
                 p = m.advance(-345.0, 400.0, SCREEN, dt, 1.0, &opt, 0, 0, false, false);
             }
             assert!(p.nap > 0.99 && p.run < 0.01 && p.blink > 0.99);
@@ -730,7 +832,7 @@ mod tests {
                 }
             }
             assert!(p.grip > 0.8 && p.tuck > 0.94);
-            for _ in 0..hz {
+            for _ in 0..hz * 3 {
                 p = m.advance(-1.0, -80.0, SCREEN, dt, 1.0, &opt, 0, 0, false, false);
             }
             assert!(p.x <= -26.0 && p.y >= -54.0 && p.roll == 0.0 && p.grip < 0.01);
@@ -749,12 +851,19 @@ mod tests {
         for hz in RATES {
             for direction in [-1.0, 1.0] {
                 let mut m = Motion::new();
+                m.resume_from(Pose {
+                    x: -direction * 58.75,
+                    y: 0.,
+                    scale: 1.25,
+                    face: if direction > 0. { 0. } else { PI },
+                    ..Default::default()
+                });
                 let dt = 1.0 / hz as f64;
                 let mut launches = 0;
                 let (mut height, mut top, mut landing) = (0.0_f64, 0.0_f64, 0.0_f64);
                 for i in -hz..hz {
                     let t = i as f64 * dt;
-                    let x = (direction * 1100.0 * if i < 0 { t } else { -t.min(0.27) })
+                    let x = (direction * 840.0 * if i < 0 { 0. } else { -t.min(0.27) })
                         .round_ties_even();
                     let p = m.advance(x, 0.0, screen, dt, 1.25, &opt, 0, 0, false, false);
                     if i < 0 {
@@ -768,13 +877,24 @@ mod tests {
                     if p.pass_age > 0.14 {
                         landing = landing.max(p.squash);
                     }
-                    assert!(length(p.x - x, p.y) > 40.0);
-                    if t > 0.3 {
-                        assert_eq!((p.lift, p.squash), (0.0, 0.0));
+                    // A fast cursor can fly through the pet before its paws
+                    // leave the floor. The desktop mask protects the hotspot.
+                    // The body must stay on the original side of the screen.
+                    if t < 0.3 {
+                        assert!((p.x + direction * 58.75).abs() < 1.);
+                    }
+                    if (0.22..0.35).contains(&t) {
+                        assert!(length(p.x - x, p.y) > 50.);
+                    }
+                    if t > 0.39 && t < 0.5 {
+                        assert_eq!(p.lift, 0.0);
                     }
                 }
                 assert_eq!(launches, 1);
-                assert!(height > 0.94 && top > 45.0 && landing > 0.66);
+                assert!(
+                    height > 0.94 && top > 45.0 && landing > 0.65,
+                    "{hz} {height} {top} {landing}"
+                );
             }
         }
     }

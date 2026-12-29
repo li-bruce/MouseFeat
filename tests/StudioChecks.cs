@@ -79,6 +79,42 @@ namespace MouseFeat
                 Checks.Require(changed>500 && visible>500,"3D cat must change the rendered image in mode "+mode);
             }
         }
+        static void ChaseTrace(Studio studio,Pet cat,bool render)
+        {
+            // Replay both renderers on the real preview surface with a fixed
+            // clock, so screen captures and travel checks do not depend on CPU speed.
+            var canvas=(WriteableBitmap)studio.Get<Image>("Preview").Source;
+            int w=canvas.PixelWidth,h=canvas.PixelHeight;
+            var pixels=new int[w*h];
+            for(int model=0;model<2;model++)using(var view=new NativePreview(cat,0)){
+                int first=0,peak=0,turn=0,right=0,last=0;
+                for(int i=0;i<=240;i++){
+                    view.Draw(canvas,new NativePreview.Frame {Action=8,Size=100,Time=i/30.0,Delta=1.0/30,
+                        Distance=12,Response=70,Outline=1,Gestures=1,Sleep=12,Cat3D=model});
+                    if(render && i==138 && model==1) Capture(studio,"studio-chase");
+                    if(i%3!=0)continue;
+                    canvas.CopyPixels(pixels,w*4,0);
+                    int count=0,sum=0;
+                    for(int y=0;y<h;y+=3)for(int x=0;x<w;x+=3){
+                        int pixel=pixels[y*w+x];
+                        // Isolate black fur from the white outline and the amber target.
+                        if(((uint)pixel >> 24)<224 || ((pixel>>16)&255)>110)continue;
+                        count++; sum+=x;
+                        Checks.Require(x>3 && x<w-4 && y>3 && y<h-4,"chase actor clipped");
+                    }
+                    Checks.Require(count>140,"missing chase actor");
+                    int center=sum/count;
+                    if(i==24)first=center;
+                    if(i>=36 && i<84)peak=Math.Max(peak,center);
+                    if(i==111)turn=center;
+                    if(i==177)right=center;
+                    if(i==240)last=center;
+                }
+                Checks.Require(peak>first+130 && peak>turn+130 && right>turn+300 && right>last+300,
+                    "chase must turn before the first catch and finish the next run "+first+"/"+peak+"/"+turn+"/"+right+"/"+last);
+            }
+            Console.WriteLine("PASS 2.5D and 3D chase, reversal, second run and visible actor");
+        }
         public static void Run(bool render)
         {
             string env=Environment.GetEnvironmentVariable("MOUSEFEAT_DATA");
@@ -136,7 +172,7 @@ namespace MouseFeat
                 {
                     var cards=studio.Get<WrapPanel>("Cards");
                     var actions=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
-                    Checks.Require(cards.Children.Count==6 && actions.Children.Count==8,"control counts");
+                    Checks.Require(cards.Children.Count==6 && actions.Children.Count==9 && actions.Columns==9,"control counts");
                     if(render){studio.TestFrame(); Capture(studio,"studio");}
                     var views=studio.Get<Border>("CatViews");
                     var flat=studio.Get<RadioButton>("View25D");
@@ -151,6 +187,16 @@ namespace MouseFeat
                         studio.TestFrame();
                         if(render && i==2)Capture(studio,"studio-3d-run");
                     }
+                    var chase=(Button)actions.Children[8];
+                    Click(chase);
+                    studio.TestFrame();
+                    flat.IsChecked=true;
+                    studio.TestFrame();
+                    model.IsChecked=true;
+                    studio.TestFrame();
+                    Checks.Require(chase.Content.ToString()=="追赶" && chase.Visibility==Visibility.Visible &&
+                        studio.Get<TextBlock>("Tip").Text.Contains("变向"),"chase scenario selectable");
+                    ChaseTrace(studio,pets[0],render);
                     studio.Apply();
                     Checks.Require(Packs.LoadOptions().Cat3D,"apply 3D cat");
                     using(var reopened=new Studio(pets,new Pet[0],Packs.LoadOptions(),(p,o)=>{},()=>{})){
@@ -229,6 +275,7 @@ namespace MouseFeat
                     Checks.Require(!Packs.LoadOptions().Economy && !Packs.LoadOptions().Cat3D,"save 2.5D edited skin");
                     Checks.Require(active=="墨团 2" && Packs.Custom()[0].Ears=="round","save edited pet");
                     studio.Open(Path.Combine(kit,"蓝羽.zip"));
+                    Checks.Require(actions.Columns==8 && chase.Visibility==Visibility.Collapsed,"frame packs keep their eight slots");
                     for(int i=0;i<8;i++)
                     {
                         Click((Button)actions.Children[i]);

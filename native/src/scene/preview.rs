@@ -6,7 +6,10 @@ use tiny_skia::{Color, Pixmap, PixmapPaint};
 
 const W: u32 = 720;
 const H: u32 = 400;
-const DT: f64 = 0.015; // two engine updates for each 3-centisecond GIF frame
+// Match the delays in BuildPreviews.ps1. Sample the controller twice per GIF frame.
+const CHASE_FRAMES: i32 = 500;
+const PIN: i32 = 145;
+const RESUME: i32 = 215;
 
 fn background(mode: Mode) -> Pixmap {
     let mut out = Pixmap::new(W, H).unwrap();
@@ -73,13 +76,17 @@ fn background(mode: Mode) -> Pixmap {
 
 fn input(mode: Mode, frame: f64, period: f64) -> Input {
     let (x, y) = if mode == Mode::Pet {
-        // One fast flick, one movement while pinned, and a gentle return.
-        // Only the cursor is scripted. Every body position comes from Scene.
-        let (mut x, mut y) = (266., 176.);
+        // A fast flick, then an upward turn while the cat is still running.
+        // Hold for braking, move away while pinned, and wait for the return.
+        // A final out-and-back tests a reversal without resetting momentum.
+        // Only the pointer is scripted. Scene produces all of the cat's poses.
+        let (mut x, mut y) = (128., 226.);
         for (start, end, tx, ty, bend) in [
-            (13., 17., 600., 138., -21.),
-            (59., 70., 106., 230., 59.),
-            (116., 137., 266., 176., 38.),
+            (20., 32., 600., 239., 76.),
+            (46., 60., 504., 85., -9.),
+            (160., 185., 126., 182., 51.),
+            (312., 330., 608., 152., -99.),
+            (368., 389., 128., 226., 91.),
         ] {
             let u = ((frame - start) / (end - start)).clamp(0., 1.);
             let a = u * u * (3. - 2. * u);
@@ -91,14 +98,14 @@ fn input(mode: Mode, frame: f64, period: f64) -> Input {
         let u = frame * TAU / period;
         (364. + 211. * u.sin(), 185. + 59. * (2. * u).sin())
     } else {
-        let (mut x, mut y) = (228., 179.);
-        // Each dash ends with a dwell long enough for the real chase logic
-        // to trigger and finish its pounce. No artificial paw events.
+        let (mut x, mut y) = (131., 208.);
+        // Wide arcs leave room for a full stride, braking and a spontaneous
+        // pounce before the dot starts moving again. No artificial paw events.
         for (start, end, tx, ty, bend) in [
-            (12., 40., 552., 184., -31.),
-            (62., 94., 164., 188., 35.),
-            (115., 137., 467., 166., -26.),
-            (153., 172., 228., 179., 31.),
+            (12., 30., 603., 193., 76.),
+            (82., 102., 123., 171., -90.),
+            (152., 172., 591., 190., 78.),
+            (222., 241., 131., 208., -87.),
         ] {
             let u = ((frame - start) / (end - start)).clamp(0., 1.);
             let a = u * u * (3. - 2. * u);
@@ -197,6 +204,7 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
     let mut ctl = Controls::default();
     ctl.switch(mode);
     let chase = mode == Mode::Pet;
+    let dt = if chase { 0.010 } else { 0.015 };
     if chase {
         ctl.pointer = "none".into();
     }
@@ -209,32 +217,35 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
     let mut hits = 0;
     let mut end_marks = 0;
     let warmup = if chase {
-        2 * frames
+        // Prime a full trajectory before recording so inertia, tail and
+        // breathing are already present at the seam of each loop.
+        2 * frames + 340
     } else if mode == Mode::Fish {
         140
     } else {
-        160
+        2 * frames
     };
     let mut first = Pose::default();
     let mut pinned_at = None;
+    let mut before_turn = Pose::default();
     for i in -warmup..2 * frames {
         let frame = i.rem_euclid(frames * 2) as f64 / 2.;
         let f = input(mode, frame, frames as f64);
         if chase {
-            ctl.parked = (50. ..89.).contains(&frame);
+            ctl.parked = (PIN as f64..RESUME as f64).contains(&frame);
             scene.control(&mut ctl, true);
         }
-        let p = scene.pose(f, DT);
+        let p = scene.pose(f, dt);
         let (x, y) = (
             p.x.round() as i32 - side as i32 / 2,
             p.y.round() as i32 - side as i32 / 2,
         );
         let (u, v) = (f.x - 88, f.y - 88);
-        let alpha = scene.draw(&mut body.as_mut(), f, &p, DT, x, y);
+        let alpha = scene.draw(&mut body.as_mut(), f, &p, dt, x, y);
         let tip = if chase {
             0
         } else {
-            scene.draw_pointer(&mut target.as_mut(), f, &p, DT, u, v)
+            scene.draw_pointer(&mut target.as_mut(), f, &p, dt, u, v)
         };
         if i < 0 || i % 2 != 0 {
             continue;
@@ -252,9 +263,19 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
             }
             match i / 2 {
                 0 => first = p,
-                17 | 89 => assert!(distance > 230., "expected a lead at {frame}: {distance}"),
-                41 | 113 => assert!(distance < 100., "missed catch at {frame}: {distance}"),
-                90 => {
+                32 | RESUME => assert!(distance > 230., "expected a lead at {frame}: {distance}"),
+                46 => {
+                    assert!(p.run > 0.5, "expected a mid-run turn");
+                    before_turn = p;
+                }
+                143 | 308 => {
+                    assert!(distance < 100., "missed catch at {frame}: {distance}");
+                    assert!(p.speed < 15., "no braking at {frame}: {}", p.speed);
+                    if i / 2 == 143 {
+                        assert!(before_turn.y - p.y > 50., "missed the upward turn");
+                    }
+                }
+                n if n == RESUME + 1 => {
                     let (a, b) = pinned_at.unwrap();
                     assert!((p.x - a).hypot(p.y - b) < 6., "instant jump after unpin");
                 }
@@ -303,8 +324,8 @@ fn make_previews() {
         return;
     };
     let base = PathBuf::from(path);
-    replay(&base.join("chase"), Mode::Pet, 157, false);
-    replay(&base.join("chase-3d"), Mode::Pet, 157, true);
-    replay(&base.join("laser"), Mode::Laser, 180, false);
+    replay(&base.join("chase"), Mode::Pet, CHASE_FRAMES, false);
+    replay(&base.join("chase-3d"), Mode::Pet, CHASE_FRAMES, true);
+    replay(&base.join("laser"), Mode::Laser, 280, false);
     replay(&base.join("fish"), Mode::Fish, 120, false);
 }

@@ -39,12 +39,17 @@ namespace MouseFeat
                         Checks.Require(done && last==frames-1,"incomplete "+cue);
                     }
                 }
-                pose.Speed=630; art.Draw(g,pose,200,200,true);
+                pose.Speed=235; art.Draw(g,pose,200,200,true);
                 Checks.Require(art.Player.Playing=="run","run");
-                pose.Speed=500; art.Draw(g,pose,200,200,true);
+                pose.Speed=180; art.Draw(g,pose,200,200,true);
                 Checks.Require(art.Player.Playing=="run","avoid switching near threshold");
-                pose.Speed=170; pose.Run=1; art.Draw(g,pose,200,200,true);
+                pose.Speed=155; pose.Run=1; art.Draw(g,pose,200,200,true);
                 Checks.Require(art.Player.Playing=="walk","walk");
+                pose.Time+=.375;
+                pose.Speed=250;art.Draw(g,pose,200,200,true);
+                Checks.Require(art.Player.FrameIndex==4,"walk to run must keep half-cycle");
+                pose.Speed=140;art.Draw(g,pose,200,200,true);
+                Checks.Require(art.Player.FrameIndex==6,"run to walk must keep half-cycle");
                 pose.Grip=.8; art.Draw(g,pose,200,200,true);
                 Checks.Require(art.Player.Playing=="drag","drag");
                 pose.Grip=0;pose.Nap=1;art.Draw(g,pose,200,200,true);

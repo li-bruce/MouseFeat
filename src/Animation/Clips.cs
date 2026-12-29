@@ -195,7 +195,7 @@ namespace MouseFeat
             lastTime = p.Time;
             if(state==null)
             {
-                bool sprint=p.Speed>(current=="run" ? 440 : 570);
+                bool sprint=p.Speed>(current=="run" ? 160 : 210);
                 state=p.Nap>.36?"sleep":p.Grip>.24?"drag":sprint?"run":p.Run>.18?"walk":"idle";
                 // Event edges, not the length of the procedural gesture, drive authored one-shots.
                 if(p.Cue!=null) state=p.Cue;
@@ -207,7 +207,16 @@ namespace MouseFeat
                 }
             }
             string next=Resolve(state);
-            if(next!=current || restart) { start=p.Time; current=next; }
+            if(next!=current || restart) {
+                double offset=0;
+                if(!restart && p.Cue==null && p.Override==null &&
+                   ((current=="walk" && next=="run") || (current=="run" && next=="walk"))) {
+                    var from=map[current]; var to=map[next];
+                    double phase=((p.Time-start)*from.Rate/from.Count)%1.0;
+                    offset=phase*to.Count/to.Rate;
+                }
+                start=p.Time-offset; current=next;
+            }
             lastEvent=p.Event;
             var clip=map[current];
             double elapsed=p.Override==null ? p.Time-start : p.Time;

@@ -226,6 +226,8 @@ struct Rest {
     last: Pose,
     elapsed: f64,
     flight: f64,
+    bend: (f64, f64),
+    velocity: (f64, f64),
     veil: f64,
 }
 impl Rest {
@@ -267,8 +269,9 @@ impl Rest {
         p.tail = self.last.tail;
         p.scale = self.last.scale;
         p.step = self.last.step;
-        p.run = 0.;
-        p.speed = 0.;
+        p.bank = self.last.bank;
+        p.run = self.last.run;
+        p.speed = self.last.speed;
         p.lift = 0.;
         p.squash = 0.;
         p.lean = 0.;
@@ -363,44 +366,80 @@ impl Rest {
             self.anchor = Some(pt);
             self.origin = *p;
             self.elapsed = 0.;
-            let distance = (p.x - advice.x).hypot(p.y - advice.y);
-            self.flight = (distance / (820. * dpi)).clamp(0.18, 0.52);
+            self.last = *p;
+            let (dx, dy) = (advice.x - p.x, advice.y - p.y);
+            let distance = dx.hypot(dy).max(0.001);
+            let scale = p.scale.max(0.1) as f64;
+            // Route around the hotspot. Only bend the path if a straight
+            // walk to the margin would cut across the user's pointer.
+            let (nx, ny) = (-dy / distance, dx / distance);
+            let (mx, my) = (f.x as f64 - p.x, f.y as f64 - p.y);
+            let across = nx * mx + ny * my;
+            let along = (dx * mx + dy * my) / (distance * distance);
+            let offset = if (0.0..1.0).contains(&along) {
+                -(52. * scale - across.abs())
+                    .max(0.)
+                    .min(distance * 0.58)
+                    .copysign(across)
+            } else {
+                0.
+            };
+            self.bend = (nx * offset, ny * offset);
+            // Bound peak velocity even for a far corner or a large arc.
+            let extent = if offset.abs() > 0. {
+                std::f64::consts::PI * (distance * 0.5).max(offset.abs())
+            } else {
+                distance
+            };
+            self.flight = 0.25 + 1.5 * extent / (325. * scale);
         }
         let to = self.target.unwrap();
-        self.elapsed += dt;
+        self.elapsed += if self.elapsed < self.flight {
+            dt.min(1. / 24.)
+        } else {
+            dt
+        };
         let u = (self.elapsed / self.flight).min(1.);
         let t = u * u * (3. - 2. * u);
         let from = self.origin;
-        // Keep the orbit anchored to the original pointer or caret, even if the user
-        // moves through the paragraph while we are still moving into position.
-        if u >= 1. {
-            p.x = to.x;
-            p.y = to.y;
+        let b = f.bounds;
+        let pad = (24. * p.scale as f64).min((b.right - b.left).min(b.bottom - b.top) * 0.4);
+        let (t, bend) = if self.bend != (0., 0.) {
+            let (sin, cos) = (std::f64::consts::PI * t).sin_cos();
+            (0.5 - 0.5 * cos, sin)
         } else {
-            let (cx, cy) = self.anchor.unwrap();
-            let (cx, cy) = (cx as f64, cy as f64);
-            let (ax, ay) = (from.x - cx, from.y - cy);
-            let (bx, by) = (to.x - cx, to.y - cy);
-            let delta = (ax * by - ay * bx).atan2(ax * bx + ay * by);
-            let radius = ax.hypot(ay) * (1. - t) + bx.hypot(by) * t;
-            let (dy, dx) = (ay.atan2(ax) + t * delta).sin_cos();
-            p.x = cx + radius * dx;
-            p.y = cy + radius * dy;
-            let b = f.bounds;
-            let pad = (24. * p.scale as f64).min((b.right - b.left).min(b.bottom - b.top) * 0.4);
-            if pad > 0. {
-                p.x = p.x.clamp(b.left + pad, b.right - pad);
-                p.y = p.y.clamp(b.top + pad, b.bottom - pad);
+            (t, 0.)
+        };
+        let at = |a: f64, z: f64, offset: f64, lo: f64, hi: f64| {
+            if t >= 1. {
+                return z;
             }
-        }
-        let turn = |a: f64| a + (to.face - a).sin().atan2((to.face - a).cos()) * t;
-        p.face = turn(from.face);
-        p.spine = turn(from.spine);
-        p.tail = turn(from.tail);
-        let distance = (from.x - to.x).hypot(from.y - to.y);
-        p.speed = distance * 6. * u * (1. - u) / (self.flight * p.scale.max(0.1) as f64);
-        p.run = (p.speed / 155.).min(1.);
-        p.step = from.step + t * std::f64::consts::TAU * (distance / (85. * dpi)).min(1.5);
+            (a + (z - a) * t + bend * offset)
+                .clamp((lo + pad).min(a).min(z), (hi - pad).max(a).max(z))
+        };
+        p.x = at(from.x, to.x, self.bend.0, b.left, b.right);
+        p.y = at(from.y, to.y, self.bend.1, b.top, b.bottom);
+        let (dx, dy) = (p.x - self.last.x, p.y - self.last.y);
+        let frame = dt.min(1. / 24.).max(0.0001);
+        self.velocity = (dx / frame, dy / frame);
+        let speed = dx.hypot(dy) / (frame * p.scale.max(0.1) as f64);
+        let heading = if speed > 20. && u < 0.85 {
+            dy.atan2(dx)
+        } else {
+            to.face
+        };
+        let steer = |a: f64, b: f64, rate: f64| {
+            let d = (b - a).sin().atan2((b - a).cos());
+            a + (d * (1. - (-rate * frame).exp())).clamp(-9. * frame, 9. * frame)
+        };
+        p.face = steer(self.last.face, heading, 14.);
+        p.spine = steer(self.last.spine, p.face, 10.);
+        p.tail = steer(self.last.tail, p.spine, 6.4);
+        p.bank = self.last.bank * (-12. * frame).exp();
+        p.speed = speed;
+        p.run = (speed / 125.).min(1.);
+        p.step = (self.last.step + std::f64::consts::TAU * crate::motion::cadence(speed) * frame)
+            % std::f64::consts::TAU;
         p.grip = 0.;
         p.hit = 0.;
         p.lift = 0.;
@@ -434,6 +473,7 @@ struct Interaction {
     serial: i32,
     chase: f64,
     stilled: f64,
+    pounce: Option<(f64, f64)>,
 }
 impl Interaction {
     fn animate(&mut self, p: &mut Pose, dt: f64, duration: Option<f64>) {
@@ -575,7 +615,7 @@ impl Scene {
     }
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
         if c.mode != self.play.mode {
-            let continuity = self.play.fixed.or(self.play.last);
+            let continuity = self.play.last.or(self.play.fixed);
             if matches!(c.mode, Mode::Laser | Mode::Fish)
                 || matches!(self.play.mode, Mode::Laser | Mode::Fish)
             {
@@ -621,7 +661,7 @@ impl Scene {
         a.reading = c.reading && !probe;
         if a.parked && !c.parked {
             if let Some(fixed) = a.fixed.take() {
-                self.motion.resume_from(fixed);
+                self.motion.resume_from(a.last.unwrap_or(fixed));
             }
         }
         a.parked = c.parked;
@@ -696,7 +736,7 @@ impl Scene {
         let rest = &mut self.play.rest;
         let mut visible = rest.last;
         if rest.release(&mut visible) {
-            self.motion.resume_from(visible);
+            self.motion.leave_path(visible, rest.velocity);
         }
     }
     pub fn caret(&mut self, point: Option<(i32, i32)>, foreground_changed: bool) {
@@ -746,7 +786,7 @@ impl Scene {
                 opt.sleep as f64,
                 reading::assess,
             ) {
-                self.motion.resume_from(p);
+                self.motion.leave_path(p, a.rest.velocity);
             }
             if a.rest.target.is_some() {
                 a.chase = 0.;
@@ -756,37 +796,62 @@ impl Scene {
         }
         if a.parked {
             let fixed = a.fixed.get_or_insert_with(|| a.last.unwrap_or(p));
+            // Stop translating immediately on a manual pin. Let the feet
+            // gather, the torso settle and the gaze finish its last turn.
+            let u = ((p.time - fixed.time) / 0.24).clamp(0., 1.);
+            let settle = 1. - u * u * (3. - 2. * u);
             p.x = fixed.x;
             p.y = fixed.y;
             p.face = fixed.face;
-            p.spine = fixed.spine;
-            p.tail = fixed.tail;
-            p.run = 0.;
-            p.speed = 0.;
-            p.lift = 0.;
-            p.squash = 0.;
+            let offset = |a: f64| (a - fixed.face).sin().atan2((a - fixed.face).cos());
+            p.spine = fixed.spine - offset(fixed.spine) * (1. - settle) * fixed.run;
+            p.tail = fixed.tail - offset(fixed.tail) * (1. - settle).powi(2) * fixed.run;
+            p.step = fixed.step + 1.9 * (1. - settle) * fixed.run;
+            p.bank = fixed.bank * settle;
+            a.chase = 0.;
+            a.pounce = None;
+            p.run = fixed.run * settle;
+            p.speed = fixed.speed * settle;
+            p.lift = fixed.lift * settle;
+            p.squash = fixed.squash * settle + fixed.run * 0.24 * (u * std::f64::consts::PI).sin();
             p.grip = 0.;
             p.dizzy = 0.;
             p.cue = None;
         } else {
             a.fixed = None;
             if a.mode == Mode::Laser && !f.down && a.rest.target.is_none() {
-                // After a fast chase the cat briefly pounces when the dot stops.
-                if p.speed > 245. {
-                    a.chase = 0.5;
-                    a.stilled = 0.;
-                } else if a.chase > 0. {
-                    a.chase -= dt;
-                    if p.speed < 96. {
-                        a.stilled += dt.min(0.05);
+                // Commit the short lunge to the nearby spot. A cursor flick
+                // during the pounce cannot pull the cat across the monitor.
+                if a.pounce.is_none() {
+                    if p.speed > 220. {
+                        a.chase = 0.65;
+                    } else if a.chase > 0. {
+                        a.chase -= dt;
+                        let (dx, dy) = (f.x as f64 - p.x, f.y as f64 - p.y);
+                        let distance = dx.hypot(dy).max(1.);
+                        if p.speed < 90. && distance < 110. * p.scale as f64 {
+                            let reach = 0.15_f64.min(10. * p.scale as f64 / distance);
+                            a.pounce = Some((dx * reach, dy * reach));
+                            a.stilled = 0.;
+                            a.chase = 0.;
+                        }
                     }
-                    let u = (a.stilled / 0.32).min(1.);
-                    let lunge = (u * std::f64::consts::PI).sin();
-                    p.hit = p.hit.max(lunge);
-                    p.x += (f.x as f64 - p.x) * lunge * 0.15;
-                    p.y += (f.y as f64 - p.y) * lunge * 0.15;
-                    p.lift = p.lift.max(lunge * 0.5);
                 }
+                if let Some((dx, dy)) = a.pounce {
+                    a.stilled += dt.min(0.05);
+                    let u = (a.stilled / 0.40).min(1.);
+                    let lunge = (u * std::f64::consts::PI).sin().powi(2);
+                    p.hit = p.hit.max(lunge);
+                    p.x += dx * lunge;
+                    p.y += dy * lunge;
+                    p.lift = p.lift.max(lunge * 0.5);
+                    if u >= 1. {
+                        a.pounce = None;
+                    }
+                }
+            } else {
+                a.chase = 0.;
+                a.pounce = None;
             }
         }
         let duration = match &self.skin {
@@ -901,7 +966,8 @@ mod tests {
             ..Default::default()
         };
         let mut calls = 0;
-        for frame in 0..950 {
+        // Allow a full walk around the cursor, 12s of rest and a sleep transition.
+        for frame in 0..1070 {
             f.wheel = i32::from(frame == 60);
             let mut p = Pose {
                 x: 53.,
@@ -909,7 +975,7 @@ mod tests {
                 scale: 1.,
                 ..Default::default()
             };
-            rest.apply(f, &mut p, 1. / 60., frame < 900, false, 12., |_, _, _| {
+            rest.apply(f, &mut p, 1. / 60., frame < 1020, false, 12., |_, _, _| {
                 calls += 1;
                 Some(reading::Advice {
                     x: 147.,
@@ -926,11 +992,11 @@ mod tests {
             if frame == 79 {
                 assert_eq!(calls, 1)
             }
-            if frame == 899 {
+            if frame == 1019 {
                 assert_eq!(p.x, 147.);
                 assert!(p.nap > 0.995)
             }
-            if frame == 949 {
+            if frame == 1069 {
                 assert_eq!(p.x, 53.)
             }
         }
@@ -1239,6 +1305,106 @@ mod tests {
     }
 
     #[test]
+    fn moving_the_laser_mid_pounce_cannot_drag_the_cat_or_skip_the_landing() {
+        let mut c = Controls::default();
+        let mut scene = Scene::restore(Path::new("."), Options::default(), &mut c, true);
+        c.switch(Mode::Laser);
+        scene.control(&mut c, true);
+        let mut f = Input {
+            x: 420,
+            y: 450,
+            dpi: 1.,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 1920.,
+                bottom: 1080.,
+            },
+            ..Default::default()
+        };
+        let dt = 1. / 60.;
+        let mut p = scene.pose(f, dt);
+        f.x = 1600;
+        for _ in 0..420 {
+            p = scene.pose(f, dt);
+            if p.hit > 0.86 {
+                break;
+            }
+        }
+        assert!(p.hit > 0.86);
+        f.x = 60;
+        for frame in 0..45 {
+            let next = scene.pose(f, dt);
+            let travel = (next.x - p.x).hypot(next.y - p.y);
+            assert!(travel < 6., "lunge jumped {travel} on frame {frame}");
+            if frame == 0 {
+                assert!(next.hit > 0.8);
+            }
+            p = next;
+        }
+        assert!(p.hit == 0. && p.x > 1250. && p.run > 0.8);
+    }
+
+    #[test]
+    fn rest_is_a_walk_and_keeps_momentum_if_interrupted() {
+        let mut rest = Rest::default();
+        let mut f = Input {
+            x: 720,
+            y: 490,
+            dpi: 1.,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 1920.,
+                bottom: 1080.,
+            },
+            ..Default::default()
+        };
+        let mut p = Pose {
+            x: 668.,
+            y: 490.,
+            scale: 1.,
+            ..Default::default()
+        };
+        let dt = 1. / 60.;
+        let mut steps = 0.;
+        for i in 0..70 {
+            let old = p;
+            if i == 69 {
+                f.x = 90;
+            }
+            let released = rest.apply(f, &mut p, dt, true, false, 12., |_, _, _| {
+                Some(reading::Advice {
+                    x: 345.,
+                    y: 215.,
+                    alpha: 1.,
+                    face: 0.1,
+                    block: None,
+                })
+            });
+            assert!((old.x - p.x).hypot(old.y - p.y) <= 326. * dt);
+            steps += (p.step - old.step).rem_euclid(std::f64::consts::TAU);
+            assert_eq!(released, i == 69);
+        }
+        assert!(steps > std::f64::consts::TAU && rest.velocity.0 < -140.);
+        let mut m = Motion::new();
+        m.leave_path(p, rest.velocity);
+        let next = m.advance(
+            90.,
+            490.,
+            f.bounds,
+            dt,
+            1.,
+            &Options::default(),
+            0,
+            0,
+            false,
+            false,
+        );
+        assert!(next.x < p.x - 1. && next.run > 0.8);
+    }
+
+    #[test]
     fn pin_then_restore_pet_and_clear_pending_effects() {
         let mut scene = Scene {
             skin: Appearance::load(Path::new("."), "蓝羽").unwrap(),
@@ -1429,15 +1595,18 @@ mod tests {
                     let top = p.y.round() as i32 - side / 2;
                     let alpha = scene.draw(&mut pixels.as_mut(), f, &p, 1. / 60., left, top);
                     assert!(alpha > 0);
-                    assert_eq!(
-                        pixels
-                            .pixel((f.x - left) as u32, (f.y - top) as u32)
-                            .unwrap()
-                            .alpha(),
-                        0
-                    );
+                    // The pointer outruns the small overlay during the flick.
+                    // It must be clear while inside, and actually leave it.
+                    let (x, y) = (f.x - left, f.y - top);
+                    let inside = (0..side).contains(&x) && (0..side).contains(&y);
+                    if inside {
+                        assert_eq!(pixels.pixel(x as u32, y as u32).unwrap().alpha(), 0);
+                    }
                     if i == 359 {
-                        assert!(p.nap > 0.999);
+                        assert!(inside && p.nap > 0.999);
+                    }
+                    if i == 389 {
+                        assert!(!inside && p.run > 0.90);
                     }
                     if i == 419 {
                         assert!(p.nap < 0.001);

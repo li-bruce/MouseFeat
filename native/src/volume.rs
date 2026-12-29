@@ -2,6 +2,7 @@
 //! cat units, with +Y towards the ground and +Z towards the viewer. Project
 //! solid quadrics with an orthographic camera. The nearest surface wins.
 //! Only the active 3D pet owns a depth buffer.
+use crate::art::cat::Stride;
 use crate::model::Pose;
 use std::ops::{Add, Mul, Neg, Sub};
 use tiny_skia::PixmapMut;
@@ -272,7 +273,7 @@ impl Volume {
         let pitch = 0.43 - 0.32 * nap + 0.03 * run * (p.step as f32).sin();
         let front = gaze * pitch.cos() - Y * pitch.sin();
         let down = front.cross(side);
-        let (sn, cs) = (0.41 * gaze.0).sin_cos();
+        let (sn, cs) = (0.41 * gaze.0 + 0.10 * p.bank as f32 * run).sin_cos();
         let (side, down) = (side * cs + down * sn, down * cs - side * sn);
         let at_local = |x: f32, y: f32, z: f32| at + side * x + down * y + front * z;
         let axes = [side, down, front];
@@ -338,17 +339,17 @@ impl Volume {
         let grip = p.grip as f32;
         let squash = p.squash as f32;
         let run = (p.run as f32) * (1. - rest) * (1. - tuck);
-        let gallop = (((p.speed as f32 - 86.) / 136.).clamp(0., 1.) * run).powi(2);
+        let cycle = Stride::new(p, run);
         let f = V::heading(p.spine as f32);
         let right = f.right();
         let hind = V::heading(p.tail as f32);
-        let stride = -a.sin() * gallop;
-        let bounce = run * (1.6 * (a * 2. - 0.55).cos() - 1.2 - stride * 1.1);
-        let y = 2. + bounce + 4.8 * squash + 3.8 * rest - (p.lift as f32) * 4.;
-        let head = Y * (y - 4. + 0.48 * (t * 3.).sin()) + right * (run * a.sin() * 0.73);
-        let shoulder = Y * (y + 2.) - f * 8.;
+        let stride = cycle.extension;
+        let y = 2. + cycle.bob + 4.8 * squash + 3.8 * rest - (p.lift as f32) * 4.;
+        let head = Y * (y - 4. + 0.48 * (t * 3.).sin() * (1. - run))
+            + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank);
+        let shoulder = Y * (y + 2. + run * 1.1 * a.sin()) - f * 8. - right * (2.6 * cycle.bank);
         let hips = (shoulder - f * (13. + run * 5.5 + stride * 4.9) - hind * 4.
-            + right * (2. * run * (a - 0.67).sin())
+            + right * (2. * run * (a - 0.67).sin() + 3.7 * cycle.bank)
             - Y * (2.3 + 2.1 * run * (a - 0.65).sin()))
         .mix(shoulder - f * 5. - right * 8., (rest + tuck * 0.65).min(1.));
         let belly = (hips + shoulder) * 0.5 + Y * (2.76 * stride - 2.6 + 1.8 * rest);
@@ -368,17 +369,21 @@ impl Volume {
         );
         self.oval(hips, V(11.8, 11.4, 11.8), COAT);
         self.oval(shoulder, V(10.7, 11.3, 10.7), COAT);
-        // Diagonal support becomes a suspended gallop. Knee and ankle bend
-        // opposite ways on front and back legs. The feet always reach the floor.
+        // Undo the camera's depth foreshortening for ground travel. Keep the
+        // heel independent of the up/down and fore/aft motion of the torso.
+        let ground = V(f.0, 0., f.2 / 0.62578);
         for rear in [false, true] {
             for s in [-1., 1.] {
                 let root = (if rear { hips } else { shoulder }) + right * (s * 6.4) + Y * 3.7;
-                let phase = a + s * (1.57 - 1.08 * gallop) + if rear { 2.69 } else { 0. };
-                let lift = run * phase.cos().max(0.);
-                let swing = -phase.sin() * run * (7.8 + 7.3 * gallop);
-                let mut foot = root
-                    + f * (swing + if rear { -1.6 } else { 1.8 })
-                    + Y * (20.5 - root.1 - 7.6 * lift);
+                // In camera coordinates the near side is -right when facing east.
+                let step = cycle.foot(rear, -s);
+                let lift = run * step.lift;
+                let stance = root + f * (if rear { -1.6 } else { 1.8 }) + Y * (20.5 - root.1);
+                let track = f * (if rear { -32. } else { -3.7 })
+                    + right * (s * 6.4 + 1.3 * cycle.bank)
+                    + ground * step.reach
+                    + Y * (20.5 - (7.6 + 3.4 * cycle.gallop) * step.lift - 3. * step.fold);
+                let mut foot = stance.mix(track, run);
                 let reach = if !rear && (s > 0.) == (p.paw >= 0) {
                     p.hit as f32
                 } else {
@@ -393,22 +398,30 @@ impl Volume {
                     root + Y * 14. + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
                     grip,
                 );
-                let knee =
-                    root.mix(foot, 0.53) + f * (if rear { 4.4 } else { -2.7 }) * (1. + lift * 0.7);
+                let knee = root.mix(foot, 0.53)
+                    + f * (if rear { 4.4 } else { -2.7 }) * (1. + lift * 0.7 + 0.74 * step.fold);
                 self.sweep(root, knee, if rear { 6.55 } else { 4.84 }, 3.55, COAT);
                 self.sweep(knee, foot, 3.55, 3.29, COAT);
-                self.solid(foot + f, [f, right, Y], V(5.02, 4., 3.55), PAW);
+                let (sn, cs) = (0.88 * step.fold * (1. - grip) * (1. - reach)).sin_cos();
+                let toe = f * cs + Y * sn;
+                self.solid(
+                    foot + toe,
+                    [toe, right, Y * cs - f * sn],
+                    V(5.02, 4., 3.55),
+                    PAW,
+                );
             }
         }
         let root = hips - hind * 7. - Y * 3.;
         let mut prev = root;
         for k in 1..=19 {
             let u = k as f32 / 19.;
-            let wag = (t * 2.45 - u * 3.1 + a.sin() * run * 0.67).sin();
+            let wag =
+                (t * 2.45 - u * 3.1).sin() * (1. - 0.64 * run) + run * 0.56 * (a - 2.35 * u).sin();
             let curl = u * (1.1 + 0.86 * (1. - run));
-            let h = hind * (-19. * curl.sin())
-                - Y * (24. * (1. - curl.cos()) * 0.69 + 3.4 * wag * u)
-                + right * (u * u * 8. * wag);
+            let h = hind * (-(19. + 6. * run) * curl.sin())
+                - Y * (24. * (1. - curl.cos()) * 0.69 + 4.1 * wag * u)
+                + right * (u * u * (8. * wag + 5.8 * cycle.bank));
             let curled = f * (u * 24.) + right * (15. * (u * 2.4).sin()) + Y * (11. * u);
             let b = root + h.mix(curled, rest);
             self.sweep(prev, b, 4.0 - 1.64 * (u - 1. / 19.), 4.0 - 1.64 * u, COAT);

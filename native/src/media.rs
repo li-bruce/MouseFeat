@@ -458,7 +458,7 @@ impl Media {
             SLEEP
         } else if p.grip > 0.24 {
             DRAG
-        } else if p.speed > if self.current == RUN { 440.0 } else { 570.0 } {
+        } else if p.speed > if self.current == RUN { 160.0 } else { 210.0 } {
             RUN
         } else if p.run > 0.18 {
             WALK
@@ -485,7 +485,20 @@ impl Media {
             };
         }
         if self.current != next || restart {
-            self.start = p.time;
+            // Keep the same supporting foot (or wing phase) on a speed
+            // change. Explicit gestures and authored one-shots still restart.
+            let mut offset = 0.;
+            if !restart
+                && p.cue.is_none()
+                && matches!((self.current, next), (WALK, RUN) | (RUN, WALK))
+            {
+                let old = self.track();
+                let phase =
+                    ((p.time - self.start) * old.fps as f64 / old.frames.len() as f64).fract();
+                let new = self.tracks[next].as_ref().unwrap();
+                offset = phase * new.frames.len() as f64 / new.fps.max(1) as f64;
+            }
+            self.start = p.time - offset;
             self.current = next;
         }
         self.event = p.event;
@@ -593,6 +606,24 @@ mod tests {
     }
 
     #[test]
+    fn switching_between_authored_gaits_preserves_phase() {
+        let mut m = Media::clips(include_bytes!("../../examples/cat-walk.zip")).unwrap();
+        let mut p = Pose {
+            run: 1.,
+            speed: 100.,
+            ..Default::default()
+        };
+        assert_eq!(m.advance(&p), 0);
+        p.time = 0.375;
+        assert_eq!(m.advance(&p), 12);
+        p.speed = 255.;
+        assert_eq!(m.advance(&p), 8);
+        p.time += 0.1;
+        p.speed = 120.;
+        assert_eq!(m.advance(&p), 18);
+    }
+
+    #[test]
     fn bird_action_edges_frame_times_and_storage() {
         let mut m = Media::clips(include_bytes!("../../examples/蓝羽.zip")).unwrap();
         let bytes: usize = m
@@ -639,7 +670,7 @@ mod tests {
         }
         p.cue = None;
         p.run = 1.0;
-        for (speed, action) in [(580., RUN), (460., RUN), (440., WALK), (560., WALK)] {
+        for (speed, action) in [(235., RUN), (180., RUN), (160., WALK), (200., WALK)] {
             p.speed = speed;
             m.advance(&p);
             assert_eq!(m.current, action);
