@@ -32,6 +32,7 @@ namespace MouseFeat
             using(var studio=new Studio(Program.Originals(),Packs.Custom(),Packs.LoadOptions(),(pet,opt)=>send(4),()=>send(5)))
             {
                 var win=studio.Window;
+                studio.Notify=send;
                 bool exiting=false;
                 Action stop=()=>{
                     if(exiting)return;
@@ -56,7 +57,7 @@ namespace MouseFeat
                     send(1);
                 };
                 win.MouseEnter+=(s,e)=>send(2);
-                win.MouseLeave+=(s,e)=>send(3);
+                win.MouseLeave+=(s,e)=>{if(!studio.InSettings)send(3);};
                 win.IsVisibleChanged+=(s,e)=>{if(!win.IsVisible)stop();};
                 studio.Show();
                 app.Run();

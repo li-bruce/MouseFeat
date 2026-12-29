@@ -29,6 +29,8 @@ namespace MouseFeat
         Pet pet, baseline;
         bool loading,editing,dirty,imported,shuttingDown;
         public Window Window { get {return win;} }
+        internal Action<int> Notify;
+        internal bool InSettings {get;private set;}
         internal void TestFrame() { stage.Render(options,true); ShowFrame(); }
         public bool Over { get {return win.IsVisible && win.IsMouseOver;} }
         public T Get<T>(string key) where T:FrameworkElement { return (T)win.FindName(key); }
@@ -69,6 +71,21 @@ namespace MouseFeat
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             Btn("Guide").Click+=(s,e)=>Try(Guide);
             Btn("Kit").Click+=(s,e)=>Try(ExportKit);
+            Btn("Interactions").Click+=(s,e)=>Try(()=>{
+                var panel=new Interaction();
+                panel.Window.Owner=win;
+                InSettings=true;
+                if(Notify!=null)Notify(2);
+                try {
+                    if(panel.Window.ShowDialog()==true){
+                        if(Notify!=null)Notify(panel.Result);
+                        Note(panel.Result==9?"设置已保存。当前为普通跟随。":"互动已开启。移出工坊试玩，从托盘右键菜单可退出互动。");
+                    }
+                } finally {
+                    InSettings=false;
+                    if(Notify!=null)Notify(Over?2:3);
+                }
+            });
             Btn("Reset").Click+=(s,e)=>{
                 if(editing) Choose(baseline,imported);
                 else {options=new Options{Selected=committed.Selected}; Sync(); Note("已恢复跟随默认值，应用后生效。");}
@@ -107,7 +124,7 @@ namespace MouseFeat
         }
         void Render(object sender,EventArgs args)
         {
-            if(win.WindowState!=WindowState.Minimized) {stage.Render(options);ShowFrame();}
+            if(!InSettings && win.WindowState!=WindowState.Minimized) {stage.Render(options);ShowFrame();}
         }
         void ShowFrame()
         {

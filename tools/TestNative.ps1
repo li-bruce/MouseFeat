@@ -4,6 +4,7 @@
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\dist\MouseFeat.exe'),
     [switch]$Editor,
+    [switch]$Play,
     [switch]$MeasureCpu,
     [switch]$SkipProbe,
     [ValidateSet('Cat','Bird','Both')][string]$Pet='Cat'
@@ -24,6 +25,28 @@ public static class MouseFeatWindowTest {
     [DllImport("user32")] static extern int GetWindowLong(IntPtr h,int index);
     [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr h,int message,IntPtr wp,IntPtr lp,uint flags,uint ms,out IntPtr result);
     [DllImport("user32")] static extern bool PostMessage(IntPtr h,int message,IntPtr wp,IntPtr lp);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h,out Box r);
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int x,y,right,bottom; }
+    public static bool Exercise(uint pid,int shortcut,bool pointer,bool visible) {
+        var h=Resident(pid);
+        if(h==IntPtr.Zero || !PostMessage(h,0x0312,new IntPtr(shortcut),IntPtr.Zero))return false;
+        for(int attempt=0;attempt<40;attempt++) {
+            System.Threading.Thread.Sleep(25);
+            var prop=FindWindow("MouseFeat.Target.3",null);
+            uint owner;
+            if(prop!=IntPtr.Zero && (GetWindowThreadProcessId(prop,out owner)==0 || owner!=pid))return false;
+            if(IsWindowVisible(h)!=visible || IsWindowVisible(prop)!=pointer)continue;
+            if(!pointer && visible && prop!=IntPtr.Zero)continue;
+            if(!Check(h) || (pointer && !Check(prop)))return false;
+            return true;
+        }
+        return false;
+    }
+    public static int Width(uint pid) {
+        Box b;
+        return GetWindowRect(Resident(pid),out b) ? b.right-b.x : 0;
+    }
     public static IntPtr Resident(uint pid) {
         var h=FindWindow("MouseFeat.Resident.2",null);
         uint owner;
@@ -94,7 +117,25 @@ function Start-IsolatedResident([string]$Name,[string]$Flag) {
                 throw 'Probe did not sleep, wake or register input correctly.'
             }
         } else {
-            for($i=1;$i -le 2;$i++) {
+            if($Play) {
+                # Private test process only. Post WM_HOTKEY to this app's window
+                # without sending input, changing the mouse or starting screen capture.
+                Start-Sleep -Milliseconds 150
+                $initial=[MouseFeatWindowTest]::Width($p.Id)
+                $mode=$false
+                $paused=$false
+                foreach($key in @(1,3,3,4,6,7,2,2,8,1,1)){
+                    if($key -eq 2){$paused=!$paused}
+                    $visible=!$paused
+                    if($key -eq 1){$mode=!$mode}
+                    if($key -eq 8){$mode=$false}
+                    if(![MouseFeatWindowTest]::Exercise($p.Id,$key,($visible -and $mode),$visible)){throw "Shortcut $key failed or unavailable."}
+                    if($key -eq 7 -and [MouseFeatWindowTest]::Width($p.Id) -le $initial){throw 'Shoal window size did not change.'}
+                }
+                if([MouseFeatWindowTest]::Width($p.Id) -ne $initial){throw 'Original pet not restored.'}
+                'PASS two click-through windows, target cycle, laser, school, pause, resume and disarm'
+            }
+            for($i=1;$Editor -and $i -le 2;$i++) {
                 if(![MouseFeatWindowTest]::Notify($h,$p.Id,32809)){throw 'Studio request failed.'}
                 $timer.Restart()
                 do {
@@ -133,4 +174,4 @@ if (!$SkipProbe) {
     if ($Pet -ne 'Bird') {Start-IsolatedResident Cat '--probe'}
     if ($Pet -ne 'Cat') {Start-IsolatedResident Bird '--probe'}
 }
-if ($Editor) {Start-IsolatedResident Cat '--tray'}
+if ($Editor -or $Play) {Start-IsolatedResident Cat '--tray'}

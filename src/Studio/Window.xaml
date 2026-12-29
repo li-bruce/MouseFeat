@@ -94,6 +94,7 @@
           <TextBlock Text="桌宠工坊" Foreground="#60736E" Margin="14,4,0,0" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Button Name="Interactions" Content="互动设置" ToolTip="试玩黑猫和鱼群，设置快捷键、鼠标指令、道具与阅读避让" Background="#176C59" Foreground="#FFFFFF" BorderBrush="#176C59" Margin="0,0,4,0"/>
           <Button Name="Guide" Content="动画制作指南" ToolTip="选择动物和动作，查看关键帧、AI 提示词并下载分格模板" Style="{StaticResource Flat}" Margin="0,0,6,0"/>
           <Button Name="Kit" Content="导出模板" ToolTip="保存离线指南、空白模板和蓝羽示例" Style="{StaticResource Flat}" Margin="0,0,6,0"/>
           <Button Name="ImportButton" ToolTip="支持动画 ZIP、宠物 JSON、透明 PNG 和动画目录中的 pet.json">

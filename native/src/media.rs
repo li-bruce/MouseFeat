@@ -444,6 +444,13 @@ impl Media {
     pub fn rate(&self) -> u32 {
         self.track().fps
     }
+    pub fn duration(&self, key: &str) -> Option<f64> {
+        let index = ACTIONS.iter().position(|k| *k == key)?;
+        self.tracks[index]
+            .as_ref()
+            .filter(|track| track.fps > 0)
+            .map(|track| track.frames.len() as f64 / track.fps as f64)
+    }
 
     fn advance(&mut self, p: &Pose) -> usize {
         let restart = p.time < self.last_time || (p.event != self.event && p.cue.is_some());
@@ -541,6 +548,27 @@ impl Media {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn offline_creator_cat_has_all_eight_clips() {
+        let pet = Media::clips(include_bytes!("../../examples/cat-walk.zip")).unwrap();
+        for (i, (count, fps)) in [
+            (8, 8),
+            (12, 16),
+            (8, 20),
+            (6, 20),
+            (6, 12),
+            (12, 24),
+            (10, 10),
+            (8, 6),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let track = pet.tracks[i].as_ref().unwrap();
+            assert_eq!((track.frames.len(), track.fps), (*count, *fps));
+        }
+    }
 
     fn rgba(w: u32, h: u32, pixels: &[u8]) -> Vec<u8> {
         let mut data = Vec::new();

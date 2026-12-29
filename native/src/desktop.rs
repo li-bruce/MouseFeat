@@ -1,3 +1,4 @@
+use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
 use crate::scene::{Input, Scene};
 use std::{
@@ -14,10 +15,16 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::{LibraryLoader::GetModuleHandleW, Threading::*},
+        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount, Threading::*},
         UI::{
             HiDpi::*,
-            Input::{KeyboardAndMouse::GetAsyncKeyState, *},
+            Input::{
+                KeyboardAndMouse::{
+                    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL,
+                    MOD_NOREPEAT,
+                },
+                *,
+            },
             Shell::*,
             WindowsAndMessaging::*,
         },
@@ -25,6 +32,18 @@ use windows_sys::{
 };
 
 const CLASS: *const u16 = w!("MouseFeat.Resident.2");
+const POINTER_CLASS: *const u16 = w!("MouseFeat.Target.3");
+const KEYS: &[(u8, &str)] = &[
+    (b'M', "互动模式"),
+    (b'P', "暂停跟随"),
+    (b'K', "原地停留"),
+    (b'T', "切换道具"),
+    (b'R', "阅读避让"),
+    (b'1', "黑猫追激光"),
+    (b'2', "鱼群追饵"),
+    (b'0', "退出互动"),
+    (b'O', "打开桌宠工坊"),
+];
 const TRAY: u32 = WM_APP + 40;
 const OPEN: u32 = WM_APP + 41;
 const EDITOR: u32 = WM_APP + 42;
@@ -36,6 +55,9 @@ const EXTENDED: u32 =
 struct Pending {
     clicks: i32,
     wheel: i32,
+    edges: [Edge; 16],
+    len: usize,
+    overflow: bool,
     input: bool,
     display: bool,
     readd: bool,
@@ -87,6 +109,26 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let flags = m.usButtonFlags as u32;
                 signal(|s| {
                     s.input = true;
+                    if flags
+                        & (RI_MOUSE_LEFT_BUTTON_DOWN
+                            | RI_MOUSE_LEFT_BUTTON_UP
+                            | RI_MOUSE_RIGHT_BUTTON_DOWN
+                            | RI_MOUSE_MIDDLE_BUTTON_DOWN)
+                        != 0
+                    {
+                        if s.len < s.edges.len() {
+                            let xy = GetMessagePos();
+                            s.edges[s.len] = Edge {
+                                flags,
+                                time: GetMessageTime() as u32,
+                                x: xy as i16 as i32,
+                                y: (xy >> 16) as i16 as i32,
+                            };
+                            s.len += 1;
+                        } else {
+                            s.overflow = true
+                        }
+                    }
                     if flags & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN) != 0 {
                         s.clicks = s.clicks.saturating_add(1)
                     }
@@ -167,16 +209,21 @@ impl Surface {
         p: &Pose,
         dt: f64,
         hidden: bool,
+        pointer: bool,
     ) -> Result<(), String> {
         let side = self.side;
         let dst = POINT {
-            x: p.x.round() as i32 - side / 2,
-            y: p.y.round() as i32 - side / 2,
+            x: (if pointer { f.x } else { p.x.round() as i32 }) - side / 2,
+            y: (if pointer { f.y } else { p.y.round() as i32 }) - side / 2,
         };
         let pixels = slice::from_raw_parts_mut(self.bits, (side * side * 4) as usize);
         let mut pixmap = tiny_skia::PixmapMut::from_bytes(pixels, side as u32, side as u32)
             .ok_or("无效的画布大小")?;
-        let alpha = scene.draw(&mut pixmap, f, p, dt, dst.x, dst.y);
+        let alpha = if pointer {
+            scene.draw_pointer(&mut pixmap, f, p, dt, dst.x, dst.y)
+        } else {
+            scene.draw(&mut pixmap, f, p, dt, dst.x, dst.y)
+        };
         for px in pixels.chunks_exact_mut(4) {
             px.swap(0, 2)
         }
@@ -264,6 +311,10 @@ struct Window {
     studio: HWND,
     dirty: bool,
     probe: bool,
+    ctl: Controls,
+    keys: u32,
+    changed: bool,
+    target: HWND,
 }
 impl Window {
     unsafe fn new(probe: bool) -> Result<Self, String> {
@@ -274,6 +325,10 @@ impl Window {
         class.lpszClassName = CLASS;
         if RegisterClassW(&class) == 0 {
             return Err(last("无法注册桌宠窗口"));
+        }
+        class.lpszClassName = POINTER_CLASS;
+        if RegisterClassW(&class) == 0 {
+            return Err(last("无法注册道具窗口"));
         }
         let hwnd = CreateWindowExW(
             EXTENDED,
@@ -326,7 +381,7 @@ impl Window {
         if !probe {
             Shell_NotifyIconW(NIM_ADD, &icon);
         }
-        Ok(Self {
+        let mut win = Self {
             handle: hwnd,
             timer,
             icon,
@@ -338,7 +393,170 @@ impl Window {
             studio: null_mut(),
             dirty: true,
             probe,
-        })
+            ctl: Controls::load(&crate::scene::data_root()),
+            keys: 0,
+            changed: false,
+            target: null_mut(),
+        };
+        if !probe {
+            win.keys(true);
+            win.status();
+        }
+        Ok(win)
+    }
+    unsafe fn keys(&mut self, enable: bool) {
+        for i in 0..KEYS.len() {
+            if self.keys & (1 << i) != 0 {
+                UnregisterHotKey(self.handle, i as i32 + 1);
+            }
+        }
+        self.keys = 0;
+        if enable && self.ctl.config.hotkeys {
+            for (i, &(key, _)) in KEYS.iter().enumerate() {
+                if RegisterHotKey(
+                    self.handle,
+                    i as i32 + 1,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    key as u32,
+                ) != 0
+                {
+                    self.keys |= 1 << i
+                }
+            }
+        }
+    }
+    unsafe fn status(&mut self) {
+        if self.probe {
+            return;
+        }
+        let mode = match self.ctl.mode {
+            Mode::Off => "普通跟随",
+            Mode::Pet => "互动已开启",
+            Mode::Laser => "黑猫追激光",
+            Mode::Fish => "鱼群追饵",
+        };
+        let mut title = format!("MouseFeat · {mode}");
+        if self.paused {
+            title += " · 已暂停"
+        } else if self.ctl.parked {
+            title += " · 原地停留"
+        }
+        if self.ctl.reading {
+            title += if self.ctl.mode == Mode::Off {
+                " · 阅读避让"
+            } else {
+                " · 阅读避让暂挂"
+            }
+        }
+        if self.ctl.mode != Mode::Off {
+            title += " · ";
+            title += match self.ctl.pointer.as_str() {
+                "none" => "无道具",
+                "laser" => "激光点",
+                "wand" => "逗猫棒",
+                "bait" => "鱼饵",
+                _ => "自定义道具",
+            };
+        }
+        self.icon.szTip.fill(0);
+        for (v, c) in self
+            .icon
+            .szTip
+            .iter_mut()
+            .take(127)
+            .zip(title.encode_utf16())
+        {
+            *v = c;
+        }
+        Shell_NotifyIconW(NIM_MODIFY, &self.icon);
+    }
+    unsafe fn shortcut(&mut self, key: u8) {
+        if self.probe {
+            return;
+        }
+        match key {
+            b'P' => {
+                self.set_pause(!self.paused);
+                return;
+            }
+            b'O' => {
+                self.open();
+                return;
+            }
+            b'M' if self.ctl.mode != Mode::Off => self.ctl.switch(Mode::Off),
+            b'M' => self.ctl.switch(Mode::Pet),
+            b'0' => self.ctl.switch(Mode::Off),
+            b'1' => self.ctl.switch(Mode::Laser),
+            b'2' => self.ctl.switch(Mode::Fish),
+            b'K' => {
+                if self.ctl.mode == Mode::Off {
+                    self.ctl.switch(Mode::Pet)
+                }
+                self.ctl.parked = !self.ctl.parked;
+            }
+            b'T' => self.ctl.cycle(),
+            b'R' => self.ctl.reading = !self.ctl.reading,
+            _ => return,
+        }
+        self.ctl.clear_events();
+        signal(|s| {
+            s.len = 0;
+            s.clicks = 0;
+            s.wheel = 0;
+        });
+        self.changed = true;
+        if matches!(key, b'1' | b'2' | b'K' | b'T' | b'M') && self.ctl.mode != Mode::Off {
+            self.set_pause(false);
+        }
+        self.status();
+    }
+    unsafe fn draw_target(
+        &mut self,
+        surface: &mut Option<Surface>,
+        scene: &mut Scene,
+        f: Input,
+        p: &Pose,
+        dt: f64,
+    ) -> Result<(), String> {
+        if !scene.has_pointer() {
+            if !self.target.is_null() {
+                DestroyWindow(self.target);
+                self.target = null_mut();
+            }
+            *surface = None;
+            return Ok(());
+        }
+        if self.target.is_null() {
+            self.target = CreateWindowExW(
+                EXTENDED,
+                POINTER_CLASS,
+                w!("MouseFeat.Pointer"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if self.target.is_null() {
+                return Err(last("无法创建道具窗口"));
+            }
+        }
+        let side = 2 * (50. * f.dpi).ceil() as i32;
+        if surface.as_ref().is_none_or(|s| s.side != side) {
+            *surface = Some(Surface::new(side)?)
+        }
+        surface
+            .as_mut()
+            .unwrap()
+            .draw(self.target, scene, f, p, dt, self.probe, true)?;
+        if IsWindowVisible(self.target) == 0 {
+            ShowWindow(self.target, SW_SHOWNOACTIVATE);
+        }
+        Ok(())
     }
     unsafe fn input(&mut self, on: bool) {
         let d = RAWINPUTDEVICE {
@@ -352,6 +570,9 @@ impl Window {
     unsafe fn show(&mut self, on: bool) {
         if on == self.visible {
             return;
+        }
+        if !on && !self.target.is_null() {
+            ShowWindow(self.target, SW_HIDE);
         }
         self.visible = on;
         self.input(on);
@@ -376,6 +597,8 @@ impl Window {
     }
     unsafe fn set_pause(&mut self, new: bool) {
         self.paused = new;
+        self.ctl.clear_events();
+        self.status();
         if !self.studio.is_null() {
             PostMessageW(self.studio, STATUS, new as usize, 0);
         }
@@ -385,17 +608,38 @@ impl Window {
         if menu.is_null() {
             return;
         }
-        AppendMenuW(menu, MF_STRING, 1, w!("打开桌宠工坊"));
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            2,
-            if self.paused {
-                w!("恢复跟随")
+        for (i, &(key, title)) in KEYS.iter().enumerate() {
+            if i == 2 || i == 5 || i == 8 {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            }
+            let checked = match key {
+                b'M' => self.ctl.mode != Mode::Off,
+                b'K' => self.ctl.parked,
+                b'R' => self.ctl.reading,
+                b'1' => self.ctl.mode == Mode::Laser,
+                b'2' => self.ctl.mode == Mode::Fish,
+                _ => false,
+            };
+            let label = match key {
+                b'P' if self.paused => "恢复跟随",
+                b'K' if self.ctl.parked => "继续跟随",
+                b'R' if self.ctl.mode != Mode::Off => "阅读避让（普通跟随时）",
+                _ => title,
+            };
+            let suffix = if self.keys & (1 << i) != 0 {
+                format!("\tCtrl+Alt+{}", key as char)
+            } else if self.ctl.config.hotkeys {
+                "\t快捷键冲突".into()
             } else {
-                w!("暂停跟随")
-            },
-        );
+                String::new()
+            };
+            AppendMenuW(
+                menu,
+                MF_STRING | if checked { MF_CHECKED } else { 0 },
+                100 + i,
+                wide(&(label.to_owned() + &suffix)).as_ptr(),
+            );
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, 3, w!("退出 MouseFeat"));
         let mut pt = POINT { x: 0, y: 0 };
@@ -412,11 +656,12 @@ impl Window {
         );
         DestroyMenu(menu);
         PostMessageW(self.handle, WM_NULL, 0, 0);
-        match id {
-            1 => self.open(),
-            2 => self.set_pause(!self.paused),
-            3 => signal(|s| s.exit = true),
-            _ => {}
+        if id == 3 {
+            signal(|s| s.exit = true)
+        } else if id >= 100 {
+            if let Some(&(key, _)) = KEYS.get(id as usize - 100) {
+                self.shortcut(key)
+            }
         }
     }
     unsafe fn editor_message(&mut self, code: usize, window: HWND) {
@@ -436,8 +681,21 @@ impl Window {
             4 => {
                 self.set_pause(false);
                 self.dirty = true;
+                self.changed = true;
+                self.ctl.switch(Mode::Off);
+                self.status();
             }
             5 => self.set_pause(!self.paused),
+            6..=9 => {
+                self.ctl = Controls::load(&crate::scene::data_root());
+                self.keys(true);
+                self.shortcut(match code {
+                    6 => b'M',
+                    7 => b'1',
+                    8 => b'2',
+                    _ => b'0',
+                });
+            }
             _ => {}
         }
     }
@@ -449,6 +707,14 @@ impl Window {
             }
             if msg.message == EDITOR && msg.hwnd == self.handle {
                 self.editor_message(msg.wParam, msg.lParam as HWND);
+            } else if msg.message == WM_HOTKEY
+                && msg.hwnd == self.handle
+                && (1..=KEYS.len()).contains(&msg.wParam)
+            {
+                let i = msg.wParam - 1;
+                if self.keys & (1 << i) != 0 {
+                    self.shortcut(KEYS[i].0)
+                }
             } else if msg.message == WM_QUIT {
                 signal(|s| s.exit = true)
             } else {
@@ -529,6 +795,10 @@ impl Drop for Window {
             if self.raw {
                 self.input(false);
             }
+            self.keys(false);
+            if !self.target.is_null() {
+                DestroyWindow(self.target);
+            }
             CloseHandle(self.timer);
             DestroyWindow(self.handle);
         }
@@ -558,6 +828,9 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut scene = Scene::load();
         win.dirty = false;
         let mut surface: Option<Surface> = None;
+        let mut pointer_surface = None;
+        let mut edges = [Edge::default(); 32];
+        let mut edge_count = 0usize;
         let mut prev = Input::default();
         let clock = Instant::now();
         let (mut next, mut last, mut activity) = (0.0_f64, 0., 0.);
@@ -579,7 +852,16 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if e.exit {
                 break;
             }
+            if win.changed {
+                edge_count = 0;
+                clicks = 0;
+                wheel = 0;
+                next = 0.;
+                raw = false;
+            }
             if win.paused || win.over {
+                edge_count = 0;
+                win.ctl.clear_events();
                 win.show(false);
                 wheel = 0;
                 clicks = 0;
@@ -599,8 +881,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if !win.visible || e.display {
                 next = 0.;
             }
-            clicks = clicks.saturating_add(e.clicks);
-            wheel = wheel.saturating_add(e.wheel);
+            let changed = std::mem::take(&mut win.changed);
+            if changed {
+                activity = now;
+            }
+            if e.overflow || e.len > edges.len() - edge_count {
+                // Do not infer a hold if a burst overflowed either bounded edge buffer.
+                win.ctl.clear_events();
+                edge_count = 0;
+            } else if win.ctl.mode != Mode::Off && !changed {
+                let count = e.len;
+                edges[edge_count..edge_count + count].copy_from_slice(&e.edges[..count]);
+                edge_count += count;
+            }
+            clicks = clicks.saturating_add(if changed { 0 } else { e.clicks });
+            wheel = wheel.saturating_add(if changed { 0 } else { e.wheel });
             raw |= e.input && !probe;
             if raw {
                 next = next.min(last + 1. / display.refresh as f64);
@@ -663,7 +958,22 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if f.down && !prev.down && f.clicks == 0 {
                 f.clicks = 1;
             }
-            let active = f.x != prev.x
+            let mut command = false;
+            if win.ctl.mode != Mode::Off {
+                let old = win.ctl.parked;
+                let old_pointer = win.ctl.pointer_revision;
+                win.ctl
+                    .update(&edges[..edge_count], GetTickCount(), f.x, f.y, f.wheel);
+                if win.ctl.parked != old || old_pointer != win.ctl.pointer_revision {
+                    win.status();
+                    command = true;
+                }
+                command |= win.ctl.action != Action::None || edge_count > 0;
+            }
+            edge_count = 0;
+            let active = changed
+                || command
+                || f.x != prev.x
                 || f.y != prev.y
                 || f.clicks != 0
                 || f.wheel != 0
@@ -680,12 +990,13 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 }
                 continue;
             }
-            let dt = if !win.visible {
+            let dt = if !win.visible || changed || (hz == 0 && active) {
                 1. / display.refresh as f64
             } else {
                 now - last
             };
             let t0 = if probe { Some(Instant::now()) } else { None };
+            scene.control(&mut win.ctl, probe);
             let pose = scene.pose(f, dt);
             let side = scene.extent(pose.scale);
             if surface.as_ref().is_none_or(|s| s.side != side) {
@@ -694,7 +1005,8 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             surface
                 .as_mut()
                 .unwrap()
-                .draw(win.handle, &mut scene, f, &pose, dt, probe)?;
+                .draw(win.handle, &mut scene, f, &pose, dt, probe, false)?;
+            win.draw_target(&mut pointer_surface, &mut scene, f, &pose, dt)?;
             submitted += 1;
             if let Some(t) = t0 {
                 if (0.25..4.).contains(&now) {

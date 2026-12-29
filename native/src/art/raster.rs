@@ -3,7 +3,7 @@
 //! surface. Only the more complex contours need a vector path.
 use tiny_skia::{PixmapMut, Transform};
 
-pub(super) type Rgba = [u8; 4];
+pub(crate) type Rgba = [u8; 4];
 
 #[inline]
 fn over(pixel: &mut [u8], rgba: Rgba, coverage: f32) {
@@ -34,7 +34,7 @@ fn bounds(center: f32, radius: f32, limit: u32) -> (usize, usize) {
 // Local coordinates use a centred ellipse. Invert the affine map once per oval,
 // then walk the rows using its basis vectors. Coverage is the signed distance
 // to the edge over one pixel, with the distance estimated from its gradient.
-pub(super) fn oval(
+pub(crate) fn oval(
     dst: &mut PixmapMut<'_>,
     t: Transform,
     c: Rgba,
@@ -133,7 +133,7 @@ fn shade_oval(
 
 // A line with round end caps. Evaluate the squared distance to the segment in
 // screen space. A zero-length step turns into a dot, never an invalid stroke.
-pub(super) fn line(dst: &mut PixmapMut<'_>, t: Transform, c: Rgba, width: f32, p: [f32; 4]) {
+pub(crate) fn line(dst: &mut PixmapMut<'_>, t: Transform, c: Rgba, width: f32, p: [f32; 4]) {
     let [x, y, u, v] = p;
     let ax = x * t.sx + y * t.kx + t.tx;
     let ay = x * t.ky + y * t.sy + t.ty;

@@ -1,6 +1,6 @@
 //! The procedural pets use the same local joint coordinates as the studio.
 //! The renderer owns just the selected pet's palette and static contours.
-mod raster;
+pub(crate) mod raster;
 
 use crate::model::{Pet, Pose};
 use raster::{line, oval, Rgba, Shade};

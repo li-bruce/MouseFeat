@@ -37,7 +37,7 @@ namespace MouseFeat
         private static readonly string[] Resources = { "cat.pet.json", "fox.pet.json", "rabbit.pet.json" };
         private static readonly Pet[] Originals = Resources.Select(ReadBuiltIn).ToArray();
 
-        private static string Root
+        internal static string Root
         {
             get
             {
@@ -293,7 +293,7 @@ namespace MouseFeat
             catch (DecoderFallbackException ex) { throw new InvalidDataException("请将文件保存为 UTF-8。", ex); }
         }
 
-        private static byte[] ReadBytes(string path, int limit)
+        internal static byte[] ReadBytes(string path, int limit)
         {
             using (var stream = File.OpenRead(path))
             {
@@ -304,7 +304,7 @@ namespace MouseFeat
         }
 
         // Write beside the destination, then swap in one step. A failed save leaves the old file intact.
-        private static void WriteJson(string path, object value)
+        internal static void WriteJson(string path, object value)
         {
             string target = Path.GetFullPath(path);
             string dir = Directory.CreateDirectory(Path.GetDirectoryName(target)).FullName;

@@ -1,8 +1,11 @@
 use crate::{
     art::Art,
+    control::{Action, Controls, Mode},
     media::Media,
     model::{Bounds, Options, Pet, Pose},
     motion::Motion,
+    play::Play,
+    reading,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
@@ -18,7 +21,7 @@ const FOX: &[u8] = include_bytes!("../../pets/fox.pet.json");
 const RABBIT: &[u8] = include_bytes!("../../pets/rabbit.pet.json");
 const BIRD: &[u8] = include_bytes!("../../examples/蓝羽.zip");
 
-fn data_root() -> PathBuf {
+pub(crate) fn data_root() -> PathBuf {
     env::var_os("MOUSEFEAT_DATA")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -26,7 +29,7 @@ fn data_root() -> PathBuf {
             PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join("MouseFeat")
         })
 }
-fn limited(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn limited(path: &Path, max: usize) -> Option<Vec<u8>> {
     let f = File::open(path).ok()?;
     let n = f.metadata().ok()?.len();
     if n > max as u64 {
@@ -36,7 +39,7 @@ fn limited(path: &Path, max: usize) -> Option<Vec<u8>> {
     f.take(max as u64 + 1).read_to_end(&mut out).ok()?;
     (out.len() <= max).then_some(out)
 }
-fn safe(s: &str) -> bool {
+pub(crate) fn safe(s: &str) -> bool {
     !s.is_empty()
         && s.encode_utf16().count() <= 32
         && !s.ends_with('.')
@@ -47,6 +50,7 @@ fn safe(s: &str) -> bool {
 }
 
 enum Appearance {
+    Shoal,
     Vector(Box<Art>),
     Frames(Media),
 }
@@ -198,7 +202,159 @@ impl Guard {
     }
 }
 
+#[derive(Default)]
+struct Rest {
+    last: Option<(i32, i32)>,
+    quiet: f64,
+    cooldown: f64,
+    checked: bool,
+    advice: Option<reading::Advice>,
+    blend: f64,
+    target: Option<reading::Advice>,
+}
+impl Rest {
+    fn apply(
+        &mut self,
+        f: Input,
+        p: &mut Pose,
+        dt: f64,
+        enabled: bool,
+        inspect: impl FnOnce(Input, &Pose) -> Option<reading::Advice>,
+    ) {
+        let pt = (f.x, f.y);
+        let changed = self.last.replace(pt) != Some(pt) || f.down || f.clicks != 0 || f.wheel != 0;
+        self.cooldown = (self.cooldown - dt).max(0.);
+        if changed || !enabled {
+            self.quiet = 0.;
+            self.checked = false;
+            self.advice = None;
+        } else {
+            self.quiet += dt;
+            if !self.checked && self.quiet >= 0.65 && self.cooldown == 0. {
+                self.checked = true;
+                self.cooldown = 2.;
+                self.advice = inspect(f, p);
+                if self.advice.is_some() {
+                    self.target = self.advice;
+                }
+            }
+        }
+        let Some(to) = self.target else { return };
+        let want = if self.advice.is_some() { 1. } else { 0. };
+        self.blend = want + (self.blend - want) * (-18. * dt).exp();
+        if want == 0.
+            && (self.blend < 0.002 || (p.x - to.x).hypot(p.y - to.y) > 240. * f.dpi as f64)
+        {
+            self.target = None;
+            self.blend = 0.;
+            return;
+        }
+        let t = self.blend * self.blend * (3. - 2. * self.blend);
+        // A margin may be on the opposite side of the pointer. Approach it
+        // along an arc so a straight handover never cuts across the hotspot.
+        let (cx, cy) = (f.x as f64, f.y as f64);
+        let (ax, ay) = (p.x - cx, p.y - cy);
+        let (bx, by) = (to.x - cx, to.y - cy);
+        let delta = (ax * by - ay * bx).atan2(ax * bx + ay * by);
+        let radius = ax.hypot(ay) * (1. - t) + bx.hypot(by) * t;
+        let (dy, dx) = (ay.atan2(ax) + t * delta).sin_cos();
+        p.x = cx + radius * dx;
+        p.y = cy + radius * dy;
+        let angle = (f.y as f64 - p.y).atan2(f.x as f64 - p.x);
+        for v in [&mut p.face, &mut p.spine, &mut p.tail] {
+            let d = angle - *v;
+            *v += d.sin().atan2(d.cos()) * t;
+        }
+    }
+    fn opacity(&self) -> f64 {
+        self.target
+            .map(|to| 1. - (1. - to.alpha) * self.blend)
+            .unwrap_or(1.)
+    }
+}
+#[derive(Default)]
+struct Interaction {
+    tuned: Option<Options>,
+    display: Play,
+    mode: Mode,
+    pointer: String,
+    custom: Option<Media>,
+    parked: bool,
+    last: Option<Pose>,
+    fixed: Option<Pose>,
+    reading: bool,
+    rest: Rest,
+    action: Action,
+    age: f64,
+    sign: f64,
+    serial: i32,
+    chase: f64,
+    stilled: f64,
+}
+impl Interaction {
+    fn animate(&mut self, p: &mut Pose, dt: f64, duration: Option<f64>) {
+        if self.action == Action::None {
+            return;
+        }
+        let span = duration.unwrap_or(match self.action {
+            Action::Click => 0.32,
+            Action::Roll => 0.48,
+            Action::Jump => 0.34,
+            Action::Dizzy => 1.2,
+            Action::Sleep => 2.3,
+            _ => 0.92,
+        });
+        let u = (self.age / span).clamp(0., 1.);
+        if u >= 1. {
+            self.action = Action::None;
+            return;
+        }
+        self.age += dt;
+        let arc = (u * std::f64::consts::PI).sin();
+        let weight = (arc * 3.).min(1.);
+        p.cue = self.action.cue();
+        p.event = self.serial;
+        p.nap = 0.;
+        p.dizzy = 0.;
+        p.roll = 0.;
+        p.tuck = 0.;
+        p.grip = 0.;
+        p.hit = 0.;
+        match self.action {
+            Action::Idle => p.run = 0.,
+            Action::Walk | Action::Run => {
+                let run = self.action == Action::Run;
+                p.speed = if run { 630. } else { 160. };
+                p.step = self.age * std::f64::consts::TAU * if run { 4.5 } else { 2.2 };
+                p.run = weight * if run { 1. } else { 0.75 };
+            }
+            Action::Click => {
+                p.hit = arc;
+                p.paw = if self.serial & 1 == 0 { 1 } else { -1 };
+            }
+            Action::Drag => p.grip = weight,
+            Action::Roll => {
+                p.roll = self.sign * std::f64::consts::TAU * u * u * (3. - 2. * u);
+                p.tuck = weight;
+            }
+            Action::Dizzy => p.dizzy = weight,
+            Action::Sleep => {
+                p.nap = weight;
+                p.blink = weight;
+            }
+            Action::Jump => {
+                p.lift = arc;
+                p.y -= p.scale as f64 * 29. * arc;
+                p.lean = self.sign * arc;
+                p.squash = (u * std::f64::consts::TAU).sin().abs().powi(3) * 0.45;
+            }
+            _ => (),
+        }
+    }
+}
+
 pub struct Scene {
+    play: Interaction,
     skin: Appearance,
     opt: Options,
     motion: Motion,
@@ -221,6 +377,7 @@ impl Scene {
         Self {
             opt,
             skin,
+            play: Interaction::default(),
             motion: Motion::new(),
             guard: Guard {
                 prev: None,
@@ -228,24 +385,184 @@ impl Scene {
             },
         }
     }
+    pub fn control(&mut self, c: &mut Controls, probe: bool) {
+        if c.mode != self.play.mode {
+            if matches!(c.mode, Mode::Laser | Mode::Fish)
+                || matches!(self.play.mode, Mode::Laser | Mode::Fish)
+            {
+                self.skin = match c.mode {
+                    Mode::Laser => Appearance::from_pet(CAT, "墨团").unwrap(),
+                    Mode::Fish => Appearance::Shoal,
+                    _ => Appearance::load(&data_root(), &self.opt.selected)
+                        .unwrap_or_else(|| Appearance::from_pet(CAT, "墨团").unwrap()),
+                };
+            }
+            self.play = Interaction {
+                mode: c.mode,
+                ..Default::default()
+            };
+            if matches!(c.mode, Mode::Laser | Mode::Fish) {
+                let mut tuned = self.opt.clone();
+                tuned.response = if c.mode == Mode::Fish { 12 } else { 18 };
+                tuned.distance = if c.mode == Mode::Laser { 15 } else { 6 };
+                self.play.tuned = Some(tuned);
+            }
+            self.motion = Motion::new();
+            self.guard = Guard {
+                alpha: 1.,
+                prev: None,
+            };
+        }
+        let a = &mut self.play;
+        if a.pointer != c.pointer {
+            a.pointer.clone_from(&c.pointer);
+            a.custom = c
+                .pointer
+                .strip_prefix("png:")
+                .filter(|name| safe(name))
+                .and_then(|name| {
+                    let bytes = limited(
+                        &data_root()
+                            .join("Pointers")
+                            .join(format!("prop-{name}.png")),
+                        2 * 1024 * 1024,
+                    )?;
+                    Media::sticker(bytes).ok()
+                });
+        }
+        a.reading = c.reading && c.mode == Mode::Off && !probe;
+        a.parked = c.parked;
+        if c.action != Action::None {
+            let next = std::mem::take(&mut c.action);
+            if next != a.action || a.age >= 0.11 {
+                a.action = next;
+                a.age = 0.;
+                a.sign = c.sign;
+                a.serial = a.serial.checked_sub(1).unwrap_or(-1);
+            }
+        }
+    }
+    pub fn has_pointer(&self) -> bool {
+        self.play.mode != Mode::Off
+            && (self.play.custom.is_some()
+                || matches!(self.play.pointer.as_str(), "wand" | "laser" | "bait"))
+    }
+    pub fn draw_pointer(
+        &mut self,
+        s: &mut PixmapMut<'_>,
+        f: Input,
+        p: &Pose,
+        dt: f64,
+        left: i32,
+        top: i32,
+    ) -> u8 {
+        s.data_mut().fill(0);
+        let a = &mut self.play;
+        if let Some(img) = a.custom.as_mut() {
+            let mut pose = *p;
+            pose.scale = f.dpi * 0.63;
+            pose.roll = 0.;
+            pose.dizzy = 0.;
+            pose.lift = 0.;
+            pose.squash = 0.;
+            pose.nap = 0.;
+            let dx = if f.x as f64 - f.bounds.left > 43. * f.dpi as f64 {
+                -22.
+            } else {
+                22.
+            };
+            let dy = if f.y as f64 - f.bounds.top > 43. * f.dpi as f64 {
+                -22.
+            } else {
+                22.
+            };
+            img.draw(
+                s,
+                &pose,
+                (f.x - left) as f32 + dx * f.dpi,
+                (f.y - top) as f32 + dy * f.dpi,
+            );
+        } else {
+            a.display.pointer(s, &a.pointer, f, p, left, top, dt);
+        }
+        if f.down {
+            145
+        } else {
+            255
+        }
+    }
     pub fn pose(&mut self, f: Input, dt: f64) -> Pose {
-        self.motion.advance(
+        let a = &mut self.play;
+        let playing = a.mode != Mode::Off;
+        let opt = a.tuned.as_ref().unwrap_or(&self.opt);
+        if playing && (f.clicks != 0 || f.wheel != 0 || a.action != Action::None) {
+            self.motion.wake();
+        }
+        let mut p = self.motion.advance(
             f.x as f64,
             f.y as f64,
             f.bounds,
             dt,
             f.dpi * self.opt.size as f32 / 100.,
-            &self.opt,
-            f.clicks,
-            f.wheel,
+            opt,
+            if playing { 0 } else { f.clicks },
+            if playing { 0 } else { f.wheel },
             f.down,
             false,
-        )
+        );
+        if a.reading || a.rest.target.is_some() {
+            a.rest.apply(f, &mut p, dt, a.reading, reading::assess)
+        } else {
+            a.rest = Rest::default();
+        }
+        if a.parked {
+            let fixed = a.fixed.get_or_insert_with(|| a.last.unwrap_or(p));
+            p.x = fixed.x;
+            p.y = fixed.y;
+            p.face = fixed.face;
+            p.spine = fixed.spine;
+            p.tail = fixed.tail;
+            p.run = 0.;
+            p.speed = 0.;
+            p.lift = 0.;
+            p.squash = 0.;
+            p.grip = 0.;
+            p.dizzy = 0.;
+            p.cue = None;
+        } else {
+            a.fixed = None;
+            if a.mode == Mode::Laser && !f.down {
+                // After a fast chase the cat briefly pounces when the dot stops.
+                if p.speed > 245. {
+                    a.chase = 0.5;
+                    a.stilled = 0.;
+                } else if a.chase > 0. {
+                    a.chase -= dt;
+                    if p.speed < 96. {
+                        a.stilled += dt.min(0.05);
+                    }
+                    let u = (a.stilled / 0.32).min(1.);
+                    let lunge = (u * std::f64::consts::PI).sin();
+                    p.hit = p.hit.max(lunge);
+                    p.x += (f.x as f64 - p.x) * lunge * 0.15;
+                    p.y += (f.y as f64 - p.y) * lunge * 0.15;
+                    p.lift = p.lift.max(lunge * 0.5);
+                }
+            }
+        }
+        let duration = match &self.skin {
+            Appearance::Frames(m) => a.action.cue().and_then(|cue| m.duration(cue)),
+            _ => None,
+        };
+        a.animate(&mut p, dt, duration);
+        a.last = Some(p);
+        p
     }
     pub fn extent(&self, scale: f32) -> i32 {
         // Pivot follows the head, not the pointer. Leave room for a long brush tail
         // and for a 90px diagonal sheet with an off-centre anchor.
         let reach = match self.skin {
+            Appearance::Shoal => 112.,
             Appearance::Vector(_) => 108.,
             Appearance::Frames(_) => 130.,
         };
@@ -265,10 +582,16 @@ impl Scene {
         match &mut self.skin {
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Frames(v) => v.draw(s, p, x, y),
+            Appearance::Shoal => self.play.display.fish(s, f, p, left, top, dt),
         }
-        self.guard.protect(f, dt, p, s, left, top)
+        (self.guard.protect(f, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round() as u8
     }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
+        if self.play.action != Action::None
+            && (quiet < 1.35 || !matches!(&self.skin,Appearance::Frames(m) if m.rate()>0))
+        {
+            return refresh;
+        }
         if self.opt.economy && quiet > self.opt.sleep as f64 + 2.8 && p.nap > 0.999 {
             return 0;
         }
@@ -296,9 +619,122 @@ impl Scene {
 }
 
 #[cfg(test)]
+mod preview;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn one_local_sample_per_stop_and_no_polling_while_still() {
+        let mut rest = Rest::default();
+        let mut f = Input {
+            dpi: 1.,
+            x: 100,
+            y: 200,
+            ..Default::default()
+        };
+        let mut calls = 0;
+        for frame in 0..950 {
+            if frame == 60 {
+                f.wheel = 1;
+            } else {
+                f.wheel = 0;
+            }
+            let mut p = Pose {
+                x: 53.,
+                y: 200.,
+                ..Default::default()
+            };
+            rest.apply(f, &mut p, 1. / 60., frame < 900, |_, _| {
+                calls += 1;
+                Some(reading::Advice {
+                    x: 147.,
+                    y: 200.,
+                    alpha: 1.,
+                })
+            });
+            assert!((p.x - 100.).hypot(p.y - 200.) >= 46.99);
+            if frame == 35 {
+                assert_eq!(calls, 0)
+            }
+            if frame == 146 {
+                assert_eq!(calls, 1)
+            }
+            if frame == 899 {
+                assert!((p.x - 147.).abs() < 0.01)
+            }
+            if frame == 949 {
+                assert_eq!(p.x, 53.)
+            }
+        }
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn pin_then_restore_pet_and_clear_pending_effects() {
+        let mut scene = Scene {
+            skin: Appearance::load(Path::new("."), "蓝羽").unwrap(),
+            opt: Options {
+                selected: "蓝羽".into(),
+                ..Default::default()
+            },
+            motion: Motion::new(),
+            play: Interaction::default(),
+            guard: Guard {
+                alpha: 1.,
+                prev: None,
+            },
+        };
+        let mut c = Controls::default();
+        let mut f = Input {
+            dpi: 1.,
+            x: 600,
+            y: 400,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 1600.,
+                bottom: 900.,
+            },
+            ..Default::default()
+        };
+        c.switch(Mode::Fish);
+        scene.control(&mut c, false);
+        assert!(matches!(scene.skin, Appearance::Shoal) && scene.has_pointer());
+        let start = scene.pose(f, 1. / 60.);
+        c.parked = true;
+        scene.control(&mut c, false);
+        f.x += 480;
+        for _ in 0..120 {
+            let p = scene.pose(f, 1. / 60.);
+            assert_eq!((start.x, start.y), (p.x, p.y));
+        }
+        c.switch(Mode::Laser);
+        scene.control(&mut c, false);
+        assert!(matches!(scene.skin, Appearance::Vector(_)));
+        c.action = Action::Roll;
+        scene.control(&mut c, false);
+        for _ in 0..5 {
+            scene.pose(f, 1. / 60.);
+        }
+        assert!(scene.pose(f, 1. / 60.).roll.abs() > 0.);
+        c.switch(Mode::Off);
+        scene.control(&mut c, false);
+        let p = scene.pose(f, 1. / 60.);
+        assert!(matches!(scene.skin, Appearance::Frames(_)) && !scene.has_pointer());
+        assert_eq!((p.roll, p.cue), (0., None));
+        c.switch(Mode::Pet);
+        c.action = Action::Run;
+        scene.control(&mut c, false);
+        for _ in 0..24 {
+            assert_eq!(scene.pose(f, 1. / 60.).cue, Some("run"));
+        }
+        // 8 frames at 20 Hz have now elapsed.
+        scene.pose(f, 1. / 60.);
+        assert_eq!(scene.pose(f, 1. / 60.).cue, None);
+    }
 
     fn private_bytes() -> usize {
         use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
@@ -330,6 +766,7 @@ mod tests {
                         sleep: 3,
                         ..Default::default()
                     },
+                    play: Interaction::default(),
                     motion: Motion::new(),
                     skin: Appearance::load(Path::new("."), name).unwrap(),
                     guard: Guard {
@@ -394,6 +831,7 @@ mod tests {
         let mut s = Scene {
             skin: Appearance::load(base, "墨团").unwrap(),
             opt: Options::default(),
+            play: Interaction::default(),
             motion: Motion::new(),
             guard: Guard::default(),
         };

@@ -58,6 +58,9 @@ pub struct Motion {
 }
 
 impl Motion {
+    pub fn wake(&mut self) {
+        self.idle = 0.;
+    }
     pub fn new() -> Self {
         Self {
             hit_age: 1.0,

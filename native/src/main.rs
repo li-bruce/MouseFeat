@@ -1,9 +1,12 @@
 #![windows_subsystem = "windows"]
 mod art;
+mod control;
 mod desktop;
 mod media;
 mod model;
 mod motion;
+mod play;
+mod reading;
 mod scene;
 
 fn main() {

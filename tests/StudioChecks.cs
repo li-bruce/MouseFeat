@@ -17,13 +17,17 @@ namespace MouseFeat
         }
         static void Capture(Studio studio,string name)
         {
-            var view=(Viewbox)studio.Window.Content;
+            Snapshot(studio.Window,name,896,634);
+        }
+        static void Snapshot(Window window,string name,int w,int h)
+        {
+            var view=(Viewbox)window.Content;
             var panel=(Grid)view.Child;
-            studio.Window.Dispatcher.Invoke(DispatcherPriority.Render,new Action(()=>{}));
-            panel.Measure(new Size(896,634));
-            panel.Arrange(new Rect(0,0,896,634));
+            window.Dispatcher.Invoke(DispatcherPriority.Render,new Action(()=>{}));
+            panel.Measure(new Size(w,h));
+            panel.Arrange(new Rect(0,0,w,h));
             panel.UpdateLayout();
-            var capture=new RenderTargetBitmap(1120,793,120,120,PixelFormats.Pbgra32);
+            var capture=new RenderTargetBitmap((int)Math.Ceiling(w*1.25),(int)Math.Ceiling(h*1.25),120,120,PixelFormats.Pbgra32);
             capture.Render(panel);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(capture));
@@ -55,6 +59,20 @@ namespace MouseFeat
                     one.Save(Path.Combine(idle,"0001.png"),System.Drawing.Imaging.ImageFormat.Png);
                 }
                 File.Copy("examples/蓝羽/walk.png",Path.Combine(project,"walk.png"));
+                var interactive=new Interaction();
+                Checks.Require(interactive.Mappings.Length==9 && interactive.Get<CheckBox>("Reading").IsChecked==false,"interaction defaults");
+                if(render) Snapshot(interactive.Window,"interaction",820,646);
+                interactive.Get<CheckBox>("Reading").IsChecked=true;
+                interactive.Mappings[2].SelectedIndex=6;
+                interactive.ImportPointer(Path.Combine(idle,"0001.png"));
+                interactive.ImportPointer(Path.Combine(idle,"0001.png"));
+                interactive.Save();
+                interactive.Window.Close();
+                var restored=new Interaction();
+                Checks.Require(restored.Mappings[2].SelectedIndex==6 && restored.Get<CheckBox>("Reading").IsChecked==true &&
+                    restored.Get<ComboBox>("Pointer").SelectedItem.ToString()=="自定义 · 0001 2" && Directory.GetFiles(Path.Combine(tmp,"Pointers")).Length==2,"custom pointer and command round trip");
+                restored.Window.Close();
+                Console.WriteLine("PASS interaction settings, 9 bindings and imported pointer persistence");
                 var custom=Import.Load(Path.Combine(project,"pet.json"));
                 using(var clips=new Clips(Convert.FromBase64String(custom.Animation)))
                 {
