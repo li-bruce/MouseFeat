@@ -106,6 +106,20 @@ pub(super) struct Clip {
     tracks: Vec<Track>,
 }
 impl Clip {
+    fn sample(&self, locals: &mut [Local], phase: f64) {
+        let t = self.start + (phase.clamp(0., 1.) * self.seconds) as f32;
+        for tr in &self.tracks {
+            let pose = &mut locals[tr.node];
+            let value = tr.value(t);
+            match tr.path {
+                Property::Translation => pose.t = value.truncate(),
+                Property::Scale => pose.s = value.truncate(),
+                Property::Rotation => pose.q = Quat::from_vec4(value).normalize(),
+                Property::MorphTargetWeights => {}
+            }
+        }
+    }
+
     fn load_all(doc: &Document) -> Result<Vec<Self>> {
         use Property::*;
         let mut out: Vec<Self> = Vec::new();
@@ -235,9 +249,28 @@ struct Clock {
     current: Option<usize>,
     slot: usize,
     fade_start: f64,
+    fade_span: f64,
+    phase: f64,
+    outgoing: Option<Stride>,
     start: f64,
     last: Option<f64>,
     event: i32,
+}
+
+/// Share one footfall phase while the cadence changes. Integrating the
+/// changing rate keeps the legs moving at both ends of the crossfade.
+struct Stride {
+    clip: usize,
+    phase: f64,
+    from_hz: f64,
+    to_hz: f64,
+}
+impl Stride {
+    fn at(&self, elapsed: f64, span: f64) -> f64 {
+        let u = elapsed / span;
+        let avg_hz = self.from_hz + (self.to_hz - self.from_hz) * u * u * (1. - 0.5 * u);
+        (self.phase + elapsed * avg_hz).rem_euclid(1.)
+    }
 }
 fn gait(i: usize) -> bool {
     matches!(i, 1 | 2 | 4 | 8 | 9)
@@ -403,48 +436,67 @@ impl Rig {
         let c = &mut self.clock;
         let changed = current != c.current || restart;
         if reset {
-            c.start = 0.;
-            c.fade_start = -1.;
+            *c = Clock::default();
         } else if changed {
             self.from.copy_from_slice(&self.pose);
-            let phase = if !restart && gait(previous) && gait(action) {
-                c.current
-                    .map_or(0., |i| ((now - c.start) / self.clips[i].seconds).fract())
-            } else {
-                0.
+            // Only advance an unblended stride. A mid-transition interruption
+            // starts from the exact displayed snapshot instead of a raw clip.
+            let settled = c.last.is_some_and(|t| t - c.fade_start >= c.fade_span);
+            let carry = settled && !restart && gait(previous) && (gait(action) || action == 0);
+            let sync = gait(previous) && gait(action) && !restart;
+            c.fade_span = match (previous, action) {
+                (i, 0) if gait(i) => 0.20,
+                (0, i) if gait(i) => 0.16,
+                _ if sync => 0.16,
+                _ => 0.12,
             };
-            c.start = now - phase * current.map_or(0., |i| self.clips[i].seconds);
             c.fade_start = now;
+            c.outgoing = c.current.filter(|_| carry).map(|i| Stride {
+                clip: i,
+                phase: c.phase,
+                from_hz: self.clips[i].seconds.recip(),
+                to_hz: current
+                    .filter(|_| sync)
+                    .map_or(0., |j| self.clips[j].seconds.recip()),
+            });
+            c.start = now;
+            if let Some(i) = current.filter(|_| sync) {
+                let duration = self.clips[i].seconds;
+                c.start -= c.phase * duration;
+                if let Some(stride) = &c.outgoing {
+                    // Hand the shared phase back to normal playback after the blend.
+                    c.start += c.fade_span * 0.5 * (1. - duration * stride.from_hz);
+                }
+            }
         }
         c.last = (!scrub).then_some(now);
         c.event = p.event;
         c.slot = action;
         c.current = current;
         self.pose.copy_from_slice(&self.rest);
+        let elapsed = now - c.fade_start;
+        let stride = c.outgoing.as_ref().filter(|_| elapsed < c.fade_span);
+        let step = stride.map(|s| s.at(elapsed, c.fade_span));
         if let Some(clip) = current.map(|i| &self.clips[i]) {
-            let phase = if scrub {
+            c.phase = if scrub {
                 p.rig_phase - 1.
             } else if action >= 11 && self.map[action].is_some() {
                 p.free_phase
             } else if action == 10 && p.gate > 0. && self.map[10].is_some() {
                 p.gate
+            } else if let Some(phase) = step.filter(|_| gait(action)) {
+                phase
             } else {
                 ((now - c.start) / clip.seconds).rem_euclid(1.)
             };
-            let t = clip.start + (phase.clamp(0., 1.) * clip.seconds) as f32;
-            for tr in &clip.tracks {
-                let pose = &mut self.pose[tr.node];
-                let value = tr.value(t);
-                match tr.path {
-                    Property::Translation => pose.t = value.truncate(),
-                    Property::Scale => pose.s = value.truncate(),
-                    Property::Rotation => pose.q = Quat::from_vec4(value).normalize(),
-                    Property::MorphTargetWeights => {}
-                }
-            }
+            clip.sample(&mut self.pose, c.phase);
         }
-        let w = ((now - c.fade_start) / 0.12).clamp(0., 1.) as f32;
-        if w < 1. {
+        if elapsed < c.fade_span {
+            if let (Some(stride), Some(phase)) = (stride, step) {
+                self.from.copy_from_slice(&self.rest);
+                self.clips[stride.clip].sample(&mut self.from, phase);
+            }
+            let w = (elapsed / c.fade_span) as f32;
             let w = w * w * (3. - 2. * w);
             for (pose, start) in self.pose.iter_mut().zip(&self.from) {
                 pose.t = start.t.lerp(pose.t, w);

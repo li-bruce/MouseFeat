@@ -35,12 +35,10 @@ FRAMES = dict(
     Play=48,
 )
 COLORS = dict(
-    honey="E68A36",
-    caramel="B55224",
     cream="FFF0CE",
     ink="241D29",
     sparkle="FFF9EF",
-    rose="F29082",
+    rose="F29386",
     coral="EA5C6B",
     lagoon="147577",
     sun="FBB835",
@@ -63,9 +61,10 @@ def joints():
     # Each key identifies one bone, with its parent, pivot and rest direction.
     specs = {
         "Trunk": (None, ROOT, NECK),
+        "Pelvis": ("Trunk", (-0.04, 0, 0.74), (-0.5, 0, 0.74)),
         "Head": ("Trunk", NECK, (0.92, 0, 1.44)),
         "Tongue": ("Head", (1.14, 0, 1.05), (1.20, 0, 0.91)),
-        "Tail": ("Trunk", (-0.70, 0, 0.86), (-1.02, 0, 1.29)),
+        "Tail": ("Pelvis", (-0.70, 0, 0.86), (-1.02, 0, 1.29)),
         "Curl": ("Tail", (-1.02, 0, 1.29), (-0.62, 0, 1.31)),
     }
     for suffix, side in SIDES:
@@ -76,7 +75,7 @@ def joints():
             hip = (x, 0.255 * side, ROOT[2])
             knee = (x + bend, hip[1], 0.458)
             ankle = (x, hip[1], 0.176)
-            specs[leg] = ("Trunk", hip, knee)
+            specs[leg] = ("Trunk" if name == "Fore" else "Pelvis", hip, knee)
             specs[leg + "Shin"] = (leg, knee, ankle)
             specs[leg + "Paw"] = (leg + "Shin", ankle, (x + 0.14, hip[1], 0.10))
     return specs
@@ -98,6 +97,7 @@ class Surface:
         self.tris = []
         self.colors = []
         self.weights = []
+        self.tint = {}
 
     def ring(self, points, bones):
         first = len(self.verts)
@@ -150,7 +150,7 @@ class Surface:
         self.loft(rings, color)
 
     def tube(self, coords, n, bone, colors):
-        # Parallel transport avoids twisting at the apex of the curled tail.
+        # Parallel transport avoids twisting along curved strokes.
         rings = []
         u = Vector((0, 1, 0))
         for j, (x, y, z, radius) in enumerate(coords):
@@ -172,91 +172,260 @@ class Surface:
     def build(self, arm):
         geo = bpy.data.meshes.new("Maiya")
         geo.from_pydata(self.verts, [], self.tris)
-        assert not geo.validate()
+        if geo.validate():
+            raise ValueError("Unexpected corrections to the generated geometry")
         geo.update()
         model = bpy.data.objects.new("Maiya", geo)
         bpy.context.collection.objects.link(model)
-        palette = {}
-        for i, (name, value) in enumerate(COLORS.items()):
-            mat = bpy.data.materials.new(name)
-            mat.diffuse_color = linear(value)
-            mat.roughness = 0.68
-            bsdf = mat.node_tree.nodes["Principled BSDF"]
-            bsdf.inputs["Base Color"].default_value = mat.diffuse_color
-            bsdf.inputs["Roughness"].default_value = mat.roughness
-            mat.use_backface_culling = True
-            palette[name] = i
-            geo.materials.append(mat)
+        coat_attr = geo.color_attributes.new(name="Coat", type="BYTE_COLOR", domain="CORNER")
+        # Bake the painted coat and the small accessory colors into one
+        # primitive. A white base factor avoids tinting the colors twice.
+        mat = bpy.data.materials.new("Maiya.Coat")
+        mat.roughness = 0.68
+        mat.diffuse_color = LIGHT
+        bsdf = mat.node_tree.nodes["Principled BSDF"]
+        attr = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+        attr.layer_name = "Coat"
+        attr.location = (-620, 300)
+        mat.node_tree.links.new(attr.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = mat.roughness
+        mat.use_backface_culling = True
+        geo.materials.append(mat)
+        palette = {name: linear(value) for name, value in COLORS.items()}
         for face, color in zip(geo.polygons, self.colors):
-            face.material_index = palette[color]
             face.use_smooth = True
+            for loop in face.loop_indices:
+                vertex = geo.loops[loop].vertex_index
+                rgba = self.tint[vertex] if color == "fur" else palette[color]
+                coat_attr.data[loop].color = rgba
         groups = {name: model.vertex_groups.new(name=name) for name in BONES}
         for i, weight in enumerate(self.weights):
             assert abs(sum(weight.values()) - 1) < 1e-6
+            assert 1 <= sum(w > 1e-6 for w in weight.values()) <= 3
             for name, amount in weight.items():
-                groups[name].add([i], amount, "REPLACE")
+                if amount > 1e-6:
+                    groups[name].add([i], amount, "REPLACE")
         model.parent = arm
         model.modifiers.new(name="Skin", type="ARMATURE").object = arm
         return model
 
 
+def mix(amber, ivory, k):
+    return tuple(a + (b - a) * k for a, b in zip(amber, ivory))
+
+
+# Coat colors live in linear RGB and are painted once, never per rendered frame.
+AMBER, LIGHT, IVORY = linear("DE7029"), linear("F89B48"), linear("FFF1D7")
+
+
+def coat(x, y, z):
+    # The warm tan saddle fades to ivory on the breast, tummy and toes.
+    base = mix(AMBER, LIGHT, smooth((z - 0.35) / 0.72))
+    chest = smooth((x - 0.46) / 0.25) * smooth((0.39 - abs(y)) / 0.2)
+    tummy = smooth((0.56 - z) / 0.2) * smooth((0.2 - abs(y)) / 0.17)
+    ankle = smooth((0.355 - z) / 0.166)
+    return mix(base, IVORY, max(ankle, chest, tummy))
+
+
 def body(s):
-    # Longitudinal cross sections from rump through the chest. The cream
-    # belly rises gradually into the bib without adding a second outer shell.
+    # A closed surface from the curled tail to the chest. Leave four 3 x 3
+    # openings. Each leg will share its twelve boundary vertices with the
+    # torso, including the crease under the shoulder.
     sections = [
-        (-0.90, 0.72, 0, 0),
-        (-0.84, 0.72, 0.21, 0.215),
-        (-0.70, 0.71, 0.335, 0.324),
-        (-0.52, 0.724, 0.387, 0.38),
-        (-0.31, 0.727, 0.374, 0.37),
-        (-0.08, 0.746, 0.355, 0.36),
-        (0.16, 0.747, 0.37, 0.395),
-        (0.37, 0.76, 0.408, 0.435),
-        (0.54, 0.786, 0.39, 0.428),
-        (0.675, 0.805, 0.31, 0.37),
-        (0.76, 0.80, 0.21, 0.268),
-        (0.82, 0.83, 0, 0),
+        (-0.875, 0.82, 0.162, 0.160),
+        (-0.818, 0.762, 0.292, 0.268),
+        (-0.742, 0.731, 0.356, 0.345),
+        (-0.571, 0.735, 0.418, 0.40),
+        (-0.390, 0.743, 0.420, 0.39),
+        (-0.209, 0.751, 0.38, 0.36),
+        (-0.066, 0.762, 0.359, 0.352),
+        (0.058, 0.765, 0.371, 0.386),
+        (0.178, 0.779, 0.395, 0.437),
+        (0.352, 0.781, 0.439, 0.465),
+        (0.514, 0.785, 0.437, 0.462),
+        (0.680, 0.787, 0.350, 0.403),
+        (0.809, 0.780, 0.245, 0.298),
+        (0.892, 0.772, 0.110, 0.150),
+        (0.914, 0.762, 0, 0),
     ]
     rings = []
-    for x, z, width, height in sections:
-        # A blended bib follows the lower contour around the front of the chest.
-        pts = []
-        fraction = smooth((x - 0.40) / 0.38)
-        for i in range(-5, 11) if width else (0,):
-            a = i * tau / 16
-            # Expand the lower patch towards the chest.
-            shift = fraction * (0.83 if -4 <= i < 4 else -0.83)
-            if i in (4, -4):
-                shift = 0
-            a -= shift * cos(a)
-            pts.append((x, width * cos(a), z + height * sin(a)))
-        rings.append(s.ring(pts, "Trunk"))
-    # The middle of the underside is at slot 1 with this ring ordering.
-    s.loft(rings, lambda j: lambda i: "cream" if i in (0, 1) or j > 9 else "honey")
+    # Denser edge loops low on the barrel let the legs fold up to the chest.
+    angles = (0, 23, 45, 67, 90, 113, 135, 157, 180, 210, 235, 256, 270, 284, 305, 330)
+    for j, (x, z, width, height) in enumerate(sections):
+        pelvic = smooth((0.286 - x) / 0.816)
+        bones = {"Trunk": 1 - pelvic, "Pelvis": pelvic}
+        arc = []
+        for i in range(16 if width else 1):
+            cut = j in (3, 4, 9, 10) and i in (9, 10, 14, 15)
+            if cut:
+                arc.append(None)
+                continue
+            a = radians(angles[i]) if j != 0 else tau * i / 16
+            p = (x, width * cos(a), z + height * sin(a))
+            arc.extend(s.ring([p], bones.copy()))
+        rings.append(arc)
+    for a, b in zip(rings, rings[1:]):
+        if len(b) == 1:
+            s.join(a, b, "fur")
+            continue
+        for i in range(16):
+            k = (i + 1) % 16
+            if None in (a[i], a[k], b[i], b[k]):
+                continue
+            s.face("fur", a[i], a[k], b[k])
+            s.face("fur", a[i], b[k], b[i])
 
-    # Short neck with blended weights keeps the head joined even on a jump.
-    neck = []
-    for z, radius, head_weight in (
-        (-0.17, 0.68, 0),
-        (-0.06, 0.98, 0.0),
-        (0.055, 0.99, 0.0),
-        (0.127, 0.94, 0.16),
-        (0.244, 0.70, 0.38),
-        (0.34, 0.44, 0.62),
+    for suffix, side in SIDES:
+        for name, start in (("Fore", 8), ("Hind", 2)):
+            # Walk the perimeter CCW about world +Z, offset by half a quadrant.
+            rim = []
+            for i in range(12):
+                dx, dy = ((3, i), (6 - i, 3), (0, 9 - i), (i - 9, 0))[i // 3]
+                index = rings[start + dx][(13 + dy) % 16 if side > 0 else 8 + dy]
+                rim.append(index)
+            paw_leg(s, name + suffix, side, rim)
+
+    tail_plume(s, rings[0])
+    smooth_body(s, rings[-1][0])
+
+
+def tail_plume(s, root_ring):
+    # The plume is also joined to the back. Follow its arc with a transported
+    # ring so it untwists gradually during the wag instead of pivoting as a rod.
+    tail = [
+        (-0.875, 0.82, 0.16),
+        (-0.966, 0.925, 0.148),
+        (-1.052, 1.032, 0.149),
+        (-1.101, 1.154, 0.157),
+        (-1.104, 1.263, 0.163),
+        (-1.065, 1.368, 0.166),
+        (-0.994, 1.443, 0.164),
+        (-0.901, 1.481, 0.160),
+        (-0.799, 1.485, 0.146),
+        (-0.705, 1.449, 0.128),
+        (-0.634, 1.391, 0.103),
+        (-0.592, 1.316, 0.072),
+        (-0.609, 1.251, 0.053),
+        (-0.654, 1.227, 0),
+    ]
+    # The loop starts on +Y and now advances towards -Z.
+    plume = [[root_ring[(-i) % 16] for i in range(16)]]
+    for idx in plume[0]:
+        s.weights[idx] = {"Pelvis": 0.65, "Tail": 0.35}
+    for j, (x, z, r) in enumerate(tail[1:], 1):
+        tip = tail[min(j + 1, len(tail) - 1)]
+        dx, dz = tip[0] - tail[j - 1][0], tip[1] - tail[j - 1][1]
+        k = r / hypot(dx, dz)
+        points = []
+        for i in range(16 if r else 1):
+            a = tau * i / 16
+            points.append((x - k * dz * sin(a), r * cos(a), z + k * dx * sin(a)))
+        curl = smooth((j - 2) / 6)
+        pelvis = 0.18 if j == 1 else 0
+        bones = {"Tail": 1 - curl - pelvis, "Curl": curl, "Pelvis": pelvis}
+        ring = s.ring(points, bones)
+        for idx in ring:
+            s.tint[idx] = mix(LIGHT, IVORY, smooth((j - 7.2) / 2.8))
+        plume.append(ring)
+    s.loft(plume, "fur")
+
+
+def smooth_body(s, chest):
+    # Relax the shoulder/hip joints while preserving the spine, pads and curl.
+    neighbors = [set() for _ in s.verts]
+    for a, b, c in s.tris:
+        for i, j in ((a, b), (b, c), (c, a)):
+            neighbors[i].add(j)
+            neighbors[j].add(i)
+    # Check the wrists, ankles and plume all lead back to the same shell.
+    shell = {chest}
+    stack = list(shell)
+    while stack:
+        for idx in neighbors[stack.pop()] - shell:
+            shell.add(idx)
+            stack.append(idx)
+    assert shell == {idx for tri, c in zip(s.tris, s.colors) if c == "fur" for idx in tri}
+    for _ in range(3):
+        old = [Vector(p) for p in s.verts]
+        for i, v in enumerate(old):
+            x, _, z = v
+            if x < -0.858 or x > 0.78 or z < 0.23 or z > 1:
+                continue
+            mean = sum((old[j] for j in sorted(neighbors[i])), Vector()) / len(neighbors[i])
+            s.verts[i] = tuple(v.lerp(mean, 0.275))
+    for i in shell:
+        s.tint.setdefault(i, coat(*s.verts[i]))
+
+
+def paw_leg(s, leg, side, socket):
+    x, y, _ = BONES[leg][1]
+    dx = BONES[leg][2][0] - x
+    shin, paw = leg + "Shin", leg + "Paw"
+    anchor = "Pelvis" if leg.startswith("Hind") else "Trunk"
+    # Each paw is rolled into the same surface as its wrist. The outer surface
+    # continues up the thigh while the inner one turns under the rib cage.
+    # Rows: height, X offset, radii X/Y, paw weight, upper weight, outer rise.
+    profile = [
+        (0.006, 0.052, 0, 0, 1.0, 0, 0),
+        (0.012, 0.052, 0.125, 0.094, 1.0, 0, 0),
+        (0.054, 0.055, 0.182, 0.143, 0.98, 0, 0),
+        (0.123, 0.047, 0.194, 0.151, 0.84, 0, 0),
+        (0.175, 0.025, 0.155, 0.132, 0.44, 0, 0),
+        (0.218, 0.006, 0.127, 0.117, 0.13, 0, 0),
+        (0.277, dx * 0.35, 0.128, 0.118, 0, 0.03, 0),
+        (0.338, dx * 0.54, 0.151, 0.130, 0, 0.20, 0.018),
+        (0.409, dx * 0.65, 0.178, 0.150, 0, 0.49, 0.061),
+        (0.500, dx * 0.51, 0.212, 0.175, 0, 0.78, 0.117),
+    ]
+    rings = []
+    for h, offset, rx, ry, toe, upper, rise in profile:
+        ring = []
+        for i in range(12 if rx else 1):
+            a = tau * (i / 12 - 0.125)
+            outer = side * sin(a)
+            z = h + outer * rise
+            out = y + ry * sin(a)
+            limb = smooth((h - 0.345) / 0.214) * (0.18 - 0.035 * outer)
+            influence = {paw: toe, shin: 1 - toe - upper, leg: upper}
+            bones = {key: value * (1 - limb) for key, value in influence.items() if value > 0.001}
+            bones[anchor] = limb
+            ring.extend(s.ring([(x + offset + rx * cos(a), out, z)], bones))
+        rings.append(ring)
+    for i, idx in enumerate(socket):
+        a = tau * (i / 12 - 0.125)
+        amount = 0.12 + 0.23 * (1 - abs(cos(a)))
+        s.weights[idx] = {key: w * (1 - amount) for key, w in s.weights[idx].items()}
+        s.weights[idx][leg] = amount
+    s.loft(rings + [socket], "fur")
+    s.egg((x + 0.020, y, 0.012), (0.067, 0.066, 0.017), paw, "brown", 7, 4)
+    for dy in (-0.049, 0.049):
+        s.egg((x + 0.121, y + dy, 0.013), (0.033, 0.032, 0.016), paw, "rose", 6, 3)
+
+
+def collar(s):
+    # The ruff under the collar bends with the head. Angle the low rings to
+    # follow the neckline so that the tag stays on the chest as the dog nods.
+    rings = []
+    for x, z, rx, ry, slope, head in (
+        (0.432, 0.732, 0, 0, 0, 0),
+        (0.432, 0.812, 0.4, 0.4, 0.138, 0),
+        (0.459, 0.961, 0.452, 0.433, 0.166, 0),
+        (0.49, 1.035, 0.426, 0.420, 0.145, 0.09),
+        (0.539, 1.127, 0.410, 0.409, 0.108, 0.29),
+        (0.594, 1.246, 0.375, 0.382, 0.064, 0.62),
+        (0.625, 1.357, 0.304, 0.298, 0.046, 0.92),
+        (0.67, 1.432, 0, 0, 0, 1),
     ):
-        pts = []
-        for i in range(22):
-            a = tau * i / 22
-            pts.append(
-                (
-                    0.413 + 0.459 * cos(a) * radius + 0.415 * z,
-                    0.451 * sin(a) * radius,
-                    0.962 - 0.196 * cos(a) * radius + z,
-                )
-            )
-        influences = {"Trunk": 1 - head_weight, "Head": head_weight} if head_weight else "Trunk"
-        neck.append(s.ring(pts, influences))
-    s.loft(neck, lambda j: lambda i: "cream" if i < 4 or i >= 18 else "honey")
+        points = []
+        for i in range(20 if rx else 1):
+            a = tau * i / 20
+            points.append((x + rx * cos(a), ry * sin(a), z - slope * cos(a)))
+        ring = s.ring(points, {"Head": head, "Trunk": 1 - head})
+        for idx in ring:
+            px = s.verts[idx][0]
+            s.tint[idx] = mix(LIGHT, IVORY, smooth((px - 0.39) / 0.32))
+        rings.append(ring)
+    s.loft(rings, "fur")
 
     # Tilt the band along the shoulders, with a small round tag at the front.
     rings = []
@@ -273,76 +442,18 @@ def body(s):
             a = tau * i / 22
             pts.append(
                 (
-                    0.413 + 0.459 * cos(a) * radius + 0.28 * z,
+                    0.444 + 0.486 * cos(a) * radius + 0.28 * z,
                     0.451 * sin(a) * radius,
-                    0.962 - 0.196 * cos(a) * radius + z,
+                    0.949 - 0.181 * cos(a) * radius + z,
                 )
             )
         rings.append(s.ring(pts, "Trunk"))
     s.loft(rings, "lagoon")
     s.join(rings[-1], rings[0], "lagoon")
-    s.egg((0.663, 0, 0.72), (0.205, 0.30, 0.273), "Trunk", "cream", 12, 6)
-    s.egg((0.87, -0.075, 0.66), (0.043, 0.103, 0.109), "Trunk", "sun", 10, 5, tilt=0.17)
-    s.egg((0.909, -0.075, 0.669), (0.013, 0.047, 0.049), "Trunk", "cream", 8, 4)
+    s.egg((0.936, -0.048, 0.66), (0.043, 0.103, 0.109), "Trunk", "sun", 10, 5, tilt=0.17)
+    s.egg((0.975, -0.048, 0.669), (0.013, 0.047, 0.049), "Trunk", "cream", 8, 4)
     for y in (-0.469, 0.469):
         s.egg((0.447, y, 0.943), (0.07, 0.018, 0.054), "Trunk", "sun", 8, 4, tilt=0.33)
-
-    # Curled plume, including a cream tip and a soft blend at the second bone.
-    path = [
-        (-0.62, 0, 0.80, 0),
-        (-0.756, 0, 0.826, 0.12),
-        (-0.925, 0, 0.905, 0.135),
-        (-1.06, 0, 1.055, 0.15),
-        (-1.10, 0, 1.219, 0.16),
-        (-1.04, 0, 1.36, 0.163),
-        (-0.899, 0, 1.451, 0.164),
-        (-0.747, 0, 1.449, 0.145),
-        (-0.646, 0, 1.396, 0.122),
-        (-0.602, 0, 1.30, 0.084),
-        (-0.632, 0, 1.228, 0.046),
-        (-0.725, 0, 1.206, 0),
-    ]
-
-    def tail(j):
-        if j < 4:
-            return "Tail"
-        if j > 6:
-            return "Curl"
-        k = (j - 3) / 4
-        return {"Tail": 1 - k, "Curl": k}
-
-    s.tube(path, 10, tail, lambda j: "cream" if j > 6 else "honey")
-
-
-def legs(s):
-    for suffix, side in SIDES:
-        for leg in ("Fore" + suffix, "Hind" + suffix):
-            x, y, _ = BONES[leg][1]
-            dx = BONES[leg][2][0] - x
-            shin, paw = leg + "Shin", leg + "Paw"
-            # Rounded tapered tube, one continuous mesh through the elbow.
-            rings = [
-                (0.086, 0.10, 0, paw),
-                (0.132, 0.04, 0.111, {paw: 0.56, shin: 0.44}),
-                (0.193, 0.0, 0.112, {paw: 0.22, shin: 0.78}),
-                (0.29, 0.38, 0.118, shin),
-                (0.375, 0.65, 0.132, {leg: 0.19, shin: 0.81}),
-                (0.452, 0.77, 0.152, {leg: 0.50, shin: 0.50}),
-                (0.538, 0.59, 0.159, {leg: 0.88, shin: 0.12}),
-                (0.641, 0.26, 0.177, {leg: 0.77, "Trunk": 0.23}),
-                (0.741, 0.0, 0.166, {leg: 0.46, "Trunk": 0.54}),
-                (0.85, 0.0, 0.116, {leg: 0.22, "Trunk": 0.78}),
-                (0.90, 0.1, 0, "Trunk"),
-            ]
-            r = [
-                s.z_ring((x + dx * offset, y, z), width * 1.12, width, 10, b)
-                for z, offset, width, b in rings
-            ]
-            s.loft(r, lambda j: "cream" if j < 3 else "honey")
-            s.egg((x + 0.049, y, 0.101), (0.188, 0.143, 0.112), paw, "cream", 10, 6)
-            s.egg((x + 0.022, y, 0.016), (0.067, 0.066, 0.017), paw, "brown", 8, 4)
-            for dy in (-0.049, 0.049):
-                s.egg((x + 0.121, y + dy, 0.017), (0.033, 0.032, 0.016), paw, "rose", 6, 3)
 
 
 def head(s):
@@ -370,7 +481,9 @@ def head(s):
                 ivory = 0.065 * (1 - cos(a)) - 0.030 * sin(3 * a) ** 2
             points.append((x + rx * cos(a), ry * sin(a), z + taper * ivory))
         rings.append(s.ring(points, "Head"))
-    s.loft(rings, lambda j: "cream" if j < 4 else "honey")
+        for idx in rings[-1]:
+            s.tint[idx] = mix(IVORY, LIGHT, smooth((row - 3.35) / 1.30))
+    s.loft(rings, "fur")
     for suffix, side in SIDES:
         ear = "Ear" + suffix
         sections = [
@@ -384,11 +497,15 @@ def head(s):
         ]
         rings = [s.z_ring((x, side * y, z), rx, ry, 12, ear) for x, y, z, rx, ry in sections]
 
+        for i, ring in enumerate(rings):
+            for idx in ring:
+                s.tint[idx] = mix(LIGHT, linear("BD602F"), smooth((i - 2.5) / 3))
+
         def ear_coat(j):
             return (
                 lambda i: "rose"
                 if 1 <= j <= 3 and (i < 2 or i >= 10)
-                else ("caramel" if j >= 4 else "honey")
+                else "fur"
             )
 
         s.loft(rings, ear_coat)
@@ -493,14 +610,15 @@ def pose(arm, action, t, frame):
     up = 0.014 * sin(a)
     forward = roll = pitch = legs_fold = reach = lick = wave = 0
     if is_run:
-        up = 0.018 - 0.066 * cos(2 * a - 0.89)
-        pitch = 6.8 * sin(a + 0.80)
+        up = 0.003 - 0.037 * cos(2 * a - 1.28)
+        pitch = 5.2 * sin(a + 0.86)
         yaw = -15
         tail = 18 * sin(a)
-        ear = 24 + 7 * cos(a)
-        nod = 4 - 4 * sin(a)
+        ear = 19 + 8 * cos(2 * a - 0.83)
+        nod = 4 - 4 * sin(a - 0.4) + 1.4 * cos(2 * a - 1.82)
     elif action == "Walk":
-        up = 0.024 * sin(2 * a)
+        up = 0.023 * sin(2 * a)
+        roll = 1.25 * sin(a - 0.9)
         yaw = -16 + 4 * sin(a)
         nod = 2.5 * cos(2 * a)
         tail = 16 * sin(a)
@@ -575,14 +693,25 @@ def pose(arm, action, t, frame):
     # Breathing is subtle but continuous, including while sleeping. Keeping
     # each keyed channel moving lets the exporter use only LINEAR tracks.
     pitch += 0.6 * sin(a)
+    # A leading chest and a trailing pelvis make the back flex at push-off.
+    pelvic = 1.1 * sin(a - 0.2)
+    if is_run:
+        pelvic = 7.7 * sin(a - 1.22)
+    elif action == "Walk":
+        pelvic = 2.5 * sin(2 * a - 0.6)
+    elif action == "Stretch":
+        pelvic -= 7 * stretch
+    rotate("Pelvis", 0, pelvic)
     rotate("Trunk", roll, pitch)
     root = arm.pose.bones["Trunk"]
     root.location = root.bone.matrix_local.to_quaternion().inverted() @ Vector((forward, 0, up))
     root.keyframe_insert("location", frame=frame, group="Trunk")
     rotate("Head", tilt, nod, yaw)
     rotate("Tongue", 0, 6 * sin(3 * a) - 20 * lick)
-    rotate("Tail", 0.54 * tail, -8 * sin(a), tail)
-    rotate("Curl", 0, 8 * sin(a + 0.3), 0.4 * tail)
+    # The tip lags behind the tail base and settles almost still in sleep.
+    sway = 0.15 if action == "Sleep" else 1
+    rotate("Tail", 0.54 * tail, -8 * sway * sin(a), tail)
+    rotate("Curl", 0, sway * 7 * sin(a - 0.8), 0.34 * tail - 4 * sway * cos(a))
     tongue = arm.pose.bones["Tongue"]
     tongue_size = 0.10 if action == "Sleep" else 1
     tongue.scale = (tongue_size * (1 + 0.032 * sin(3 * a)),) * 3
@@ -597,6 +726,7 @@ def pose(arm, action, t, frame):
             hip, knee, ankle = BONES[name][1], BONES[name][2], BONES[name + "Shin"][2]
             extension = reach if front else 0
             high = legs_fold * 0.24
+            toe_roll = 0
             if is_run or action == "Walk":
                 phase = (
                     t + (0.0 if side < 0 else (0.13 if is_run else 0.5)) + (0 if front else 0.5)
@@ -607,26 +737,39 @@ def pose(arm, action, t, frame):
                     extension = d * (1 - 2 * phase / contact)
                 else:
                     f = (phase - contact) / (1 - contact)
-                    extension = d * (2 * smooth(f) - 1)
-                    high = (0.216 if is_run else 0.137) * sin(pi * f) ** 2
+                    # Match the ground speed at both ends of a swinging step.
+                    drift = (1 - contact) / contact * f * (1 - f) * (1 - 2 * f)
+                    extension = d * (2 * (smooth(f) - drift) - 1)
+                    high = (0.226 if is_run else 0.137) * sin(pi * f) ** 2
+                    toe_roll = (27 if is_run else 16) * sin(tau * f) * sin(pi * f) ** 2
             wave_side = 0
             if front and side < 0:
                 extension += 0.48 * wave
                 high += 0.437 * wave
                 wave_side = -24 * wave
             # Two-link IK in the sagittal plane, with alternate elbow bends.
-            dx = hip[0] * (1 - cos(radians(pitch))) + extension
-            dz = ankle[2] - hip[2] + hip[0] * sin(radians(pitch)) + high
+            p = 0 if front else BONES["Pelvis"][1][0]
+            local_pitch = pitch if front else pitch + pelvic
+            span = hip[0] - p
+            hip_x = p * cos(radians(pitch)) + span * cos(radians(local_pitch))
+            hip_drop = p * sin(radians(pitch)) + span * sin(radians(local_pitch))
+            dx = hip[0] - hip_x + extension
+            dz = ankle[2] - hip[2] + hip_drop + high
             if action not in ("Drag", "Portal", "Roll", "Play"):
                 dz -= up
             length = hypot(knee[0] - hip[0], knee[2] - hip[2])
             bend = -1 if front else 1
             rest = atan2(abs(knee[0] - hip[0]), hip[2] - knee[2])
-            bend_delta = bend * (acos(min(1, hypot(dx, dz) / (2 * length))) - rest)
+            # As the limb nears full extension, taper the last few degrees.
+            # This removes the sudden knee snap of acos(clamp(distance)).
+            ratio = hypot(dx, dz) / (2 * length)
+            if ratio > 0.969:
+                ratio = 1 - 0.031 ** 2 / (ratio - 0.938)
+            bend_delta = bend * (acos(ratio) - rest)
             lean = atan2(dx, -dz)
-            rotate(name, wave_side, -(lean + bend_delta) * 180 / pi - pitch)
+            rotate(name, wave_side, -(lean + bend_delta) * 180 / pi - local_pitch)
             rotate(name + "Shin", wave_side * 0.5, 2 * bend_delta * 180 / pi)
-            rotate(name + "Paw", 0, (lean - bend_delta) * 180 / pi + high * 70)
+            rotate(name + "Paw", 0, (lean - bend_delta) * 180 / pi + high * 70 + toe_roll)
 
 
 def actions(arm):
@@ -658,7 +801,7 @@ def main():
     arm = armature()
     mesh = Surface()
     body(mesh)
-    legs(mesh)
+    collar(mesh)
     head_start = len(mesh.verts)
     head(mesh)
     for i in range(head_start, len(mesh.verts)):
@@ -677,7 +820,7 @@ def main():
                     space.params.directory = b"//"
             if area.type == "VIEW_3D":
                 view = area.spaces.active
-                view.shading.color_type = "MATERIAL"
+                view.shading.color_type = "VERTEX"
                 view.overlay.show_overlays = False
                 view.region_3d.view_rotation = Vector((-1.5, 4, -0.68)).to_track_quat("-Z", "Y")
                 view.region_3d.view_location = (0, 0, 1)
@@ -701,7 +844,8 @@ def main():
             export_optimize_animation_keep_anim_armature=False,
             export_rest_position_armature=True,
             export_morph=False,
-            export_vertex_color="NONE",
+            export_vertex_color="MATERIAL",
+            export_all_vertex_colors=False,
             export_skins=True,
             export_cameras=False,
         )
@@ -709,12 +853,12 @@ def main():
         j = json.loads(raw[20 : 20 + struct.unpack_from("<I", raw, 12)[0]])
         assert len(j["skins"]) == 1
         assert len(j["skins"][0]["joints"]) == len(BONES)
-        assert all("baseColorFactor" in m["pbrMetallicRoughness"] for m in j["materials"])
-        assert len(
-            {tuple(m["pbrMetallicRoughness"]["baseColorFactor"]) for m in j["materials"]}
-        ) == len(COLORS)
-        assert not any(key in j for key in ("images", "extensionsRequired", "textures"))
         assert len(j["meshes"]) == 1
+        assert len(j["meshes"][0]["primitives"]) == len(j["materials"]) == 1
+        assert "COLOR_0" in j["meshes"][0]["primitives"][0]["attributes"]
+        pbr = j["materials"][0]["pbrMetallicRoughness"]
+        assert pbr.get("baseColorFactor", [1, 1, 1, 1]) == [1, 1, 1, 1]
+        assert not any(key in j for key in ("images", "extensionsRequired", "textures"))
         for animation in j["animations"]:
             expected = FRAMES[animation["name"].removeprefix("Dog_")] / FPS
             for sampler in animation["samplers"]:

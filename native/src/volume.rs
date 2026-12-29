@@ -2,9 +2,12 @@
 //! cat units, with +Y towards the ground and +Z towards the viewer. Project
 //! solid quadrics with an orthographic camera. The nearest surface wins.
 //! Only the active 3D pet owns a depth buffer.
+mod coat;
+mod face;
 use crate::art::cat::Stride;
 use crate::model::Pose;
 use crate::rig::Rig;
+use face::Face;
 use std::ops::{Add, Mul, Neg, Sub};
 use tiny_skia::PixmapMut;
 
@@ -13,6 +16,8 @@ struct V(f32, f32, f32);
 const X: V = V(1., 0., 0.);
 const Y: V = V(0., 1., 0.);
 const Z: V = V(0., 0., 1.);
+// A low three-quarter view leaves air under the belly at mid-stride.
+const TILT: (f32, f32) = (0.85252, 0.52269);
 impl Add for V {
     type Output = Self;
     fn add(self, b: Self) -> Self {
@@ -74,29 +79,27 @@ impl V {
 struct Material {
     rgb: V,
     gloss: f32,
-    light: f32,
+    fillet: f32,
 }
 const fn paint(r: f32, g: f32, b: f32, gloss: f32) -> Material {
     Material {
         rgb: V(r, g, b),
         gloss,
-        light: 0.,
+        fillet: 0.,
     }
 }
-const COAT: Material = paint(54., 53., 72., 11.);
-const CHEEK: Material = paint(76., 72., 91., 5.);
-const PAW: Material = paint(49., 47., 64., 8.);
-const PINK: Material = paint(247., 134., 154., 11.);
+// Contact radii are specified in cat units, independent of DPI and zoom.
+const fn fur(fillet: f32) -> Material {
+    Material {
+        fillet,
+        ..paint(0., 0., 0., 0.)
+    }
+}
+const COAT: Material = fur(7.6);
+const PINK: Material = paint(209., 111., 127., 2.);
 const GOLD: Material = paint(255., 177., 47., 68.);
 const JADE: Material = paint(48., 192., 159., 24.);
-const IRIS: Material = paint(184., 222., 104., 22.);
-const BLACK: Material = paint(15., 15., 28., 5.);
-const WHITE: Material = Material {
-    rgb: V(255., 255., 249.),
-    gloss: 0.,
-    light: 1.,
-};
-const SILVER: Material = paint(154., 151., 170., 10.);
+const SILVER: Material = paint(131., 126., 147., 1.);
 
 impl Material {
     #[inline]
@@ -110,9 +113,9 @@ impl Material {
         let glint = self.gloss * h8 * h8;
         let rim = (1. - n.2).clamp(0., 1.);
         let fill = rim * rim * (0.57 - 0.35 * n.1 + 0.26 * n.0);
-        let c = self.rgb * (0.45 + 0.64 * diffuse + self.light)
+        let c = self.rgb * (0.45 + 0.64 * diffuse)
             + V(1., 0.96, 0.93) * glint
-            + V(35., 44., 61.) * fill;
+            + V(10., 13., 18.) * fill;
         u32::from_le_bytes([c.0 as u8, c.1 as u8, c.2 as u8, 255])
     }
 }
@@ -149,8 +152,9 @@ impl Volume {
     }
 
     fn camera(&self, v: V) -> V {
-        let y = v.1 * 0.78 + v.2 * 0.62578;
-        let z = v.2 * 0.78 - v.1 * 0.62578;
+        let (up, depth) = TILT;
+        let y = v.1 * up + v.2 * depth;
+        let z = v.2 * up - v.1 * depth;
         let (s, c) = self.bank;
         V(v.0 * c - y * s, v.0 * s + y * c, z)
     }
@@ -158,6 +162,9 @@ impl Volume {
     // Intersect a parallel ray with an arbitrarily oriented ellipsoid. Use
     // the inverse transpose of its basis to recover true surface normals.
     fn solid(&mut self, pos: V, axes: [V; 3], r: V, m: Material) {
+        self.ellipsoid(pos, axes, r, m, None)
+    }
+    fn ellipsoid(&mut self, pos: V, axes: [V; 3], r: V, m: Material, face: Option<Face>) {
         let center = self.center + self.camera(pos) * self.zoom;
         let [a, b, c] = axes.map(|v| self.camera(v));
         let (a, b, c) = (a * (1. / r.0), b * (1. / r.1), c * (1. / r.2));
@@ -174,6 +181,7 @@ impl Volume {
         let top = ((center.1 - radius).floor() as usize).min(self.height);
         let end = ((center.1 + radius).ceil() as usize).min(self.height);
         let step = 1. / self.zoom;
+        let radius = m.fillet * self.zoom;
         for y in top..end {
             let ry = (y as f32 + 0.5 - center.1) * step;
             let slice = 1. - cut * ry * ry;
@@ -200,13 +208,21 @@ impl Volume {
                 let t = ((slice - xx * sx * sx).max(0.) * inv).sqrt();
                 let z = dx * rx + dy * ry + t;
                 let depth = center.2 + z * self.zoom;
-                if depth <= pix.z {
+                if depth <= pix.z - radius {
                     continue;
                 }
                 let local = u * rx + v * ry + d * z;
+                if let Some(ink) = face.and_then(|f| f.pigment(local)) {
+                    if depth > pix.z {
+                        *pix = Pixel {
+                            z: depth,
+                            color: ink,
+                        };
+                    }
+                    continue;
+                }
                 let normal = (a * local.0 + b * local.1 + c * local.2).unit();
-                pix.z = depth;
-                pix.color = m.shade(normal);
+                pix.surface(depth, normal, m, radius);
             }
         }
     }
@@ -222,6 +238,7 @@ impl Volume {
         let d = b - a;
         let (r, s) = (r0 * self.zoom, r1 * self.zoom);
         let dr = s - r;
+        let radius = m.fillet * self.zoom;
         let k = d.0 * d.0 + d.1 * d.1 - dr * dr;
         let reach = (k + d.2 * d.2).max(0.000001).sqrt();
         let l = (((a.0 - r).min(b.0 - s)).floor() as usize).min(self.width);
@@ -264,11 +281,11 @@ impl Volume {
                 let z = z2.sqrt();
                 let depth = a.2 + t * d.2 + z;
                 let pix = &mut self.pixels[y * self.width + x];
-                if depth <= pix.z {
+                if depth <= pix.z - radius {
                     continue;
                 }
-                pix.z = depth;
-                pix.color = m.shade(V(u - d.0 * t, v - d.1 * t, z) * (1. / (r + dr * t)));
+                let normal = V(u - d.0 * t, v - d.1 * t, z) * (1. / (r + dr * t));
+                pix.surface(depth, normal, m, radius);
             }
         }
     }
@@ -291,69 +308,51 @@ impl Volume {
     fn head(&mut self, at: V, p: &Pose, nap: f32, run: f32, raise: f32) {
         let face = p.face as f32;
         let time = p.time as f32;
-        let gaze = V::heading(face + 0.38 * face.cos());
+        let gaze = V::heading(face + 0.43 * face.cos());
         let side = gaze.right();
-        let pitch = 0.43 - 0.32 * nap + 0.03 * run * (p.step as f32).sin() + raise;
+        let pitch = 0.406 - 0.31 * nap + 0.045 * run * (p.step as f32 - 0.6).sin() + raise;
         let front = gaze * pitch.cos() - Y * pitch.sin();
         let down = front.cross(side);
-        let (sn, cs) = (0.41 * gaze.0 + 0.10 * p.bank as f32 * run).sin_cos();
+        let (sn, cs) =
+            (0.28 * gaze.0 + 0.14 * p.bank as f32 * run + 0.035 * (time * 2.4).sin() * (1. - run))
+                .sin_cos();
         let (side, down) = (side * cs + down * sn, down * cs - side * sn);
         let at_local = |x: f32, y: f32, z: f32| at + side * x + down * y + front * z;
         let axes = [side, down, front];
-        self.solid(at, axes, V(16.8, 14.5, 13.6), COAT);
-        let open = (1. - p.blink as f32).clamp(0., 1.);
+        let eyes = Face {
+            open: (1. - p.blink as f32).clamp(0., 1.),
+            look: 0.067 * face.cos(),
+        };
+        self.ellipsoid(at, axes, V(16.7, 14.3, 13.5), fur(3.0), Some(eyes));
         for sign in [-1., 1.] {
-            let twitch = 0.52 * (time * 3.2 + sign).sin() + p.hit as f32 * 1.7;
-            let base = at_local(sign * 10., -9., -0.4);
-            let tip = at_local(sign * (14. + nap * 2.7), -21.3 + twitch + 6. * nap, -1.);
-            self.sweep(base, tip, 7.05, 1.35, COAT);
+            let twitch = 0.43 * (time * 3.2 + sign).sin()
+                + p.hit as f32 * 1.7
+                + 1.0 * run * (p.step as f32 * 2. - 1.3 + sign * 0.28).sin();
+            let base = at_local(sign * 9.35, -8., -0.8);
+            let tip = at_local(
+                sign * (12.8 + nap * 2.5),
+                -20.8 + twitch + 4. * nap,
+                -2. - 2.1 * run,
+            );
+            self.sweep(base, tip, 7.0, 1.85, fur(8.));
             self.sweep(
-                base.mix(tip, 0.18) + front * 3.4,
-                base.mix(tip, 0.77) + front * 2.55,
-                3.61,
-                0.67,
+                base.mix(tip, 0.32) + front * 4.04,
+                base.mix(tip, 0.79) + front * 2.94,
+                2.72,
+                0.64,
                 PINK,
-            );
-            let eye = at_local(6.85 * sign, 0., 11.65);
-            self.solid(
-                eye,
-                axes,
-                V(5.55, 0.75 + 6.22 * open, 2.15 + 0.43 * open),
-                BLACK,
-            );
-            if open > 0.09 {
-                self.solid(eye + front * 0.83, axes, V(4.98, 6.16 * open, 2.39), IRIS);
-                let pupil =
-                    eye + front * 2.28 + side * (0.60 * face.cos() - 0.37 * sign) - down * 0.23;
-                self.solid(pupil, axes, V(3.32, 5.0 * open, 1.5), BLACK);
-                self.oval(
-                    pupil + front * 1.36 - side * 1.21 - down * (1.86 * open),
-                    V(1.22, 1.22 * open, 1.22),
-                    WHITE,
-                );
-                self.oval(
-                    pupil + front * 1.27 + side * 1.36 + down * (1.93 * open),
-                    V(0.58, 0.58 * open, 0.58),
-                    WHITE,
-                );
-            }
-            self.solid(
-                at_local(2.1 * sign, 6., 12.35),
-                axes,
-                V(2.68, 2.12, 1.51),
-                CHEEK,
             );
             for i in 0..2 {
                 let j = i as f32;
                 self.link(
-                    at_local(6.9 * sign, 5.6 + 1.72 * j, 10.9),
-                    at_local(sign * (20. - j), 4.4 + 5.3 * j, 10.),
-                    0.33,
+                    at_local(5.8 * sign, 6.4 + 1.53 * j, 11.8),
+                    at_local(sign * (17.8 - j), 6.7 + 4.65 * j, 10.5),
+                    0.235,
                     SILVER,
                 );
             }
         }
-        self.solid(at_local(0., 4.8, 14.), axes, V(1.8, 1.16, 1.1), PINK);
+        self.solid(at_local(0., 5.35, 13.1), axes, V(1.36, 0.87, 0.77), PINK);
     }
     fn cat(&mut self, p: &Pose) {
         let (body, legs, tail) = self.rig.as_deref().map_or((1., 1., 1.), Rig::proportions);
@@ -376,18 +375,23 @@ impl Volume {
         let stride = cycle.extension;
         // Raise the pelvis when legs grow, keeping the ground plane and
         // the distance travelled by each planted paw independent of scale.
-        let y = 2. + cycle.bob + 4.8 * squash + 3.8 * rest
+        let breath = (t * 2.35).sin() * (1. - run);
+        let y = 1.7 + cycle.bob + 4.8 * squash + 3.8 * rest
             - (p.lift as f32) * 4.
             - (legs - 1.) * 12.8 * (1. - rest);
-        let head = Y * (y - 4. + 0.48 * (t * 3.).sin() * (1. - run))
+        // Keep the gaze steady. Weight reaches the shoulder before the
+        // pelvis, and the back gathers when the legs pass underneath.
+        let head = Y * (y - 5.1 + 0.56 * breath - 0.48 * cycle.bob + 1.75 * stride + 2.2 * rest)
+            + f * (1.35 * stride + 1.5 * p.stretch)
             + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank);
-        let shoulder = Y * (y + 2. + run * 1.1 * a.sin() + 1.45 * p.stretch)
+        let shoulder = Y
+            * (y + 1.4 + run * 1.55 * (a - 0.19).sin() + 2.7 * p.stretch + 0.46 * breath)
             - f * 8.
             - right * (2.6 * cycle.bank);
-        let length = 13. + run * 5.5 + stride * 4.9 + 6. * p.stretch;
+        let length = 12. + run * 5.3 + stride * 6.65 + 6. * p.stretch;
         let hips = (shoulder - f * (length * body) - hind * 4.
             + right * (2. * run * (a - 0.67).sin() + 3.7 * cycle.bank)
-            - Y * (2.3 + 2.1 * run * (a - 0.65).sin() + 10. * p.stretch))
+            - Y * (1.45 + 3.2 * run * (a - 0.79).sin() + 11. * p.stretch))
             .mix(shoulder - f * 5. - right * 8., (rest + tuck * 0.65).min(1.));
         // Hip -> shoulder -> head. The front legs move with the shoulder,
         // while the rear legs and tail remain attached to the hip.
@@ -399,43 +403,54 @@ impl Volume {
                 hips + (shoulder - hips).rotate(right, arch),
             )
         };
-        let belly = (hips + shoulder) * 0.5 + Y * (2.76 * stride - 2.6 + 1.8 * rest);
-        let torso = ((shoulder - hips).unit() + f * 0.3).unit();
-        let rib = torso.cross(Y).unit();
-        let skin = [torso, rib, torso.cross(rib)];
-        let height = 11.5 - stride * 1.46 - 1.8 * squash;
-        self.solid(
-            belly,
-            skin,
-            V(
-                10.9 + (hips - shoulder).dot(hips - shoulder).sqrt() * 0.46,
-                11.2,
-                height,
-            ),
-            COAT,
-        );
-        self.oval(hips, V(11.8, 11.4, 11.8), COAT);
-        self.oval(shoulder, V(10.7, 11.3, 10.7), COAT);
+        // A flexible lumbar curve links the two girdles. As the back
+        // lengthens, narrow the waist instead of scaling the entire cat.
+        let flex = (a - 0.32).sin() * cycle.gallop;
+        let ripple = (2. * a - 1.23).sin() * (run - cycle.gallop);
+        let waist = hips.mix(shoulder, 0.48)
+            - Y * (1.77 + 3.18 * flex + 0.36 * breath + 0.89 * ripple)
+            - right * (1.85 * cycle.bank + 0.64 * run * (a - 0.8).sin());
+        let rib = 10.08 + 1.02 * flex - 0.85 * p.stretch + 0.34 * breath;
+        let rump = 11.37 - 0.65 * stride + 0.36 * rest;
+        let chest = 10.62 - 0.52 * stride;
+        let lumbar = hips.mix(waist, 0.67);
+        let thorax = waist.mix(shoulder, 0.33);
+        let lumbar_r = rump * 0.22 + rib * 0.78;
+        let thorax_r = chest * 0.22 + rib * 0.78;
+        let crest = (lumbar + waist * 2. + thorax) * 0.25;
+        self.sweep(hips, lumbar, rump, lumbar_r, COAT);
+        self.sweep(lumbar, crest, lumbar_r, rib, fur(3.7));
+        self.sweep(crest, thorax, rib, thorax_r, fur(3.7));
+        self.sweep(thorax, shoulder, thorax_r, chest, fur(3.7));
+        // The neck follows the head even in a deep bow or a custom pose.
+        self.sweep(shoulder, head - f * 2., 10.25, 10.8, fur(4.5));
         // Undo the camera's depth foreshortening for ground travel. Keep the
         // heel independent of the up/down and fore/aft motion of the torso.
-        let ground = V(f.0, 0., f.2 / 0.62578);
+        let ground = V(f.0, 0., f.2 / TILT.1);
         for rear in [false, true] {
             let swing = (if rear { joints.back } else { joints.front }).to_radians();
             for s in [-1., 1.] {
-                let root = (if rear { hips } else { shoulder }) + right * (s * 6.4) + Y * 3.7;
+                let base = if rear { hips } else { shoulder };
+                let root = base + right * (s * 5.35) + Y * 2.85;
                 // In camera coordinates the near side is -right when facing east.
                 let step = cycle.foot(rear, -s);
                 let lift = run * step.lift;
                 let stance = root + f * (if rear { -1.6 } else { 1.8 }) + Y * (20.5 - root.1);
                 let track =
                     f * (if rear {
-                        -32. - length * (body - 1.)
+                        -30. - length * (body - 1.)
                     } else {
                         -3.7
                     }) + right * (s * 6.4 + 1.3 * cycle.bank)
                         + ground * step.reach
-                        + Y * (20.5 - (7.6 + 3.4 * cycle.gallop) * step.lift - 3. * step.fold);
-                let mut foot = stance.mix(track, run);
+                        + Y * (20.5 - (6.85 + 1.95 * cycle.gallop) * step.lift - 3. * step.fold);
+                // Extend the leading paws only in flight. A zero value and
+                // slope at contact preserve the floor velocity on landing.
+                let flight = stride.max(0.).powi(2) * step.lift;
+                let push = if rear { -17. } else { 10. };
+                let mut foot = stance.mix(track, run)
+                    + f * (flight * push)
+                    + Y * (if rear { flight * 3.35 } else { 0. });
                 if !rear {
                     foot = foot + f * (16. * p.stretch) - Y * (3.8 * p.stretch);
                     if s * f.0 <= 0. && p.wash > 0. {
@@ -460,8 +475,9 @@ impl Volume {
                     root + Y * (14. * legs) + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
                     grip,
                 );
-                let knee = root.mix(foot, 0.53)
-                    + f * (if rear { 4.4 } else { -2.7 }) * (1. + lift * 0.7 + 0.74 * step.fold);
+                let knee = root.mix(foot, 0.49)
+                    + f * (if rear { 3.85 } else { -2.45 }) * (1. + lift * 0.7 + 0.74 * step.fold)
+                    + right * (s * (0.65 + lift));
                 let (knee, foot) = if swing == 0. {
                     (knee, foot)
                 } else {
@@ -470,37 +486,53 @@ impl Volume {
                         root + (foot - root).rotate(right, swing),
                     )
                 };
-                self.sweep(root, knee, if rear { 6.55 } else { 4.84 }, 3.55, COAT);
-                self.sweep(knee, foot, 3.55, 3.29, COAT);
-                let (sn, cs) = (0.88 * step.fold * (1. - grip) * (1. - reach) - swing).sin_cos();
+                // Round a flexing elbow with a quadratic arc. The radius
+                // decreases along the upper leg and fills back out at the
+                // toes. Keep the end point on the original footfall track.
+                let high = root.mix(knee, 0.69);
+                let low = knee.mix(foot, 0.39);
+                let bend = (high + low + knee * 2.) * 0.25;
+                let upper = if rear { 6.8 } else { 5.75 };
+                self.sweep(root - Y * 1.6, high, upper, 4.76, fur(7.2));
+                self.sweep(high, bend, 4.76, 4.32, fur(2.6));
+                self.sweep(bend, low, 4.32, 3.85, fur(2.2));
+                self.sweep(low, foot, 3.85, 3.68, fur(2.2));
+                let (sn, cs) = (0.82 * step.fold * (1. - grip) * (1. - reach) - swing).sin_cos();
                 let toe = f * cs + Y * sn;
-                self.solid(
-                    foot + toe,
-                    [toe, right, Y * cs - f * sn],
-                    V(5.02, 4., 3.55),
-                    PAW,
-                );
+                self.sweep(foot, foot + toe * 2.14, 3.68, 3.73, fur(1.55));
             }
         }
-        let root = hips - hind * 7. - Y * 3.;
+
+        // Integrate a travelling bend, not a changing end point. Each
+        // link keeps its length as the tail uncurls into the slipstream.
+        let root = hips - hind * 6.6 - Y * 3.5;
         let mut prev = root;
-        for k in 1..=19 {
-            let u = k as f32 / 19.;
-            let wag =
-                (t * 2.45 - u * 3.1).sin() * (1. - 0.64 * run) + run * 0.56 * (a - 2.35 * u).sin();
-            let curl = u * (1.1 + 0.86 * (1. - run));
-            let h = hind * (-(19. + 6. * run) * curl.sin())
-                - Y * (24. * (1. - curl.cos()) * 0.69 + 4.1 * wag * u)
-                + right * (u * u * (8. * wag + 5.8 * cycle.bank));
-            let curled = f * (u * 24.) + right * (15. * (u * 2.4).sin()) + Y * (11. * u);
-            let b = root + h.mix(curled, rest).rotate(-Y, joints.sway.to_radians() * u) * tail;
-            self.sweep(prev, b, 4.0 - 1.64 * (u - 1. / 19.), 4.0 - 1.64 * u, COAT);
+        let mut radius = 5.9;
+        let sweep = joints.sway.to_radians();
+        let relax = 1. - run;
+        let mut extended = V::default();
+        for k in 1..=18 {
+            let u = k as f32 / 18.;
+            let v = u - 0.5 / 18.;
+            let wave = (t * 2.4 - 3.35 * v).sin() * relax + 0.39 * run * (a - 3.7 * v).sin();
+            let pitch = 0.18
+                + relax * (2.25 * v + 0.37 * (3.9 * v).sin())
+                + run * (0.22 * (std::f32::consts::TAU * v - 1.1).sin() + 0.20 * v)
+                + (0.18 + 0.46 * v) * wave;
+            let outward = hind.rotate(-Y, sweep * v + (0.24 + v * 0.58) * wave + cycle.bank * v);
+            let (sn, cs) = pitch.sin_cos();
+            extended = extended - (outward * cs + Y * sn) * (1.94 + 0.14 * relax);
+            let curled = f * (u * 27.) + right * (16.5 * (u * 2.55).sin()) + Y * (10.3 * u);
+            let b = root + extended.mix(curled, rest) * tail;
+            let next = 3.12 + 2.78 * (1. - u).powi(7) - 1.17 * u * u;
+            self.sweep(prev, b, radius, next, fur(if k == 1 { 6. } else { 0.68 }));
             prev = b;
+            radius = next;
         }
-        let collar = head + Y * 8. - f * 5.;
-        self.solid(collar, [f, right, Y], V(7.6, 12.85, 9.1), JADE);
-        let bell = collar + Y * 9.4 + f * 5.1 + right * (run * 2.6 * (a - 0.5).sin());
-        self.oval(bell, V(3.1, 3.1, 3.1), GOLD);
+        let collar = head + Y * 7.65 - f * 4.3;
+        self.solid(collar, [f, right, Y], V(7.3, 12.05, 8.6), JADE);
+        let bell = collar + Y * 9.6 + f * 6.5 + right * (run * 2.45 * (a - 0.8).sin());
+        self.oval(bell, V(2.56, 2.56, 2.56), GOLD);
         self.head(head, p, rest, run, arch + joints.head.to_radians());
     }
     pub fn draw(&mut self, dst: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32, outline: bool) {
@@ -513,12 +545,22 @@ impl Volume {
         let radius = ((84. + extra) * scale).ceil() as i32;
         let left = (x.floor() as i32 - radius).max(0);
         let top = (y.floor() as i32 - radius).max(0);
-        let w = (x.ceil() as i32 + radius).min(dst.width() as i32) - left;
-        let h = (y.ceil() as i32 + radius).min(dst.height() as i32) - top;
+        let w = (x.floor() as i32 + radius + 1).min(dst.width() as i32) - left;
+        let h = (y.floor() as i32 + radius + 1).min(dst.height() as i32) - top;
         if w <= 0 || h <= 0 {
             return;
         }
         let (w, h) = (w as usize * ss, h as usize * ss);
+        crate::surface::prepare(
+            &mut self.pixels,
+            self.width,
+            self.bounds,
+            w * h,
+            Pixel {
+                z: f32::NEG_INFINITY,
+                color: 0,
+            },
+        );
         self.width = w;
         self.height = h;
         self.zoom = scale * ss as f32;
@@ -532,22 +574,22 @@ impl Volume {
             + 0.18 * p.dizzy as f32 * (17. * p.time as f32).sin()
             + 0.19 * p.lean as f32)
             .sin_cos();
-        self.pixels.resize(w * h, Pixel::default());
-        self.pixels.fill(Pixel {
-            z: f32::NEG_INFINITY,
-            color: 0,
-        });
         self.cat(p);
-        self.composite(dst, left as usize, top as usize, ss, outline);
+        self.light_coat();
+        if ss == 2 {
+            self.composite::<2>(dst, left as usize, top as usize, outline);
+        } else {
+            self.composite::<1>(dst, left as usize, top as usize, outline);
+        }
     }
-    fn composite(
+    fn composite<const SS: usize>(
         &self,
         dst: &mut PixmapMut<'_>,
         left: usize,
         top: usize,
-        ss: usize,
         outline: bool,
     ) {
+        let ss = SS;
         let (w, h) = (self.width, self.height);
         let r = if outline {
             (self.zoom * 1.33).round().max(1.) as usize
@@ -611,6 +653,88 @@ impl Volume {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn coat_welds_contacts_but_keeps_occlusions_and_detail() {
+        assert_eq!(std::mem::size_of::<Pixel>(), 8);
+        let mut p = Pixel {
+            z: f32::NEG_INFINITY,
+            color: 0,
+        };
+        let a = V(-0.8, 0., 0.6);
+        let b = V(0.8, 0., 0.6);
+        p.surface(12., a, COAT, 6.);
+        p.surface(12., b, COAT, 6.);
+        let [x, _, z, tag] = p.color.to_le_bytes();
+        assert!(x.abs_diff(127) <= 1 && z >= 126 && tag == 0);
+        assert!((p.z - 13.).abs() < 1e-4);
+        let mid = p.color;
+        p.surface(4., b, COAT, 6.);
+        assert_eq!(p.color, mid);
+        p.surface(14., Z, JADE, 0.);
+        p.surface(13.9, b, COAT, 6.);
+        assert_eq!(p.color, JADE.shade(Z));
+        p.surface(22., a, COAT, 6.);
+        assert_eq!(p.z, 22.);
+        assert!(p.color.to_le_bytes()[0] < 30);
+    }
+
+    #[test]
+    fn cropped_turns_and_resizes_match_clean_buffers() {
+        let mut used = Volume::default();
+        for (i, &(x, scale)) in [
+            (110., 1.25),
+            (109.4, 1.25),
+            (-82., 1.),
+            (21., 2.5),
+            (169., 1.75),
+            (45.3, 1.),
+            (114., 1.25),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let angle = i as f64 * 1.84;
+            let pose = Pose {
+                face: angle,
+                spine: angle - 0.3,
+                tail: angle - 0.6,
+                time: angle,
+                run: 1.,
+                speed: 257.,
+                step: angle,
+                scale,
+                ..Default::default()
+            };
+            let frame = |v: &mut Volume| {
+                let mut image = Pixmap::new(224, 208).unwrap();
+                v.draw(&mut image.as_mut(), &pose, x, 97.3, true);
+                image
+            };
+            assert!(frame(&mut used).data() == frame(&mut Volume::default()).data());
+        }
+    }
+
+    #[test]
+    fn flight_lengthens_the_body_without_changing_the_head_anchor() {
+        let mut v = Volume::default();
+        let mut dst = Pixmap::new(240, 240).unwrap();
+        let mut width = |step| {
+            let p = Pose {
+                step,
+                scale: 1.25,
+                run: 1.,
+                speed: 270.,
+                ..Default::default()
+            };
+            v.draw(&mut dst.as_mut(), &p, 120., 120., true);
+            let [l, _, r, _] = v.bounds;
+            (r - l) as f32 / v.zoom
+        };
+        let quarter = std::f64::consts::FRAC_PI_2;
+        assert!(width(3. * quarter) > width(quarter) + 6.);
+    }
+
     #[test]
     fn imported_rig_changes_geometry_and_invalid_replacement_keeps_it() {
         let mut v = Volume::default();
@@ -689,14 +813,14 @@ mod tests {
                 color: 0,
             },
         );
-        let z = V(0., -0.62578, 0.78);
+        let z = V(0., -TILT.1, TILT.0);
         let r = V(8., 8., 8.);
-        renderer.oval(z * 3., r, IRIS);
+        renderer.oval(z * 3., r, JADE);
         let first = renderer.pixels[48 * 96 + 48];
         assert!(first.color != 0 && first.z > 20.);
-        renderer.oval(z * (-3.), r, COAT);
+        renderer.oval(z * (-3.), r, GOLD);
         assert_eq!(renderer.pixels[48 * 96 + 48].color, first.color);
-        renderer.oval(z * 6., r, COAT);
+        renderer.oval(z * 6., r, GOLD);
         assert_ne!(renderer.pixels[48 * 96 + 48].color, first.color);
     }
     #[test]

@@ -214,6 +214,59 @@ fn switching_clips_blends_from_the_already_displayed_pose() {
 }
 
 #[test]
+fn changing_cadence_keeps_one_continuous_stride_until_the_stop() {
+    // The root translates by exactly one unit per cycle, so X measures phase.
+    let (mut doc, mut bytes) = triangle();
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    doc["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!(
+            {"buffer":0,"byteLength":8,"byteOffset":bytes.len()}
+        ));
+    bytes.extend([0f32, 0.5].into_iter().flat_map(f32::to_le_bytes));
+    doc["buffers"][0]["byteLength"] = bytes.len().into();
+    doc["accessors"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!(
+            {"type":"SCALAR","componentType":5126,"bufferView":5,"count":2}
+        ));
+    let mut run = doc["animations"][0].clone();
+    run["name"] = "Run".into();
+    run["samplers"][0]["input"] = 4.into();
+    doc["animations"].as_array_mut().unwrap().push(run);
+    let mut names = [const { String::new() }; 15];
+    names[1] = "Clip 1".into();
+    names[2] = "Run".into();
+    let mut m = Model::load(&pack(&doc, &bytes), &names, 0.).unwrap();
+    let mut sample = |state, time, rig_phase| {
+        m.rig.update(&Pose {
+            state,
+            time,
+            rig_phase,
+            ..Default::default()
+        });
+        m.rig.palette[0].w_axis.x
+    };
+    assert!((sample("walk", 0.25, 0.) - 0.25).abs() < 1e-5);
+    assert!((sample("run", 0.26, 0.) - 0.25).abs() < 1e-5);
+    assert!((sample("run", 0.34, 0.) - 0.345).abs() < 1e-5);
+    // The mean cadence during the 160 ms transition was 1.5 cycles/s.
+    assert!((sample("run", 0.42, 0.) - 0.49).abs() < 1e-5);
+    assert!((sample("run", 0.43, 0.) - 0.51).abs() < 1e-5);
+    let before = sample("idle", 0.44, 0.);
+    assert!(sample("idle", 0.45, 0.) > before);
+    let interrupted = sample("idle", 0.54, 0.);
+    assert!((sample("walk", 0.55, 0.) - interrupted).abs() < 1e-5);
+    // Scrubbing back to the start cannot reuse a transition from the future.
+    assert!((sample("walk", 0., 1.9) - 0.9).abs() < 1e-5);
+    sample("run", 0.6, 0.);
+    sample("idle", 0.61, 0.);
+    assert_eq!(sample("idle", 0.82, 0.), 0.);
+}
+
+#[test]
 fn corrupted_or_external_models_fail_before_playback() {
     use serde_json::json;
     let (doc, bytes) = triangle();

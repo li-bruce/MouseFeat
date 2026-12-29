@@ -11,6 +11,7 @@ mod motion;
 mod play;
 mod reading;
 mod rig;
+mod surface;
 mod volume;
 mod scene {
     include!("scene.rs");

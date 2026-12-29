@@ -12,6 +12,7 @@ mod play;
 mod reading;
 mod rig;
 mod scene;
+mod surface;
 mod volume;
 
 fn main() {

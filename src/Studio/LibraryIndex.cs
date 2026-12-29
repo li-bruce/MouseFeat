@@ -16,6 +16,9 @@ namespace MouseFeat
         const int Width=186,Height=126,Stride=Width*4,Bytes=Stride*Height;
         const int Header=8+8+8+1+4; // version, source UTC ticks, length, type, checksum
         const byte Model=1,Sprite=2;
+        // Changing the lighting or silhouette invalidates only 3D portraits.
+        // Keep the format id stable so we can replace our older cache files.
+        const uint ModelPreviewRevision=1;
         sealed class Row
         {
             public string Name;
@@ -140,6 +143,7 @@ namespace MouseFeat
             // Detect accidental corruption only. Source validation happens on selection.
             unchecked {
                 uint hash=2166136261u^kind;
+                if(kind==Model)hash^=ModelPreviewRevision<<16;
                 for(int i=0;i<Bytes;i++)hash=(hash^buffer[i])*16777619u;
                 return hash;
             }

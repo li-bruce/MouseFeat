@@ -30,6 +30,61 @@ pub(super) struct Canvas {
     work: usize,
 }
 
+// Apply the filtered torso lag and lateral load in the aligned model's
+// frame. This works for a rigid mesh too, without guessing bone names.
+fn view(p: &Pose, yaw: f32, roll: f32) -> Mat4 {
+    let run = if p.rig_phase >= 1. {
+        0.
+    } else {
+        p.run.clamp(0., 1.) as f32
+    };
+    let heading = p.face as f32 + 0.45 * run * (p.spine - p.face).sin() as f32;
+    let bank = 0.10 * p.bank as f32 * run;
+    Mat4::from_rotation_z(-roll - 0.08 * p.lean as f32)
+        * Mat4::from_rotation_x(0.21)
+        * Mat4::from_rotation_y(-heading - 0.15 * heading.cos())
+        * Mat4::from_rotation_x(bank)
+        * Mat4::from_rotation_y(yaw)
+}
+
+#[test]
+fn banking_wraps_continuously_and_leaves_authored_preview_alone() {
+    let mut p = Pose {
+        face: std::f64::consts::PI - 0.01,
+        spine: -std::f64::consts::PI + 0.02,
+        bank: 0.75,
+        run: 1.,
+        ..Default::default()
+    };
+    let turning = view(&p, 0.65, 0.);
+    p.face -= std::f64::consts::TAU;
+    assert!(turning.abs_diff_eq(view(&p, 0.65, 0.), 1e-5));
+    p.rig_phase = 1.25;
+    let preview = view(&p, 0.65, 0.);
+    assert!(!turning.abs_diff_eq(preview, 0.01));
+    p.bank = 0.;
+    p.spine = p.face;
+    p.run = 0.;
+    assert_eq!(view(&p, 0.65, 0.), preview);
+}
+
+#[test]
+fn outline_covers_diagonals_without_wrapping_at_the_crop_edge() {
+    let mut canvas = Canvas {
+        pixels: vec![Pixel::default(); 64],
+        width: 8,
+        height: 8,
+        bounds: [0, 0, 8, 8],
+        ..Default::default()
+    };
+    canvas.pixels[0].rgba = [0, 0, 0, 255];
+    let mut dst = tiny_skia::Pixmap::new(8, 8).unwrap();
+    canvas.composite::<1>(&mut dst.as_mut(), 0, 0, 3);
+    assert_eq!(dst.pixel(0, 0).unwrap().alpha(), 255);
+    assert_eq!(dst.pixel(2, 2).unwrap().alpha(), 231);
+    assert_eq!(dst.pixel(6, 1).unwrap().alpha(), 0);
+}
+
 impl Canvas {
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
@@ -53,27 +108,29 @@ impl Canvas {
         if w <= 0 || h <= 0 {
             return;
         }
+        let len = w as usize * h as usize * ss * ss;
+        crate::surface::prepare(
+            &mut self.pixels,
+            self.width,
+            self.bounds,
+            len,
+            Pixel {
+                z: f32::NEG_INFINITY,
+                rgba: [0; 4],
+            },
+        );
         self.width = w as usize * ss;
         self.height = h as usize * ss;
-        let len = self.width * self.height;
-        self.pixels.resize(len, Pixel::default());
-        self.pixels.fill(Pixel {
-            z: f32::NEG_INFINITY,
-            rgba: [0; 4],
-        });
         self.bounds = [self.width, self.height, 0, 0];
         // Prevent extreme overdraw from stalling the desktop input loop.
         self.work = (len * 40).clamp(350_000, 3_000_000);
         let zoom = scale * ss as f32;
-        let face = p.face as f32;
-        let bank = if rig.map[5].is_none() {
+        let roll = if rig.map[5].is_none() {
             p.roll as f32
         } else {
             0.
         };
-        let view = Mat4::from_rotation_z(-bank - 0.08 * p.lean as f32)
-            * Mat4::from_rotation_x(0.21)
-            * Mat4::from_rotation_y(yaw - face - 0.15 * face.cos());
+        let view = view(p, yaw, roll);
         let center = Vec3::new(x - left as f32, y - top as f32, 0.) * ss as f32;
         let scale = Vec3::new(1., -1., 1.) * (mesh.scale * zoom);
         // Fold the camera into the joint palette once per bone, not once
@@ -90,12 +147,14 @@ impl Canvas {
                 let skin = v.skin(&rig.palette);
                 let pos = (skin * v.pos).truncate();
                 let n = (skin * v.normal).truncate().normalize_or_zero();
-                let key = n.dot(Vec3::new(-0.38, 0.71, 0.59)).max(0.);
+                // Wrap the key onto the underside. The soft terminator and
+                // broad, subdued highlights avoid a bright seam at each joint.
+                let key = 0.5 + 0.5 * n.dot(Vec3::new(-0.38, 0.71, 0.59));
                 let rim = (1. - n.z.abs()).max(0.).powi(2) * (0.7 + 0.3 * n.y);
-                let glint = n.dot(Vec3::new(-0.18, 0.36, 0.91)).max(0.).powi(24);
-                let rgb = v.rgb * (0.64 + key * 0.47)
-                    + Vec3::new(22., 27., 39.) * rim
-                    + Vec3::splat(glint * 11.);
+                let glint = n.dot(Vec3::new(-0.18, 0.36, 0.91)).max(0.).powi(8);
+                let rgb = v.rgb * (0.69 + 0.36 * key * key)
+                    + Vec3::new(11., 14., 19.) * rim
+                    + Vec3::splat(glint * 6.);
                 *out = Point {
                     pos: center + pos * scale,
                     rgb,
@@ -201,6 +260,8 @@ impl Canvas {
         let dst = dst.data_mut();
         let [l, t, right, bottom] = self.bounds;
         let (w, h) = (self.width, self.height);
+        // A cross alone visibly pinches the stroke along diagonal contours.
+        let d = (r as f32 * std::f32::consts::FRAC_1_SQRT_2).round() as usize;
         for y in t.saturating_sub(r) / ss..(bottom + r).min(h).div_ceil(ss) {
             for x in l.saturating_sub(r) / ss..(right + r).min(w).div_ceil(ss) {
                 let mut sum = [0u16; 4];
@@ -209,12 +270,17 @@ impl Canvas {
                         let (col, row) = (x * ss + i, y * ss + j);
                         let p = row * w + col;
                         let mut rgba = self.pixels[p].rgba;
+                        let touches_row = |center: usize, offset: usize| {
+                            (col >= offset && self.pixels[center - offset].rgba[3] > 0)
+                                || (col + offset < w && self.pixels[center + offset].rgba[3] > 0)
+                        };
                         if r > 0
                             && rgba[3] == 0
-                            && ((col >= r && self.pixels[p - r].rgba[3] > 0)
-                                || (col + r < w && self.pixels[p + r].rgba[3] > 0)
+                            && (touches_row(p, r)
                                 || (row >= r && self.pixels[p - r * w].rgba[3] > 0)
-                                || (row + r < h && self.pixels[p + r * w].rgba[3] > 0))
+                                || (row + r < h && self.pixels[p + r * w].rgba[3] > 0)
+                                || (r > 1 && row >= d && touches_row(p - d * w, d))
+                                || (r > 1 && row + d < h && touches_row(p + d * w, d)))
                         {
                             rgba = [231, 231, 231, 231];
                         }

@@ -80,8 +80,19 @@ namespace MouseFeat
                 var cat=ProjectProfile.Snapshot(Packs.BuiltIns()[0],new Options{Cat3D=true},"TestCat");
                 Packs.Save(cat);
                 Verify(index,index.Remember(cat),true,false);
+                // Simulate a valid portrait from the previous renderer. The
+                // source and format stamps are still correct after an upgrade.
+                string portrait=Path.Combine(scratch,"Cache","thumb-TestCat.mfp");
+                var latest=File.ReadAllBytes(portrait);
+                var legacy=(byte[])latest.Clone();
+                uint old=2166136261u ^ legacy[24];
+                for(int i=29;i<legacy.Length;i++)old=unchecked((old^legacy[i])*16777619u);
+                BitConverter.GetBytes(old).CopyTo(legacy,25);
+                File.WriteAllBytes(portrait,legacy);
                 var all=new LibraryIndex();
                 var listed=all.Scan();
+                Checks.Require(!legacy.SequenceEqual(latest) && latest.SequenceEqual(File.ReadAllBytes(portrait)),
+                    "refresh old 3D portrait without resaving project");
                 Checks.Require(listed.Select(p=>p.Name).SequenceEqual(new[]{"TestBird","TestCat"}),"sorted library skips broken pet");
                 Verify(all,listed[0],false,true);
                 Verify(all,listed[1],true,false);
