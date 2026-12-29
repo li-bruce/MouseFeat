@@ -1,4 +1,4 @@
-# Regenerate both GIFs offline from the same Rust renderer as the resident.
+# Regenerate the GIFs offline from the same Rust renderer as the resident.
 # The optional output flag skips rendering and re-encodes an existing capture.
 param([switch]$EncodeOnly)
 $ErrorActionPreference = 'Stop'
@@ -28,8 +28,9 @@ try {
     }
     & "$fx\csc.exe" /nologo /platform:x64 /optimize+ "/out:$work\EncodePreviews.exe" /r:System.Drawing.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "$PSScriptRoot\EncodePreviews.cs"
     if ($LASTEXITCODE -ne 0) { throw 'GIF encoder build failed' }
-    foreach ($mode in 'laser','fish') {
-        $frames = if ($mode -eq 'laser') { 180 } else { 120 }
+    $counts = [ordered]@{ chase = 157; 'chase-3d' = 157; laser = 180; fish = 120 }
+    foreach ($mode in $counts.Keys) {
+        $frames = $counts[$mode]
         & "$work\EncodePreviews.exe" "$work\$mode" "$work\$mode.gif" $frames
         if ($LASTEXITCODE -ne 0) { throw "GIF encoding failed for $mode" }
         Copy-Item -LiteralPath "$work\$mode.gif" -Destination "$repo\docs\$mode.gif" -Force

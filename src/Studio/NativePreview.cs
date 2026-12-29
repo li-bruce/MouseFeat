@@ -20,7 +20,7 @@ namespace MouseFeat
         internal struct Frame
         {
             internal double Time, Delta;
-            internal int X,Y,Live,Action,Size,Distance,Response,Sleep,Outline,Gestures,Clicks,Wheel,Down,Prop;
+            internal int X,Y,Live,Action,Size,Distance,Response,Sleep,Outline,Gestures,Clicks,Wheel,Down,Prop,Cat3D;
         }
 
         [DefaultDllImportSearchPaths(Location)]
@@ -31,7 +31,7 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
+        static extern int mf_preview_frame_v2(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
 
         internal NativePreview(Pet pet,int mode) : base(true)
         {
@@ -47,10 +47,12 @@ namespace MouseFeat
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
-                int alpha=mf_preview_frame(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
+                int alpha=mf_preview_frame_v2(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
                 target.AddDirtyRect(new Int32Rect(0,0,w,h));
                 return alpha/255.0;
+            } catch(EntryPointNotFoundException ex) {
+                throw new IOException("工坊与绘图库版本不匹配。请完整解压同一版本的 ZIP，包含 mousefeat_preview.dll。",ex);
             } finally { target.Unlock(); }
         }
     }

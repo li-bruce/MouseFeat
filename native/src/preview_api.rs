@@ -7,6 +7,7 @@ mod model;
 mod motion;
 mod play;
 mod reading;
+mod volume;
 mod scene {
     include!("scene.rs");
     mod studio;

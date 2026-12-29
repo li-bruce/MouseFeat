@@ -8,6 +8,7 @@ mod motion;
 mod play;
 mod reading;
 mod scene;
+mod volume;
 
 fn main() {
     let tray = std::env::args_os().any(|a| a == "--tray");

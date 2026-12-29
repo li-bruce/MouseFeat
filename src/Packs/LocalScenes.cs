@@ -12,7 +12,7 @@ namespace MouseFeat
         {
             public string Scene, SceneName, ScenePointer;
             public int SceneResponse, SceneDistance, Size, Sleep;
-            public bool Outline, Economy;
+            public bool Outline, Economy, Cat3D;
         }
 
         private static string Folder { get { return Path.Combine(Packs.Root, "Scenes"); } }
@@ -51,8 +51,10 @@ namespace MouseFeat
                         Size = Packs.Field<int>(map, "Size"),
                         Sleep = Packs.Field<int>(map, "Sleep"),
                         Outline = Packs.Field<bool>(map, "Outline"),
-                        Economy = Packs.Field<bool>(map, "Economy")
+                        Economy = Packs.Field<bool>(map, "Economy"),
+                        Cat3D = map.ContainsKey("Cat3D") && Packs.Field<bool>(map, "Cat3D")
                     };
+                    if (opt.Scene != "laser") opt.Cat3D = false;
                     if (string.Equals(file, Validate(opt), StringComparison.OrdinalIgnoreCase))
                         scenes[opt.SceneName] = opt;
                 }
@@ -73,7 +75,8 @@ namespace MouseFeat
             Packs.WriteJson(file, new SceneRecord {
                 Scene = opt.Scene, SceneName = opt.SceneName, ScenePointer = opt.ScenePointer,
                 SceneResponse = opt.SceneResponse, SceneDistance = opt.SceneDistance,
-                Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy
+                Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy,
+                Cat3D = opt.Scene == "laser" && opt.Cat3D
             }, false);
         }
 

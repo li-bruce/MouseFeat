@@ -72,7 +72,22 @@ fn background(mode: Mode) -> Pixmap {
 }
 
 fn input(mode: Mode, frame: f64, period: f64) -> Input {
-    let (x, y) = if mode == Mode::Fish {
+    let (x, y) = if mode == Mode::Pet {
+        // One fast flick, one movement while pinned, and a gentle return.
+        // Only the cursor is scripted. Every body position comes from Scene.
+        let (mut x, mut y) = (266., 176.);
+        for (start, end, tx, ty, bend) in [
+            (13., 17., 600., 138., -21.),
+            (59., 70., 106., 230., 59.),
+            (116., 137., 266., 176., 38.),
+        ] {
+            let u = ((frame - start) / (end - start)).clamp(0., 1.);
+            let a = u * u * (3. - 2. * u);
+            x += (tx - x) * a;
+            y += (ty - y) * a + bend * (a * std::f64::consts::PI).sin();
+        }
+        (x, y)
+    } else if mode == Mode::Fish {
         let u = frame * TAU / period;
         (364. + 211. * u.sin(), 185. + 59. * (2. * u).sin())
     } else {
@@ -114,7 +129,53 @@ fn overlay(out: &mut Pixmap, img: &Pixmap, x: i32, y: i32, alpha: u8) {
     out.draw_pixmap(x, y, img.as_ref(), &paint, Transform::identity(), None);
 }
 
-fn replay(dir: &Path, mode: Mode, frames: i32) {
+// Synthetic cursor and pin indicators for the offline replay only. No screen
+// capture, real mouse position or system cursor image is used.
+fn cue(out: &mut Pixmap, f: Input, p: &Pose, pinned: bool) {
+    let mut dst = out.as_mut();
+    let id = Transform::identity();
+    if pinned {
+        let (x, y) = (p.x as f32, p.y as f32 - 74.);
+        oval(&mut dst, id, [255, 255, 251, 252], x, y, 18., 18.);
+        oval(&mut dst, id, [18, 102, 89, 255], x, y, 15., 15.);
+        for a in [x - 4., x + 4.] {
+            line(
+                &mut dst,
+                id,
+                [255, 255, 251, 255],
+                4.5,
+                [a, y - 5., a, y + 5.],
+            );
+        }
+    }
+    let mut path = PathBuilder::new();
+    path.move_to(0., 0.);
+    for (a, b) in [
+        (4., 28.),
+        (10., 21.),
+        (16., 33.),
+        (22., 30.),
+        (16., 18.),
+        (26., 17.),
+    ] {
+        path.line_to(a, b);
+    }
+    path.close();
+    let cursor = path.finish().unwrap();
+    let t = Transform::from_translate(f.x as f32, f.y as f32);
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(255, 255, 255, 255);
+    let stroke = tiny_skia::Stroke {
+        width: 4.,
+        line_join: tiny_skia::LineJoin::Round,
+        ..Default::default()
+    };
+    dst.stroke_path(&cursor, &paint, &stroke, t, None);
+    paint.set_color_rgba8(24, 46, 51, 255);
+    dst.fill_path(&cursor, &paint, FillRule::Winding, t, None);
+}
+
+fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
     std::fs::create_dir_all(dir).unwrap();
     let mut scene = Scene {
         skin: Appearance::from_pet(CAT, "墨团").unwrap(),
@@ -129,19 +190,40 @@ fn replay(dir: &Path, mode: Mode, frames: i32) {
             alpha: 1.,
         },
     };
+    if model {
+        scene.skin = Appearance::Model(Box::default());
+        scene.opt.cat_3d = true;
+    }
     let mut ctl = Controls::default();
     ctl.switch(mode);
+    let chase = mode == Mode::Pet;
+    if chase {
+        ctl.pointer = "none".into();
+    }
     scene.control(&mut ctl, true);
-    assert!(scene.has_pointer());
+    assert_eq!(scene.has_pointer(), !chase);
     let bg = background(mode);
     let side = scene.extent(1.75 * scene.opt.size as f32 / 100.) as u32;
     let mut body = Pixmap::new(side, side).unwrap();
     let mut target = Pixmap::new(176, 176).unwrap();
     let mut hits = 0;
     let mut end_marks = 0;
-    let warmup = if mode == Mode::Fish { 140 } else { 160 };
+    let warmup = if chase {
+        2 * frames
+    } else if mode == Mode::Fish {
+        140
+    } else {
+        160
+    };
+    let mut first = Pose::default();
+    let mut pinned_at = None;
     for i in -warmup..2 * frames {
-        let f = input(mode, i.rem_euclid(frames * 2) as f64 / 2., frames as f64);
+        let frame = i.rem_euclid(frames * 2) as f64 / 2.;
+        let f = input(mode, frame, frames as f64);
+        if chase {
+            ctl.parked = (50. ..89.).contains(&frame);
+            scene.control(&mut ctl, true);
+        }
         let p = scene.pose(f, DT);
         let (x, y) = (
             p.x.round() as i32 - side as i32 / 2,
@@ -149,7 +231,11 @@ fn replay(dir: &Path, mode: Mode, frames: i32) {
         );
         let (u, v) = (f.x - 88, f.y - 88);
         let alpha = scene.draw(&mut body.as_mut(), f, &p, DT, x, y);
-        let tip = scene.draw_pointer(&mut target.as_mut(), f, &p, DT, u, v);
+        let tip = if chase {
+            0
+        } else {
+            scene.draw_pointer(&mut target.as_mut(), f, &p, DT, u, v)
+        };
         if i < 0 || i % 2 != 0 {
             continue;
         }
@@ -158,7 +244,28 @@ fn replay(dir: &Path, mode: Mode, frames: i32) {
         }
         let mut out = bg.clone();
         overlay(&mut out, &body, x, y, alpha);
-        overlay(&mut out, &target, u, v, tip);
+        if chase {
+            cue(&mut out, f, &p, ctl.parked);
+            let distance = (p.x - f.x as f64).hypot(p.y - f.y as f64);
+            if ctl.parked {
+                assert_eq!(*pinned_at.get_or_insert((p.x, p.y)), (p.x, p.y));
+            }
+            match i / 2 {
+                0 => first = p,
+                17 | 89 => assert!(distance > 230., "expected a lead at {frame}: {distance}"),
+                41 | 113 => assert!(distance < 100., "missed catch at {frame}: {distance}"),
+                90 => {
+                    let (a, b) = pinned_at.unwrap();
+                    assert!((p.x - a).hypot(p.y - b) < 6., "instant jump after unpin");
+                }
+                n if n == frames - 1 => {
+                    assert!((first.x - p.x).hypot(first.y - p.y) < 2., "loop seam")
+                }
+                _ => (),
+            }
+        } else {
+            overlay(&mut out, &target, u, v, tip);
+        }
         let border = (0..H).any(|j| {
             [0, W - 1]
                 .iter()
@@ -190,12 +297,14 @@ fn replay(dir: &Path, mode: Mode, frames: i32) {
 }
 
 #[test]
-#[ignore = "run tools/BuildPreviews.ps1 to render the two GIFs"]
+#[ignore = "run tools/BuildPreviews.ps1 to render the GIFs"]
 fn make_previews() {
     let Some(path) = std::env::var_os("MOUSEFEAT_PREVIEW_DIR") else {
         return;
     };
     let base = PathBuf::from(path);
-    replay(&base.join("laser"), Mode::Laser, 180);
-    replay(&base.join("fish"), Mode::Fish, 120);
+    replay(&base.join("chase"), Mode::Pet, 157, false);
+    replay(&base.join("chase-3d"), Mode::Pet, 157, true);
+    replay(&base.join("laser"), Mode::Laser, 180, false);
+    replay(&base.join("fish"), Mode::Fish, 120, false);
 }

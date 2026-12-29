@@ -157,18 +157,19 @@ namespace MouseFeat
         private static void CheckSettings(string scratch)
         {
             Options opt = Packs.LoadOptions();
-            Check(opt.Size == 100 && opt.Selected == "墨团", "settings defaults");
+            Check(opt.Size == 100 && opt.Selected == "墨团" && !opt.Cat3D, "settings defaults");
             opt.Size = 60;
             opt.Distance = 80;
             opt.Response = 0;
             opt.Sleep = 120;
             opt.Outline = false;
             opt.Gestures = false;
+            opt.Cat3D = true;
             opt.Selected = "B";
             Packs.SaveOptions(opt);
             Options copy = Packs.LoadOptions();
             Check(copy.Size == 60 && copy.Distance == 80 && copy.Response == 0 && copy.Sleep == 120 &&
-                !copy.Outline && !copy.Gestures && copy.Selected == "B", "settings round trip");
+                !copy.Outline && !copy.Gestures && copy.Cat3D && copy.Selected == "B", "settings round trip");
             opt.Size = 201;
             Reject(() => Packs.SaveOptions(opt));
             Check(Packs.LoadOptions().Size == 60, "preserve settings");
@@ -181,7 +182,7 @@ namespace MouseFeat
             File.WriteAllText(Path.Combine(scratch, "options.json"),
                 "{\"Scene\":\"fish\",\"Selected\":\"B\",\"Response\":18,\"Distance\":48}");
             Options opt = Packs.LoadOptions();
-            Check(opt.Selected == "B" && opt.Scene == "fish" && opt.Response == 18 && opt.Distance == 48 &&
+            Check(!opt.Cat3D && opt.Selected == "B" && opt.Scene == "fish" && opt.Response == 18 && opt.Distance == 48 &&
                 opt.SceneName == "" && opt.ScenePointer == "" && opt.SceneResponse == -1 && opt.SceneDistance == -1,
                 "legacy scene settings");
             opt.SceneName = "Lake";
@@ -224,10 +225,17 @@ namespace MouseFeat
                 scene.SceneResponse == 100 && scene.SceneDistance == 0 && scene.Size == 155 && scene.Sleep == 45 &&
                 !scene.Outline && !scene.Economy && scene.Gestures && scene.Response == 70 && scene.Distance == 12,
                 "scene round trip and damaged file isolation");
-            LocalScenes.Save(new Options { Scene = "laser", SceneName = "Arc" });
+            LocalScenes.Save(new Options { Scene = "laser", SceneName = "Arc", Cat3D = true });
             Check(LocalScenes.All().Select(x => x.SceneName).SequenceEqual(new[] { "Arc", "Lake" }), "scene order");
             LocalScenes.Remove("Lake");
-            Check(LocalScenes.All().Single().SceneResponse == -1 && !File.Exists(path), "scene removal and defaults");
+            Options arc = LocalScenes.All().Single();
+            Check(arc.Cat3D && arc.SceneResponse == -1 && !File.Exists(path), "scene removal, 3D and defaults");
+            string arcPath = Path.Combine(dir, "scene-Arc.json");
+            string json = File.ReadAllText(arcPath);
+            File.WriteAllText(arcPath, json.Replace("\"Cat3D\":true", "\"Cat3D\":1"));
+            Check(LocalScenes.All().Length == 0, "scene rejects non-boolean mode");
+            File.WriteAllText(arcPath, json.Replace(",\"Cat3D\":true", "").Replace("\"Cat3D\":true,", ""));
+            Check(!LocalScenes.All().Single().Cat3D, "legacy scene defaults to 2.5D");
         }
 
         private static void Reject(Action action)

@@ -24,7 +24,7 @@ namespace MouseFeat
         public string Selected = "墨团", Scene = "", SceneName = "", ScenePointer = "";
         public int SceneResponse = -1, SceneDistance = -1;
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
-        public bool Outline = true, Gestures = true, Economy = true;
+        public bool Outline = true, Gestures = true, Economy = true, Cat3D = false;
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }
@@ -168,6 +168,7 @@ namespace MouseFeat
                 if (map.ContainsKey("Outline")) value.Outline = Field<bool>(map, "Outline");
                 if (map.ContainsKey("Gestures")) value.Gestures = Field<bool>(map, "Gestures");
                 if (map.ContainsKey("Economy")) value.Economy = Field<bool>(map, "Economy");
+                if (map.ContainsKey("Cat3D")) value.Cat3D = Field<bool>(map, "Cat3D");
                 Validate(value);
                 return value;
             }

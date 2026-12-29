@@ -85,6 +85,8 @@ namespace MouseFeat
             Btn("SkinTab").Click+=(s,e)=>Tab(true);
             Btn("Pause").Click+=(s,e)=>pause();
             Btn("Apply").Click+=(s,e)=>Try(Apply);
+            Get<RadioButton>("View25D").Checked+=(s,e)=>ChangeView(false);
+            Get<RadioButton>("View3D").Checked+=(s,e)=>ChangeView(true);
             Btn("Guide").Click+=(s,e)=>Try(Guide);
             Btn("Kit").Click+=(s,e)=>Try(ExportKit);
             Settings=new Interaction();
@@ -127,7 +129,7 @@ namespace MouseFeat
                     Note("已恢复场景原有设置，应用后生效。");
                 }
                 else if(editing) Choose(baseline,imported);
-                else {options=new Options{Selected=committed.Selected}; Sync(); Note("已恢复跟随默认值，应用后生效。");}
+                else {options=new Options{Selected=committed.Selected,Cat3D=options.Cat3D}; Sync(); Note("已恢复跟随默认值，应用后生效。");}
             };
             Btn("ImportButton").Click+=(s,e)=>Try(ChooseFile);
             Btn("Export").Click+=(s,e)=>Try(Export);
@@ -297,9 +299,27 @@ namespace MouseFeat
             stage.Play(n);
             for(int i=0;i<actions.Count;i++) Pick(actions[i],n==i);
         }
+        void ChangeView(bool use3D)
+        {
+            if(!stage.Cat3DAllowed || options.Cat3D==use3D)return;
+            options.Cat3D=use3D;
+            stage.Render(options,true);
+            Note("正在预览 "+(use3D?"3D":"2.5D")+"，点击「应用到桌面」保存。");
+        }
+        void SyncView()
+        {
+            bool available=scene==1 || (scene==0 && !imported && !dirty &&
+                baseline.Name==originals[0].Name && pet.Name==baseline.Name && !CustomPicture(pet));
+            stage.Cat3DAllowed=available;
+            if(!available)options.Cat3D=false;
+            Get<Border>("CatViews").Visibility=available?Visibility.Visible:Visibility.Collapsed;
+            Label("PetType").Visibility=available?Visibility.Collapsed:Visibility.Visible;
+            Get<RadioButton>(options.Cat3D?"View3D":"View25D").IsChecked=true;
+        }
         void UpdateButton()
         {
-            Label("Applied").Text="已保存到桌面  ·  "+SavedName;
+            SyncView();
+            Label("Applied").Text="已保存到桌面  ·  "+SavedName+(committed.Cat3D?"  ·  3D":"");
             bool modified=scene==0 && (dirty || imported || pet.Name!=baseline.Name);
             Btn("Keep").Visibility=modified?Visibility.Visible:Visibility.Collapsed;
             Btn("Apply").Content=modified?"保存并启用":"应用到桌面";
@@ -322,13 +342,13 @@ namespace MouseFeat
                 string key=mode+":"+title;
                 int prop=preset==null?0:Array.IndexOf(Props,preset.ScenePointer)+1;
                 BitmapSource img;
-                if(!portraits.TryGetValue(key,out img))portraits[key]=img=Stage.Portrait(item,mode,prop);
+                if(!portraits.TryGetValue(key,out img))portraits[key]=img=Stage.Portrait(item,mode,prop,preset!=null && preset.Cat3D);
                 var content=new StackPanel{Orientation=Orientation.Horizontal,Width=144};
                 content.Children.Add(new Image{Source=img,Width=69,Height=56});
                 var caption=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Width=73,Margin=new Thickness(2,0,0,0)};
                 caption.Children.Add(new TextBlock{Text=title,FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis,
                     FontWeight=chosen?FontWeights.Bold:FontWeights.SemiBold});
-                caption.Children.Add(new TextBlock{Text=preset!=null?"自制场景":mode>0?"互动场景":custom?"自制":Sprite(item)?"逐帧动画":"实时动画",
+                caption.Children.Add(new TextBlock{Text=preset!=null?(preset.Cat3D?"3D 场景":"自制场景"):mode>0?"互动场景":custom?"自制":Sprite(item)?"逐帧动画":"实时动画",
                     FontSize=11,Foreground=Color("#58746C"),Margin=new Thickness(0,4,0,0)});
                 content.Children.Add(caption);
                 var button=new Button{Content=content,Width=151,Height=78,Padding=new Thickness(0),
@@ -385,6 +405,7 @@ namespace MouseFeat
                 var saved=preset??committed;
                 options=committed.Copy();
                 options.Scene=SceneKeys[mode];
+                options.Cat3D=mode==1 && saved.Cat3D;
                 options.SceneName=preset==null?"":saved.SceneName;
                 options.ScenePointer=preset==null || !Props.Contains(saved.ScenePointer)?(mode==1?"laser":"bait"):saved.ScenePointer;
                 options.SceneDistance=preset!=null && saved.SceneDistance>=0?saved.SceneDistance:mode==1?15:6;
@@ -394,6 +415,7 @@ namespace MouseFeat
                 Get<TextBox>("SceneName").Text=Unique(SceneTitle);
             }else{
                 if(leaving)options=committed.Copy();
+                options.Cat3D=committed.Cat3D;
                 options.Scene=options.SceneName=options.ScenePointer="";
                 options.SceneDistance=options.SceneResponse=-1;
             }

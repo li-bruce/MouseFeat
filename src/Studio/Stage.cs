@@ -26,7 +26,8 @@ namespace MouseFeat
         CursorGuard guard=new CursorGuard();
         double last, begin, animateUntil;
         int clicked, wheel, action;
-        bool live, redraw=true, lastOutline;
+        bool live, redraw=true, lastOutline, lastCat3D;
+        public bool Cat3DAllowed { get; set; }
         int lastSize;
         public bool Frozen { get; private set; }
         int frameNumber;
@@ -82,9 +83,10 @@ namespace MouseFeat
         {
             double now=clock.Elapsed.TotalSeconds, elapsed=now-last;
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
-            if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline &&
+            bool cat3D=Cat3DAllowed && opt.Cat3D;
+            if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline && cat3D==lastCat3D &&
                 (Frozen || elapsed<(moving ? .004 : .030))) return;
-            redraw=false; lastSize=opt.Size; lastOutline=opt.Outline;
+            redraw=false; lastSize=opt.Size; lastOutline=opt.Outline; lastCat3D=cat3D;
             last=now;
             double time=now-begin;
             if(nativeView!=null){
@@ -97,7 +99,7 @@ namespace MouseFeat
                     Distance=demo==0?opt.Distance:opt.SceneDistance,Response=demo==0?opt.Response:opt.SceneResponse,
                     Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:0,
                     Outline=opt.Outline?1:0,Gestures=opt.Gestures?1:0,
-                    Clicks=clicked,Wheel=wheel,
+                    Clicks=clicked,Wheel=wheel,Cat3D=cat3D?1:0,
                     Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
                 };
                 clicked=wheel=0;
@@ -155,12 +157,13 @@ namespace MouseFeat
             }
             return p;
         }
-        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0)
+        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0,bool cat3D=false)
         {
             if(mode!=0 || Vector(value)){
                 using(var view=new NativePreview(value,mode)){
                     var still=new WriteableBitmap(186,126,192,192,PixelFormats.Pbgra32,null);
-                    view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,Time=.25,Delta=.016});
+                    view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,
+                        Time=.25,Delta=.016,Cat3D=mode==1 && cat3D?1:0});
                     still.Freeze();
                     return still;
                 }

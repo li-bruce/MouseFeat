@@ -59,6 +59,26 @@ namespace MouseFeat
             }
             Console.WriteLine("PASS 270 shared renderer frames, hover, return, gestures and distinct visible output");
         }
+        static void CompareCatViews(Pet cat)
+        {
+            // Same clock and action in fresh previews: animation alone cannot make the images differ.
+            var canvas=new WriteableBitmap(964,586,192,192,PixelFormats.Pbgra32,null);
+            var flat=new int[canvas.PixelWidth*canvas.PixelHeight];
+            var model=new int[flat.Length];
+            for(int mode=0;mode<=1;mode++){
+                for(int view=0;view<=1;view++)using(var preview=new NativePreview(cat,mode)){
+                    preview.Draw(canvas,new NativePreview.Frame{Action=2,Size=100,Time=.24,Delta=.016,
+                        Distance=15,Response=18,Outline=1,Sleep=12,Cat3D=view});
+                    canvas.CopyPixels(view==0?flat:model,canvas.PixelWidth*4,0);
+                }
+                int changed=0, visible=0;
+                for(int i=0;i<flat.Length;i++){
+                    if(flat[i]!=model[i])changed++;
+                    if(model[i]!=0)visible++;
+                }
+                Checks.Require(changed>500 && visible>500,"3D cat must change the rendered image in mode "+mode);
+            }
+        }
         public static void Run(bool render)
         {
             string env=Environment.GetEnvironmentVariable("MOUSEFEAT_DATA");
@@ -68,6 +88,7 @@ namespace MouseFeat
             {
                 var pets=Program.Originals();
                 PreviewTrace(pets[0]);
+                CompareCatViews(pets[0]);
                 Checks.Require(pets.Length==4 && pets[3].Name=="蓝羽","built-ins");
                 var folder=Import.Load(Path.GetFullPath("examples/蓝羽"));
                 folder.Name="测试鸟";
@@ -117,6 +138,32 @@ namespace MouseFeat
                     var actions=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
                     Checks.Require(cards.Children.Count==6 && actions.Children.Count==8,"control counts");
                     if(render){studio.TestFrame(); Capture(studio,"studio");}
+                    var views=studio.Get<Border>("CatViews");
+                    var flat=studio.Get<RadioButton>("View25D");
+                    var model=studio.Get<RadioButton>("View3D");
+                    Checks.Require(views.Visibility==Visibility.Visible && flat.IsChecked==true,"2.5D by default");
+                    model.IsChecked=true;
+                    studio.TestFrame();
+                    Checks.Require(flat.IsChecked==false && !Packs.LoadOptions().Cat3D,"preview leaves desktop unchanged");
+                    if(render)Capture(studio,"studio-3d");
+                    for(int i=1;i<8;i++){
+                        Click((Button)actions.Children[i]);
+                        studio.TestFrame();
+                        if(render && i==2)Capture(studio,"studio-3d-run");
+                    }
+                    studio.Apply();
+                    Checks.Require(Packs.LoadOptions().Cat3D,"apply 3D cat");
+                    using(var reopened=new Studio(pets,new Pet[0],Packs.LoadOptions(),(p,o)=>{},()=>{})){
+                        reopened.TestFrame();
+                        Checks.Require(reopened.Get<RadioButton>("View3D").IsChecked==true,"restore 3D cat");
+                    }
+                    Click((Button)cards.Children[1]);
+                    Checks.Require(views.Visibility==Visibility.Collapsed,"fox stays 2.5D");
+                    Click((Button)cards.Children[0]);
+                    Checks.Require(model.IsChecked==true,"restore active cat after browsing");
+                    flat.IsChecked=true;
+                    studio.Apply();
+                    Checks.Require(!Packs.LoadOptions().Cat3D,"switch back to 2.5D");
                     int notice=0;
                     studio.Notify=n=>notice=n;
                     Click(studio.Get<Button>("Interactions"));
@@ -133,6 +180,7 @@ namespace MouseFeat
                         Click((Button)cards.Children[index]);
                         Checks.Require(studio.Get<TextBlock>("PetName").Text==(index==4?"黑猫追激光":"鱼群追饵") &&
                             actions.Visibility==Visibility.Collapsed,"chase card preview");
+                        Checks.Require(views.Visibility==(index==4?Visibility.Visible:Visibility.Collapsed),"3D chase eligibility");
                         for(int n=0;n<8;n++)studio.TestFrame();
                         if(render) Capture(studio,"studio-"+scene);
                         Click(studio.Get<Button>("Replay"));
@@ -144,19 +192,23 @@ namespace MouseFeat
                         }
                     }
                     Click((Button)cards.Children[4]);
+                    model.IsChecked=true;
+                    studio.TestFrame();
+                    if(render) Capture(studio,"studio-3d-laser");
                     Click(studio.Get<Button>("SkinTab"));
                     studio.Get<ComboBox>("ScenePointer").SelectedIndex=2;
                     studio.Get<TextBox>("SceneName").Text="墨团追羽毛";
                     studio.TestFrame();
                     if(render)Capture(studio,"scene-editor");
                     Click(studio.Get<Button>("SaveScene"));
-                    Checks.Require(cards.Children.Count==1 && LocalScenes.All().Single().ScenePointer=="wand","saved chase card");
+                    var local=LocalScenes.All().Single();
+                    Checks.Require(cards.Children.Count==1 && local.ScenePointer=="wand" && local.Cat3D,"saved 3D chase card");
                     studio.Apply();
                     var saved=Packs.LoadOptions();
-                    Checks.Require(saved.Scene=="laser" && saved.SceneName=="墨团追羽毛" && saved.ScenePointer=="wand","apply custom chase");
+                    Checks.Require(saved.Scene=="laser" && saved.SceneName=="墨团追羽毛" && saved.ScenePointer=="wand" && saved.Cat3D,"apply custom chase");
                     using(var reopened=new Studio(pets,new Pet[0],saved,(p,o)=>{},()=>{})) {
                         reopened.TestFrame();
-                        Checks.Require(reopened.Get<WrapPanel>("Cards").Children.Count==7 &&
+                        Checks.Require(reopened.Get<WrapPanel>("Cards").Children.Count==7 && reopened.Get<RadioButton>("View3D").IsChecked==true &&
                             reopened.Get<TextBlock>("PetName").Text=="墨团追羽毛","restore local cards");
                     }
                     Click(studio.Get<Button>("All"));
@@ -171,9 +223,10 @@ namespace MouseFeat
                     economy.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                     Click(studio.Get<Button>("SkinTab"));
                     ((ComboBox)((DockPanel)studio.Get<StackPanel>("Parts").Children[0]).Children[1]).SelectedIndex=1;
+                    Checks.Require(views.Visibility==Visibility.Collapsed && flat.IsChecked==true,"edited skin returns to 2.5D");
                     if(render){studio.TestFrame(); Capture(studio,"editor");}
                     studio.Apply();
-                    Checks.Require(!Packs.LoadOptions().Economy,"economy saved");
+                    Checks.Require(!Packs.LoadOptions().Economy && !Packs.LoadOptions().Cat3D,"save 2.5D edited skin");
                     Checks.Require(active=="墨团 2" && Packs.Custom()[0].Ears=="round","save edited pet");
                     studio.Open(Path.Combine(kit,"蓝羽.zip"));
                     for(int i=0;i<8;i++)

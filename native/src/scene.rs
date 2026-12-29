@@ -52,9 +52,18 @@ pub(crate) fn safe(s: &str) -> bool {
 enum Appearance {
     Shoal,
     Vector(Box<Art>),
+    Model(Box<crate::volume::Volume>),
     Frames(Media),
 }
 impl Appearance {
+    fn selected(base: &Path, opt: &Options) -> Self {
+        if opt.cat_3d && opt.selected == "墨团" {
+            Self::Model(Box::default())
+        } else {
+            Self::load(base, &opt.selected)
+                .unwrap_or_else(|| Self::from_pet(CAT, "墨团").expect("embedded cat"))
+        }
+    }
     fn from_pet(bytes: &[u8], name: &str) -> Option<Self> {
         let mut pet: Pet =
             serde_json::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes)).ok()?;
@@ -544,8 +553,7 @@ impl Scene {
         // A saved chase starts directly in its own skin. Defer decoding a
         // potentially large imported pet until the user returns to it.
         let skin = if c.mode == Mode::Off {
-            Appearance::load(base, &opt.selected)
-                .unwrap_or_else(|| Appearance::from_pet(CAT, "墨团").expect("embedded cat"))
+            Appearance::selected(base, &opt)
         } else {
             Appearance::Shoal // Allocation-free until control selects the scene below.
         };
@@ -572,10 +580,10 @@ impl Scene {
                 || matches!(self.play.mode, Mode::Laser | Mode::Fish)
             {
                 self.skin = match c.mode {
+                    Mode::Laser if self.opt.cat_3d => Appearance::Model(Box::default()),
                     Mode::Laser => Appearance::from_pet(CAT, "墨团").unwrap(),
                     Mode::Fish => Appearance::Shoal,
-                    _ => Appearance::load(&data_root(), &self.opt.selected)
-                        .unwrap_or_else(|| Appearance::from_pet(CAT, "墨团").unwrap()),
+                    _ => Appearance::selected(&data_root(), &self.opt),
                 };
             }
             self.play = Interaction {
@@ -794,7 +802,7 @@ impl Scene {
         // and for a 90px diagonal sheet with an off-centre anchor.
         let reach = match self.skin {
             Appearance::Shoal => 112.,
-            Appearance::Vector(_) => 108.,
+            Appearance::Model(_) | Appearance::Vector(_) => 108.,
             Appearance::Frames(_) => 130.,
         };
         2 * ((scale * reach).ceil() as i32 + 2).min(1024)
@@ -823,6 +831,7 @@ impl Scene {
         s.data_mut().fill(0);
         let (x, y) = ((p.x - left as f64) as f32, (p.y - top as f64) as f32);
         match &mut self.skin {
+            Appearance::Model(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Frames(v) => v.draw(s, p, x, y),
             Appearance::Shoal => self.play.display.fish(s, f, p, left, top, dt),
@@ -1308,6 +1317,46 @@ mod tests {
         assert_eq!(scene.pose(f, 1. / 60.).cue, None);
     }
 
+    #[test]
+    fn cat_3d_persists_and_uses_the_same_motion_on_every_frame() {
+        let opts: Options = serde_json::from_str(r#"{"Selected":"墨团","Cat3D":true}"#).unwrap();
+        let mut c = Controls::default();
+        let mut solid = Scene::restore(Path::new("."), opts, &mut c, false);
+        let mut flat = Scene::restore(Path::new("."), Options::default(), &mut c, false);
+        assert!(matches!(solid.skin, Appearance::Model(_)));
+        let mut f = Input {
+            dpi: 1.,
+            x: 350,
+            y: 400,
+            bounds: Bounds {
+                right: 1600.,
+                bottom: 900.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for i in 0..300 {
+            f.x = if (25..130).contains(&i) { 1230 } else { 350 };
+            c.parked = (90..145).contains(&i);
+            for scene in [&mut flat, &mut solid] {
+                scene.control(&mut c, true);
+            }
+            let p = flat.pose(f, 1. / 60.);
+            let q = solid.pose(f, 1. / 60.);
+            assert_eq!(
+                (p.x, p.y, p.face, p.step, p.squash),
+                (q.x, q.y, q.face, q.step, q.squash)
+            );
+        }
+        for mode in [Mode::Laser, Mode::Fish, Mode::Off] {
+            c.switch(mode);
+            solid.control(&mut c, false);
+            assert_eq!(
+                matches!(solid.skin, Appearance::Model(_)),
+                mode != Mode::Fish
+            );
+        }
+    }
     fn private_bytes() -> usize {
         use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
         unsafe {
@@ -1332,15 +1381,26 @@ mod tests {
     fn repeated_switch_sleep_wake() {
         let mut samples = Vec::with_capacity(25);
         for batch in 0..25 {
-            for name in ["墨团", "枫糖", "雪绒", "蓝羽"] {
+            for (name, cat_3d) in [
+                ("墨团", false),
+                ("墨团", true),
+                ("枫糖", false),
+                ("雪绒", false),
+                ("蓝羽", false),
+            ] {
                 let mut scene = Scene {
                     opt: Options {
                         sleep: 3,
+                        cat_3d,
                         ..Default::default()
                     },
                     play: Interaction::default(),
                     motion: Motion::new(),
-                    skin: Appearance::load(Path::new("."), name).unwrap(),
+                    skin: if cat_3d {
+                        Appearance::Model(Box::default())
+                    } else {
+                        Appearance::load(Path::new("."), name).unwrap()
+                    },
                     guard: Guard {
                         alpha: 1.,
                         prev: None,
@@ -1389,7 +1449,7 @@ mod tests {
             }
         }
         println!(
-            "42000 frames / 100 cycles. Post-warmup private KiB: first {}, peak {}, last {}",
+            "52500 frames / 125 cycles. Post-warmup private KiB: first {}, peak {}, last {}",
             samples[0] / 1024,
             samples.iter().max().unwrap() / 1024,
             samples.last().unwrap() / 1024

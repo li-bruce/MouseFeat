@@ -40,6 +40,8 @@ pub struct Bounds {
 #[serde(default, rename_all = "PascalCase")]
 pub struct Options {
     pub selected: String,
+    #[serde(rename = "Cat3D")]
+    pub cat_3d: bool,
     pub scene: String,
     // Studio owns the display name. Runtime behavior depends only on scene.
     #[allow(dead_code)]
@@ -59,6 +61,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             selected: "墨团".into(),
+            cat_3d: false,
             scene: String::new(),
             scene_name: String::new(),
             scene_pointer: String::new(),

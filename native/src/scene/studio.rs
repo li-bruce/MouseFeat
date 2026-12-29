@@ -21,12 +21,14 @@ pub struct Frame {
     wheel: i32,
     down: i32,
     prop: i32,
+    cat_3d: i32,
 }
 
 pub struct Preview {
     scene: Scene,
     live: bool,
     transition: Handoff,
+    flat: Option<Appearance>,
 }
 
 // Only for taking over from the automatic preview. Decay the initial offset
@@ -111,6 +113,7 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         scene,
         live: false,
         transition: Handoff::default(),
+        flat: None,
     }))
 }
 
@@ -180,6 +183,17 @@ impl Preview {
         let live = args.live != 0;
         let demo = scene.play.mode != Mode::Off;
         let fish = scene.play.mode == Mode::Fish;
+        let model = args.cat_3d != 0 && !fish;
+        if model && self.flat.is_none() {
+            self.flat = Some(std::mem::replace(
+                &mut scene.skin,
+                Appearance::Model(Box::default()),
+            ));
+        } else if !model {
+            if let Some(vector) = self.flat.take() {
+                scene.skin = vector;
+            }
+        }
         let size = args.size.clamp(60, 200);
         let opt = &mut scene.opt;
         opt.size = size;
@@ -327,7 +341,7 @@ impl Preview {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mf_preview_frame(
+pub unsafe extern "C" fn mf_preview_frame_v2(
     ptr: *mut Preview,
     pixels: *mut u8,
     w: i32,
