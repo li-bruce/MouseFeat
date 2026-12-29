@@ -44,6 +44,8 @@ main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:25px;
 .actions button{padding:8px 3px}
 .chaseToggle{display:flex;align-items:center;gap:7px;cursor:pointer;color:var(--teal);white-space:nowrap}
 .chaseToggle input{width:17px;height:17px;margin:0;accent-color:var(--green)}
+.extras{display:flex;gap:14px;justify-content:center}
+.extraHint{color:var(--teal);margin:0 0 12px;font-size:13px}
 .stage{position:relative;background:radial-gradient(#85b6a349 1.25px,transparent 1.4px) center/22px 22px,var(--mint);border-radius:20px;height:288px;overflow:hidden;display:grid;place-items:center}
 .stageTitle,.guideToggle,.stageHint,.index{position:absolute}
 .stageTitle{left:20px;top:15px}
@@ -126,6 +128,10 @@ footer{padding:20px 0 40px}
 footer ol{padding-left:20px;margin:12px 0 0;color:var(--dim)}
 footer li{padding:3px 0}
 @media (max-width:1020px){
+.nav{flex-wrap:wrap;gap:10px}
+.nav>.row{flex:1;gap:8px;justify-content:flex-end}
+.nav button{padding:7px 10px}
+.extras{gap:8px}
 .container{width:calc(100% - 32px)}
 main{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}
 .editor{padding:17px}
@@ -155,8 +161,9 @@ h1{padding-left:10px}
 .editor{gap:12px}
 #prompt{min-height:217px}
 }
-@media(max-width:510px){
+@media(max-width:550px){
 .nav>.row{flex-basis:100%;flex-wrap:wrap}
+.extras{width:100%;gap:16px;justify-content:flex-start}
 .chaseToggle{font-size:13px}
 .nav .row:last-child:not(.brand .row){justify-content:stretch}
 .nav>.row button{flex:1}
@@ -204,11 +211,18 @@ td code{overflow-wrap:anywhere}
 <div class="container">
 <header class="nav">
   <div class="brand"><div class="row"><svg aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="13" fill="#175f52"/><g fill="#fffef3"><ellipse cx="10.5" cy="17.6" rx="2.7" ry="3.6"/><ellipse cx="16.7" cy="12.4" rx="2.7" ry="3.6"/><ellipse cx="23.8" cy="12.4" rx="2.7" ry="3.6"/><ellipse cx="29.8" cy="17.6" rx="2.7" ry="3.6"/><path d="M12 26Q20 11 28 26Q31 33 20 30Q9 33 12 26"/></g></svg><strong>MouseFeat</strong></div><h1>动画制作指南</h1></div>
-  <div class="row"><label class="chaseToggle" title="在示例和模板中加入追赶、提速和传送"><input type="checkbox" id="chaseExtras" autocomplete="off" aria-controls="actions timings">追赶扩展</label><button id="sample">下载可用示例</button><button class="btn-primary" id="kit"><svg><use href="#down"/></svg>导出制作模板</button></div>
+  <div class="row">
+    <div class="extras">
+      <label class="chaseToggle" title="在示例和模板中加入追赶、提速和传送"><input type="checkbox" id="chaseExtras" autocomplete="off" aria-controls="actions timings">追赶扩展</label>
+      <label class="chaseToggle" title="加入张望、伸懒腰、洗脸和扑玩"><input type="checkbox" id="freeExtras" autocomplete="off" aria-controls="actions timings">自由动作</label>
+    </div>
+    <button id="sample">下载可用示例</button><button class="btn-primary" id="kit"><svg><use href="#down"/></svg>导出制作模板</button>
+  </div>
 </header>
 <main>
   <section class="preview" aria-label="动作预览">
     <div class="actions" id="actions" aria-label="鼠标动作"></div>
+    <p class="extraHint" id="freeHint" hidden>自由动作可单独制作。导入后在工坊调整等待时间、间隔和动作权重。</p>
     <div class="stage">
       <svg class="spark" viewBox="0 0 44 50"><use href="#spark"/></svg><svg class="spark right" viewBox="0 0 44 50"><use href="#spark"/></svg>
       <canvas id="display" width="512" height="512" aria-label="动作姿态示意"></canvas>
@@ -278,6 +292,7 @@ td code{overflow-wrap:anywhere}
     <li>试用现成动画时，点「下载可用示例」，直接把 ZIP 拖进 MouseFeat。示例按当前运动方式和动画帧规划生成。</li>
     <li>自己绘制时，点「导出制作模板」并解压。先画 <code>idle</code>，接着做 <code>walk</code>、<code>click</code>。只有 <code>idle</code> 必需，缺少冲刺或拖动会优先沿用移动。</li>
     <li>勾选「追赶扩展」可增加 <code>chase</code>、<code>boost</code>、<code>portal</code>，任意一项均可省略。将示例导入工坊后，在「追赶规则」选「完整」。追赶时在同一空白处双击提速，默认四连击触发传送门。门环与缩放由程序绘制。</li>
+    <li>勾选「自由动作」可增加 <code>look</code>、<code>stretch</code>、<code>groom</code>、<code>play</code>。从待机姿态出发再回到待机，任意两段都能衔接。各段可独立提供。在工坊里可以配置随机抽取的频率。</li>
     <li>每格 128 × 128，中心锚点 (64, 64)，四周留 8 像素。使用洋葱皮叠看前后帧，检查尺寸、眼距和受力点。AI 出图后手动校正画布、透明背景和锚点。不要让软件自动裁边。</li>
     <li>将画好的单帧按清单放进 <code>project/idle/0001.png</code> 等位置，或将填好的横条存为 <code>project/idle.png</code>。同一动作只选一种来源，空白帧条和参考线请留在项目外。把 <code>project</code> 文件夹拖进工坊即可试播。</li>
     <li>素材 FPS 控制换画速度，屏幕刷新率决定每秒能显示多少次。移动的「基础」12 帧 / 16 FPS 和「标准」24 帧 / 32 FPS 都是 0.75 秒一轮。补画中间帧后再按比例提高 FPS。鼠标侧跳由桌宠程序控制。</li>
@@ -302,9 +317,13 @@ const catalogue=[
  ['sleep','睡眠','长时间静止',8,6,'保持闭眼和休息姿态，只画极轻的呼吸。不要将从站立到入睡的过程放进循环。'],
  ['chase','追赶','目标拉开距离',16,40,'视线锁住前方，保持推进循环。与移动和冲刺对齐发力点，留给程序随时转向。'],
  ['boost','提速','追赶时双击空白处',16,52,'加快推进节奏，保持追赶的首帧姿态和重心。只画角色，速度线由程序绘制。'],
- ['portal','传送','追赶时连续点击空白处',12,24,'先收拢再展开。建议总长 0.5 秒。只画原地姿态，不画门、位移或整体缩小。']
-].map(([key,title,trigger,n,fps,tip])=>({key,title,trigger,n,fps,tip,loop:!['click','roll','dizzy','portal'].includes(key)}));
-const baseCount=8;
+ ['portal','传送','追赶时连续点击空白处',12,24,'先收拢再展开。建议总长 0.5 秒。只画原地姿态，不画门、位移或整体缩小。'],
+ ['look','张望','自由动作',24,10,'先转动视线，再缓慢转头。两次观察之间停一拍，视线先于身体回正。'],
+ ['stretch','伸懒腰','自由动作',24,12,'缓慢伸展，在最高点稍作停留。体积与骨骼长度保持稳定，收回时先松开支撑。'],
+ ['groom','洗脸','自由动作',24,10,'停下来整理自己，做两个有节奏的轻拂动作。小鸟可以梳理羽翼，机器人可以擦亮面罩。'],
+ ['play','扑玩','自由动作',24,15,'先缩起蓄力，再轻扑、收回。重心落稳后才收起附肢，原地结束。']
+].map(([key,title,trigger,n,fps,tip],slot)=>({key,title,trigger,n,fps,tip,slot,loop:!['click','roll','dizzy','portal'].includes(key)}));
+const baseCount=8, freeStart=11;
 let actions=catalogue.slice(0,baseCount);
 const running=k=>['run','chase','boost'].includes(actions[k].key), moving=k=>k===1||running(k);
 const bodies={
@@ -320,9 +339,10 @@ const presets=[
  actions.map(a=>['walk','run'].includes(a.key)?[a.n*2,a.fps*2]:[a.n,a.fps]),
  actions.map(a=>[a.n*2,a.fps*2])
 ];
-// Keep the three optional tracks at their authored rates under all presets.
+// Preserve edits by slot even when one optional group is temporarily hidden.
 for(const preset of presets)for(const a of catalogue.slice(baseCount))preset.push([a.n,a.fps]);
-let timing=presets[2].map(a=>a.slice()),idx=1,pos=0,kind='cat',mode='frame',timer=0,toast=0;
+let plan=presets[2].map(a=>a.slice()),timing=actions.map(a=>plan[a.slot]);
+let idx=1,pos=0,kind='cat',mode='frame',timer=0,toast=0;
 const act=()=>actions[idx], count=()=>timing[idx][0], rate=()=>timing[idx][1], pet=()=>bodies[kind];
 const filePath=(k,i)=>actions[k].key+'/'+pad(i+1,4)+'.png';
 const presetName=()=> $('name').value.trim()||pet()[0];
@@ -350,13 +370,62 @@ function stepCat(t,run,near,fore){
  const base=run?(fore?79:40):(fore?75:44);
  return {x:base+(near?0:4)+stride*shift,y:(near?100:97)-lift,lift,phase};
 }
+// Unit-time curves keep the same gestures when the artist changes frame count.
+// Each pose starts at idle, finishes at idle and is safe to combine in any order.
+function ramp(t,start,end){
+ const u=Math.min(1,Math.max(0,(t-start)/(end-start)));
+ return u*u*(3-2*u);
+}
+function freePose(key,t){
+ const hold=(a,b,c,d)=>ramp(t,a,b)*(1-ramp(t,c,d));
+ const look=key==='look', groom=key==='groom', play=key==='play';
+ const turn=look?hold(.03,.24,.34,.50)-hold(.45,.64,.76,.95):0;
+ const gaze=look?hold(0,.12,.30,.43)-hold(.39,.55,.74,.88):0;
+ const bow=key==='stretch'?hold(.04,.43,.62,.95):0;
+ const lift=groom?hold(.06,.28,.75,.96):0;
+ const wash=groom?hold(.21,.36,.40,.51)+.90*hold(.48,.62,.67,.79):0;
+ const coil=play?hold(.01,.18,.22,.37)+.53*hold(.49,.61,.64,.84):0;
+ const spring=play?hold(.24,.40,.42,.59):0;
+ const reach=play?hold(.27,.43,.50,.74):0;
+ return {turn,gaze,bow,lift,wash,coil,spring,reach};
+}
+
+// The slot is shared across species. The silhouette and movement are not.
+const freeHints={
+ cat:['耳根先转，视线从左上扫向右侧，四爪着地，尾尖延迟摆回','前爪向前滑，胸口压低，后胯抬高，尾尖轻勾','抬近侧前爪，闭眼从耳边沿脸颊轻擦两次，另一只前爪落地支撑','后腿先压低再蹬伸，前爪向右上方拍出，落地屈肘缓冲'],
+ bird:['头部偏转，视线回正后再收翼','展示翼尖，展开羽片，翼根固定','低头转向肩侧，近翼向喙下梳理两遍','收翼蓄力，上跃拍翅，伸喙轻啄再落回'],
+ fish:['转动鱼眼，尾鳍随视线轻摆','伸开尾鳍与胸鳍，舒展鱼身','胸鳍轻刷鳃边两次，尾端慢摆','摆尾蓄力，向上探出鱼嘴，悬停回落'],
+ jelly:['目光横移，伞缘随之缓慢倾斜','轻提伞盖，将触手拉长再收回','伞盖内收，触手向中间两次聚拢','伞盖先蓄力再脉动上浮，触手随后飘起'],
+ bot:['眼灯平移，天线朝相同方向倾斜','升起机身，伸出机械臂，轮胎仍然着地','抬起机械臂，在面罩上轻擦两次','底盘蓄力，机械臂向前弹出，天线回摆']
+};
+const freeStages={
+ look:['察觉','抬眼','注视','转头','换边','细看','回望','收势'],
+ stretch:['准备','前伸','舒展','伸至极点','停驻','放松','回收','复位'],
+ groom:['准备','抬起','轻拂','回收','再抬起','轻拂','放下','复位'],
+ play:['准备','蓄力','发力','腾起','前探','缓冲','落稳','复位']
+};
 function describe(k,i){
  const a=actions[k],[n]=timing[k], t=i/n, u=n===1?0:i/(n-1);
  const [, , center,support,hand,lag,curl]=pet(), phase=(a.key==='portal'?u:t)*TAU;
  const pick=arr=>arr[Math.min(arr.length-1,Math.floor(t*arr.length))];
  const pulse=.5-.5*Math.cos(phase);
  let name='',text='', y=0, tilt=0, hit=0, stretch=0,roll=0,tuck=0;
- if(a.key==='portal'){
+ const free=a.slot>=freeStart?freePose(a.key,t):null;
+ if(free){
+   const {turn,bow,lift,wash,coil,spring,reach}=free;
+   name=pick(freeStages[a.key]);
+   const ratio={look:Math.abs(turn),stretch:bow,groom:wash,play:reach}[a.key];
+   const label={look:'偏转',stretch:'舒展',groom:'轻拂',play:'前探'}[a.key];
+   const side=a.key==='look'&&turn!==0?(turn>0?'向左':'向右'):'';
+   text=freeHints[kind][a.slot-freeStart]+'。'+side+label+'幅度 '+round(ratio*100)+'%'+
+     (a.key==='groom'?'，抬起 '+round(lift*100)+'%':a.key==='play'?'，蓄力 '+round(coil*100)+'%，弹起 '+round(spring*100)+'%':'')+'。';
+   if(kind!=='cat'){
+     const fixed=kind==='bot';
+     tilt=fixed?0:turn*11+wash*10+coil*4-spring*12;
+     y=coil*4-spring*(fixed?5:8)-bow*(fixed?6:4)+lift*2;
+     hit=reach*9;
+   }
+ } else if(a.key==='portal'){
    tuck=pulse;
    name=u===0?'准备入门':u===1?'恢复平衡':u<.4?'收拢':u<.6?'蜷紧':'舒展';
    text=curl+'，收拢程度 '+round(tuck*100)+'%。保持锚点和角色尺寸，门环、缩放与换位交给程序。';
@@ -418,7 +487,7 @@ function describe(k,i){
    if(a.key==='boost')text+=' '+{cat:'后腿更快蹬伸，前爪轻落，尾巴放低。',bird:'加快下拍，收翼后迅速上提。',fish:'加密尾鳍摆动，鱼头保持稳定。',jelly:'伞盖更快收缩回弹，触手顺势后掠。',bot:'轮子加快转动，天线略向后弯。'}[kind]+' 不画速度线。';
  }
  if(n===1){name='单帧姿态';text+=' 只有一个姿态，画面不会连续变化。';}
- return {name,text,phase,y,tilt,hit,stretch,roll,pulse,tuck,run:running(k),move:moving(k),sleep:k===7,drag:k===4,dizzy:k===6};
+ return {name,text,phase,y,tilt,hit,stretch,roll,pulse,tuck,free,run:running(k),move:moving(k),sleep:k===7,drag:k===4,dizzy:k===6};
 }
 function guidelines(g,n,k=idx,first=pos){
  g.save();g.font='bold 10px Segoe UI, sans-serif';g.lineWidth=1;
@@ -444,6 +513,7 @@ function guidelines(g,n,k=idx,first=pos){
 // The 128 px drawing space is shared by the live timeline and exported samples.
 function draw(g,k,i){
  const p=describe(k,i),{phase:t,move,run,sleep,drag,hit,y,dizzy,tuck}=p;
+ const {turn=0,gaze=0,bow=0,lift=0,wash=0,coil=0,spring=0,reach:bat=0}=p.free||{};
  const boost=actions[k].key==='boost'?1:0;
  const c=Math.cos(t),s=Math.sin(t),dark='#243044',milk='#fff8e7',pink='#ff929f';
  const path=(d,fill,outline=dark,w=2.3)=>{
@@ -458,11 +528,12 @@ function draw(g,k,i){
  };
  const line=(d,color,w)=>path(d,null,color,w);
  const eye=(x,y,r=6,iris='#84e8c0')=>{
-   if(sleep){line('M'+(x-r)+' '+y+'q'+r+' 5 '+(2*r)+' 0',dark,2.5);return}
+   if(sleep||wash>.35){line('M'+(x-r)+' '+y+'q'+r+' 5 '+(2*r)+' 0',dark,2.5);return}
    if(dizzy){line('M'+(x-3)+' '+(y-3)+'l6 6m0 -6l-6 6',dark,2.5);return}
    oval(x,y,r,r*1.12,iris,dark,1.7);
-   oval(x+1,y,r*.64,r*.9,'#172339',null);
-   oval(x-1,y-r*.45,r*.26,r*.26,'#ffffff',null);
+   const px=x+1-r*gaze*.32,py=y-r*.14*(Math.abs(gaze)+bat);
+   oval(px,py,r*.64,r*.9,'#172339',null);
+   oval(px-2,py-r*.45,r*.26,r*.26,'#ffffff',null);
  };
  g.save();g.lineCap='round';g.lineJoin='round';
  g.translate(64,64);g.rotate((p.roll+p.tilt)*Math.PI/180);
@@ -473,13 +544,16 @@ function draw(g,k,i){
  if(kind==='cat'){
    const ink='#171724',fur='#30303e',shade='#20202d',rim='#fffef8';
    const tucked=sleep||k===5;
-   const bodyY=69+y+(sleep?10:0)+5*tuck;
+   // Lead with the chest. The pelvis counters a stretch and drives a pounce.
+   const bodyY=69+y+(sleep?10:0)+5*tuck+14*bow+6*coil-11*spring+2*lift;
    const bound=run?Math.cos(t):0;
-   const hipX=41-4*bound,hipY=move?69+Math.sin(2*t-.9)*(run?3:1.6):bodyY;
-   const shoulderX=73+2*bound,shoulderY=bodyY;
-   const arch=(hipY+shoulderY)/2-22+bound*4;
-   const facialY=move?55+(run?1.5:0)+(run?2.3:1.2)*Math.sin(t*2-.36):bodyY-14+(sleep?12:0);
-   const headX=move?(run?2:1)*Math.cos(t-.22):-5*tuck;
+   const hipX=41-4*bound-3*bow-3*coil,hipY=move?69+Math.sin(2*t-.9)*(run?3:1.6):bodyY-23*bow+3*coil+7*lift;
+   const shoulderX=73+2*bound-3*turn-3*coil+3*spring-4*lift,shoulderY=bodyY;
+   const arch=(hipY+shoulderY)/2-22+bound*4+4*coil;
+   const facialY=move?55+(run?1.5:0)+(run?2.3:1.2)*Math.sin(t*2-.36):
+     bodyY-14+(sleep?12:0)-6*Math.abs(turn)+5*bow+3*coil+3*wash;
+   const headX=move?(run?2:1)*Math.cos(t-.22):-5*tuck-7*turn-4*Math.abs(turn)-5*lift-2*coil+2*spring;
+   const nod=(-13*turn+8*bow+6*coil-6*spring-8*wash)*Math.PI/180;
    const coat=(top,bottom)=>{
      const gradient=g.createLinearGradient(0,top,0,bottom);
      gradient.addColorStop(0,'#474653');gradient.addColorStop(1,'#242431');return gradient;
@@ -488,8 +562,9 @@ function draw(g,k,i){
    const tuckTail=Math.max(0,-p.tilt)*.45+(run?2.5:0);
    const tailPhase=k===3||dizzy?TAU*i/Math.max(1,timing[k][0]-1):t;
    const tailLag=Math.sin(tailPhase-.58);
-   const tailTip=30+Math.sin(tailPhase-1.12)*(move?7:4)+y*.4+(run?11:0)+boost*9+tuck*58;
-   const tailX=33+tailLag*6+tuckTail-(run?3:0)+tuck*2;
+   const tailTip=30+Math.sin(tailPhase-1.12)*(move?7:4)+y*.4+(run?11:0)+boost*9+tuck*58
+     +6*turn-10*bow+14*lift+30*coil+6*bat;
+   const tailX=33+tailLag*6+tuckTail-(run?3:0)+tuck*2-6*turn+6*bow-7*bat;
    const tail=tucked?'M40 77C15 61 9 92 28 95Q35 98 48 94':
      `M${hipX} ${hipY+3} C${12+tuckTail} ${hipY-2+3*Math.sin(tailPhase)} ${13+tuckTail} ${tailTip+10+6*tailLag} ${tailX} ${tailTip}`;
    const trunk=`M${hipX-15} ${hipY}
@@ -499,9 +574,19 @@ function draw(g,k,i){
      S${hipX-15} ${hipY+17} ${hipX-15} ${hipY} Z`;
    function leg(near,fore){
      const paw=move?stepCat(t,run,near,fore):{x:(fore?75:44)+(near?0:5),y:near?100:97,lift:0,phase:0};
-     const batting=near&&fore&&(k===3||drag);
+     const batting=near&&fore&&(k===3||drag||bat>0);
      const amount=batting?Math.min(1,Math.max(0,reach/10)):0;
-     if(batting){paw.x+=reach+15*amount;paw.y-=amount*21}
+     if(batting){paw.x+=reach+15*amount+8*bat;paw.y-=amount*21+8*bat}
+     if(p.free){
+       if(fore){
+         paw.x+=(near?24:19)*bow-4*coil;
+         paw.y-=spring*(near?9:17);
+         if(near){paw.x-=14*lift;paw.y-=lift*16}
+       }else{
+         paw.x+=4*lift-2*bow-7*spring;
+         paw.y-=spring*(near?4:7);
+       }
+     }
      if(tucked){paw.x+=fore?-4:3;paw.y=95}
      if(tuck){paw.x+=(fore?-10:12)*tuck;paw.y-=tuck*8;}
      const x=paw.x,y=paw.y;
@@ -525,7 +610,7 @@ function draw(g,k,i){
    const head='M54 51Q50 43 53 28Q55 24 70 35Q82 31 94 36Q106 25 108 30Q111 43 108 52Q116 79 82 80Q48 79 54 51Z';
    function face(){
      g.translate(headX,facialY-55);
-     if(move){g.translate(82,55);g.rotate(Math.sin(t*2-.4)*.035);g.translate(-82,-55)}
+     if(move||p.free){g.translate(82,55);g.rotate(move?Math.sin(t*2-.4)*.035:nod);g.translate(-82,-55)}
    }
    // Lay down exterior strokes before filling the connected silhouette.
    // A single continuous coat keeps shoulder, flank and paws free of seams.
@@ -555,19 +640,45 @@ function draw(g,k,i){
    path(head,coat(30,81),ink,2.1);
    path('M57 32Q62 33 66 37Q60 39 57 44ZM105 33Q100 34 97 39Q102 41 105 46Z','#ef8e9b',null);
    line('M63 44Q69 39 79 39','#aaa9b3',1.6);
-   if(sleep||dizzy){
+   g.translate(-3*turn,0);
+   const blink=Math.max(ramp(lift,.25,.78),ramp(bow,.44,.84));
+   if(sleep||dizzy||blink>.92){
      for(const x of [73,96]){
-       if(sleep)line('M'+(x-6)+' 57q6 8 12 0','#bebdcb',2);
+       if(!dizzy)line('M'+(x-6)+' 57q6 8 12 0','#bebdcb',2);
        else line('M'+(x-4)+' 53l8 8m0 -8l-8 8','#eeecf1',2.1);
      }
    }else{
+     g.save();
+     if(blink){g.translate(0,57);g.scale(1,1-blink);g.translate(0,-57)}
      eye(73,56,8.7,'#c2eb83');eye(96,56,8,'#c2eb83');
      for(const x of [73,96])oval(x+2.5,59,.9,.9,'white',null);
+     g.restore();
    }
    oval(85,66,2.2,1.7,'#ef8e9b',null);
    line('M85 68Q82 72 80 68M85 68Q88 72 90 68','#c3b4bb',1.4);
    line('M66 65L49 62M66 68L49 71M101 65L115 63M101 68L115 72','#9796a4',1.35);
    g.restore();
+   // During a wash the wrist crosses the whiskers. Redraw just the forearm
+   // in front of the face, hinged to the same paw as the supporting silhouette.
+   if(lift>.01){
+     const joint=near[1],x=joint.x+11*lift-10*wash,y=joint.y-10*lift-19*wash;
+     const arm='M'+joint.x+' '+joint.y+' Q'+(joint.x-6)+' '+(joint.y-4*lift)+' '+x+' '+y;
+     g.save();
+     g.globalAlpha*=Math.min(1,lift*2);
+     line(arm,ink,13);line(arm,fur,9);oval(x,y,7,6,fur,ink,1.4);
+     for(const dx of [-2,2])line('M'+(x+dx)+' '+(y-5)+'l.5 2','#8d8b99',1);
+     g.restore();
+   }
+   if(bat>.08){
+     const {x,y}=near[1];
+     const swipe='M'+(shoulderX-4)+' '+(shoulderY+12)+
+       ' Q'+(shoulderX+8)+' '+(shoulderY+22)+' '+x+' '+y;
+     g.save();g.globalAlpha*=ramp(bat,.08,.68);
+     line(swipe,ink,13);line(swipe,fur,9);oval(x,y,7.4,6.8,fur,ink,1.6);
+     oval(x,y+1,3.6,2.4,pink,null);
+     for(let j=-1;j<=1;j++)oval(x+j*3.6,y-2.6+Math.abs(j),1.2,1.3,pink,null);
+     g.restore();
+   }
    if(tucked){
      const curl='M27 91Q50 108 76 93';
      line(curl,ink,13);line(curl,fur,9);line('M38 97Q51 102 64 97','#93929e',1.4);
@@ -581,25 +692,27 @@ function draw(g,k,i){
    path('M94 57Q108 60 '+(106+reach)+' 66L94 72Z','#ffa835',ink);
    eye(84,54,7,'#b2e7ff');
    g.save();g.translate(56,65);
-   g.rotate(move?-(run?48:38)*c*Math.PI/180:-.13+.09*s-.52*tuck);
+   g.rotate(move?-(run?48:38)*c*Math.PI/180:-.13+.09*s-.52*tuck+.95*bow+.75*wash+.74*spring-.52*coil);
    path('M0 0Q-6 -10 -33 -8Q-32 0 -26 5Q-30 17 -21 14Q-19 22 -9 15Q-2 11 0 0Z','#2488d3',ink);
    line('M-26 -3Q-18 -5 -12 -2','#8cd6ff',2.4);g.restore();
  } else if(kind==='fish'){
    g.translate(0,y);
-   const off=move?-c*(run?16:11):lag*4;
+   const off=move?-c*(run?16:11):lag*4+turn*11+coil*8-spring*15;
    g.save();g.translate(44,64);g.rotate(-tuck*.75);g.translate(-44,-64);
-   path('M44 64L19 '+(44+off)+'Q13 '+(64+off)+' 19 '+(84+off)+'Z','#ed6e4b','#863b29');
+   path('M44 64L19 '+(44+off-bow*10)+'Q13 '+(64+off)+' 19 '+(84+off+bow*10)+'Z','#ed6e4b','#863b29');
    g.restore();
    path('M50 49Q58 20 82 42ZM57 82Q63 108 82 86Z','#ed6e4b','#863b29');
    oval(70,64,34,25,'#ff9c53','#863b29');oval(74,75,25,10,milk,null);
+   g.save();g.translate(63,62);g.rotate(-1.8*wash-.45*bow);g.translate(-63,-62);
    path('M63 62Q41 '+(60-off*.4)+' 49 74Q57 76 63 62Z','#e86c48','#863b29',1.6);
+   g.restore();
    for(let j=0;j<3;j++)oval(52+j*8,55-j*2,2.3,2.3,'#ffe393',null);
    eye(86,59,7,'#aff5d7');oval(102+reach*.85,67,3.8,2.3,'#f36143','#863b29',1.6);
  } else if(kind==='jelly'){
-   const strength=move?p.pulse:tuck;
+   const strength=move?p.pulse:tuck+.88*wash+coil-.45*spring;
    for(let j=0;j<3;j++){
-     const xx=44+j*19+(1-j)*tuck*12,ww=Math.sin(t-.55*j)*(move?9:4);
-     const d='M'+xx+' 69q'+ww+' 11 '+(ww-5)+' 19t'+(ww+(j===2?reach:0))+' '+(10+j%2*6);
+     const xx=44+j*19+(1-j)*(tuck+wash)*12,ww=Math.sin(t-.55*j)*(move?9:4);
+     const d='M'+xx+' '+(69+(p.free?y:0))+'q'+ww+' 11 '+(ww-5)+' 19t'+(ww+(j===2?reach:0))+' '+(10+j%2*6+bow*12-wash*7);
      line(d,'#23786f',10);line(d,'#5ad7bd',6.5);
    }
    g.save();g.translate(64,64+y);g.scale(1-strength*(run?.24:.16),1+strength*.08);g.translate(-64,-64);
@@ -613,13 +726,14 @@ function draw(g,k,i){
      g.save();g.translate(x,93);g.rotate(move?t:0);line('M0 0L5 -3',dark,2.6);g.restore();
    }
    g.translate(0,y);
-   const tipX=64+lag*6-boost*7-tuck*13,tipY=24+9*tuck;
+   const tipX=64+lag*6-boost*7-tuck*13-turn*15-bat*9,tipY=24+9*tuck;
    line('M63 43L'+tipX+' '+tipY,dark,4);oval(tipX,tipY,6,6,'#ffc13c');
    path('M34 74Q21 36 48 34L82 34Q111 34 100 75Q99 90 68 90Q36 90 34 74Z','#fff8e4');
    path('M48 62Q43 43 60 43L87 43Q99 43 96 62Q94 72 77 72L60 72Q48 72 48 62Z','#255054');
    if(sleep||dizzy)line('M59 58h9M79 58h9','#70e8c0',3);
-   else{oval(63,57,4,7,'#70e8c0',null);oval(84,57,4,7,'#70e8c0',null)}
-   line('M81 79L'+(96+reach)+' 78',dark,8);oval(96+reach,78,5.5,5.5,'#ffc13c');
+   else{oval(63-6*gaze,57,4,7,'#70e8c0',null);oval(84-6*gaze,57,4,7,'#70e8c0',null)}
+   const toolX=96+reach+13*bow-27*wash,toolY=78-15*lift-10*wash-8*bow;
+   line('M81 79L'+toolX+' '+toolY,dark,8);oval(toolX,toolY,5.5,5.5,'#ffc13c');
  }
  g.restore();
 }
@@ -752,7 +866,7 @@ function syncTiming(){
    line.querySelectorAll('input').forEach((field,j)=>field.value=timing[k][j]);
    line.querySelector('output').textContent=(timing[k][0]/timing[k][1]).toFixed(2)+' s';
  });
- all('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(actions.every((_,k)=>timing[k].every((v,j)=>v===presets[Number(b.dataset.preset)][k][j])))));
+ all('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(actions.every((a,k)=>timing[k].every((v,j)=>v===presets[Number(b.dataset.preset)][a.slot][j])))));
 }
 function buildActions(){
 $('actions').replaceChildren();
@@ -772,12 +886,16 @@ actions.forEach((a,k)=>{
  $('timings').append(row);
 });
 }
-$('chaseExtras').onchange=()=>{
- const expanded=$('chaseExtras').checked;
- actions=expanded?catalogue:catalogue.slice(0,baseCount);
- buildActions();syncTiming();choose(expanded?baseCount:idx<baseCount?idx:1);
- notice(expanded?'已加入追赶、提速和传送。可按需绘制并导出。':'已恢复 8 组基础动作。');
-};
+function toggleGroup(e){
+ const chase=$('chaseExtras').checked, free=$('freeExtras').checked;
+ const focus=e.target.checked?catalogue[e.target.id==='freeExtras'?freeStart:baseCount]:act();
+ actions=catalogue.filter(a=>a.slot<baseCount||(a.slot<freeStart?chase:free));
+ timing=actions.map(a=>plan[a.slot]);
+ $('freeHint').hidden=!free;
+ buildActions();syncTiming();choose(actions.includes(focus)?actions.indexOf(focus):1);
+ notice('已选 '+actions.length+' 组动作，示例和模板会按当前选择导出。');
+}
+$('chaseExtras').onchange=$('freeExtras').onchange=toggleGroup;
 $('track').oninput=e=>seek(Number(e.target.value)-1);
 $('lines').onchange=syncFrame;
 $('ghost').onchange=syncFrame;
@@ -798,7 +916,8 @@ all('[data-mode]').forEach(b=>b.onclick=()=>{
  syncPrompt();$('prompt').scrollTop=0;
 });
 all('[data-preset]').forEach(b=>b.onclick=()=>{
- timing=presets[Number(b.dataset.preset)].map(v=>v.slice());
+ plan=presets[Number(b.dataset.preset)].map(v=>v.slice());
+ timing=actions.map(a=>plan[a.slot]);
  syncTiming();choose(idx);
 });
 $('copy').onclick=async()=>{

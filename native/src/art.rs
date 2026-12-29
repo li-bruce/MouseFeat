@@ -434,6 +434,7 @@ impl Art {
             }
             g.paint(dst, t, p, c, false, &mut paths);
             draw_head(dst, false);
+            g.wash_paw(dst, t, p, c);
             self.cat_paths = paths;
         } else {
             self.draw_other(dst, p, t, run, outline, draw_head);

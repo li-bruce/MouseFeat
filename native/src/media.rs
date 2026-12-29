@@ -1,7 +1,7 @@
 //! Bounded, in-memory import of the Studio v1 PNG and action ZIP formats.
 //! Only the active pet's trimmed, premultiplied frames survive loading.
-use crate::chase::STATES as ACTIONS;
 use crate::model::Pose;
+use crate::model::STATES as ACTIONS;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
@@ -229,7 +229,7 @@ fn directory_entries(bytes: &[u8]) -> Result<usize, String> {
     let count = u16::from_le_bytes([end[10], end[11]]) as usize;
     // One strip per state, pet.json, and an optional directory entry.
     if count > ACTIONS.len() + 2 || end[8..10] != end[10..12] {
-        return Err("动画包需要单卷 ZIP，最多 13 个条目".into());
+        return Err("动画包需要单卷 ZIP，最多 17 个条目".into());
     }
     Ok(count)
 }
@@ -446,6 +446,9 @@ impl Media {
     pub fn rate(&self) -> u32 {
         self.track().fps
     }
+    pub fn playing_free_clip(&self) -> bool {
+        self.current > PORTAL
+    }
     pub fn duration(&self, key: &str) -> Option<f64> {
         let index = ACTIONS.iter().position(|k| *k == key)?;
         self.tracks[index]
@@ -467,7 +470,15 @@ impl Media {
         } else {
             IDLE
         };
-        if p.state == "portal" && self.tracks[PORTAL].is_some() {
+        if let Some(index) = crate::leisure::slot(p.state) {
+            // A free clip owns its clock, so scrubbing or skipping a frame
+            // never restarts the action or picks up a prior click.
+            next = if self.tracks[index].is_some() {
+                index
+            } else {
+                IDLE
+            };
+        } else if p.state == "portal" && self.tracks[PORTAL].is_some() {
             // The frozen entry pose can still carry the click that opened the gate.
             next = PORTAL;
         } else if let Some(key) = p.cue {
@@ -523,7 +534,9 @@ impl Media {
         }
         let clip = self.track();
         let index = ((p.time - self.start).max(0.0) * clip.fps as f64 + 1e-7) as usize;
-        if self.current == PORTAL {
+        if self.current > PORTAL {
+            ((p.free_phase * clip.frames.len() as f64 + 1e-7) as usize).min(clip.frames.len() - 1)
+        } else if self.current == PORTAL {
             // A short one-shot must not loop back to its entry pose at the exit.
             index.min(clip.frames.len() - 1)
         } else {
@@ -585,7 +598,7 @@ mod tests {
     #[test]
     fn offline_creator_chase_extensions_decode() {
         let pet = Media::clips(include_bytes!("../../examples/cat-chase.zip")).unwrap();
-        assert!(pet.tracks.iter().all(Option::is_some));
+        assert!(pet.tracks[..=PORTAL].iter().all(Option::is_some));
         for (action, frames, rate) in [(CHASE, 16, 40), (BOOST, 16, 52), (PORTAL, 12, 24)] {
             let track = pet.tracks[action].as_ref().unwrap();
             assert_eq!((track.frames.len(), track.fps), (frames, rate));

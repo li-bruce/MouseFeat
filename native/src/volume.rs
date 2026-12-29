@@ -381,12 +381,14 @@ impl Volume {
             - (legs - 1.) * 12.8 * (1. - rest);
         let head = Y * (y - 4. + 0.48 * (t * 3.).sin() * (1. - run))
             + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank);
-        let shoulder = Y * (y + 2. + run * 1.1 * a.sin()) - f * 8. - right * (2.6 * cycle.bank);
-        let length = 13. + run * 5.5 + stride * 4.9;
+        let shoulder = Y * (y + 2. + run * 1.1 * a.sin() + 1.45 * p.stretch)
+            - f * 8.
+            - right * (2.6 * cycle.bank);
+        let length = 13. + run * 5.5 + stride * 4.9 + 6. * p.stretch;
         let hips = (shoulder - f * (length * body) - hind * 4.
             + right * (2. * run * (a - 0.67).sin() + 3.7 * cycle.bank)
-            - Y * (2.3 + 2.1 * run * (a - 0.65).sin()))
-        .mix(shoulder - f * 5. - right * 8., (rest + tuck * 0.65).min(1.));
+            - Y * (2.3 + 2.1 * run * (a - 0.65).sin() + 10. * p.stretch))
+            .mix(shoulder - f * 5. - right * 8., (rest + tuck * 0.65).min(1.));
         // Hip -> shoulder -> head. The front legs move with the shoulder,
         // while the rear legs and tail remain attached to the hip.
         let (head, shoulder) = if arch == 0. {
@@ -434,6 +436,16 @@ impl Volume {
                         + ground * step.reach
                         + Y * (20.5 - (7.6 + 3.4 * cycle.gallop) * step.lift - 3. * step.fold);
                 let mut foot = stance.mix(track, run);
+                if !rear {
+                    foot = foot + f * (16. * p.stretch) - Y * (3.8 * p.stretch);
+                    if s * f.0 <= 0. && p.wash > 0. {
+                        // Roll the near paw against the muzzle, allowing the
+                        // depth buffer to uncover the cheek as it drops.
+                        let cheek =
+                            head + V::heading(p.face as f32) * 14. + right * (s * 8.) - Y * 2.;
+                        foot = foot.mix(cheek, p.wash);
+                    }
+                }
                 let reach = if !rear && (s > 0.) == (p.paw >= 0) {
                     p.hit as f32
                 } else {

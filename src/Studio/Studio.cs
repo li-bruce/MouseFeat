@@ -47,9 +47,13 @@ namespace MouseFeat
         internal Action<int> Notify;
         internal bool InSettings {get;private set;}
         internal Interaction Settings {get;private set;}
-        internal void TestFrame() { stage.Render(options,true); ShowFrame(); }
+        internal void TestFrame() { stage.Render(PreviewOptions,true); ShowFrame(); }
         public bool Over { get {return win.IsVisible && win.IsMouseOver;} }
-        public T Get<T>(string key) where T:FrameworkElement { return (T)win.FindName(key); }
+        public T Get<T>(string key) where T:FrameworkElement
+        {
+            return (T)(win.FindName(key) ?? (activityPanel==null?null:activityPanel.FindName(key))
+                ?? (templatePanel==null?null:templatePanel.FindName(key)));
+        }
         Button Btn(string key) { return Get<Button>(key); }
         TextBlock Label(string key) { return Get<TextBlock>(key); }
         StackPanel Panel(string key) { return Get<StackPanel>(key); }
@@ -66,7 +70,7 @@ namespace MouseFeat
 
         public Studio(Pet[] builtin,Pet[] personal,Options initial,Action<Pet,Options> applied,Action toggle)
         {
-            originals=builtin; library.AddRange(builtin); library.AddRange(personal);
+            originals=builtin; library.AddRange(builtin); library.AddRange(personal??catalog.Scan());
             select=applied; pause=toggle; committed=initial.Copy(); options=initial.Copy();
             using(var stream=new MemoryStream(Import.Resource("Window.xaml"))) win=(Window)XamlReader.Load(stream);
             stage=new Stage(Get<Image>("Preview"));
@@ -87,8 +91,7 @@ namespace MouseFeat
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             Get<RadioButton>("View25D").Checked+=(s,e)=>ChangeView(false);
             Get<RadioButton>("View3D").Checked+=(s,e)=>ChangeView(true);
-            Btn("Guide").Click+=(s,e)=>Try(Guide);
-            Btn("Kit").Click+=(s,e)=>Try(ExportKit);
+            InitializeTools();
             Settings=new Interaction();
             Settings.Committed=code=>{
                 if(Notify!=null)Notify(code);
@@ -111,7 +114,7 @@ namespace MouseFeat
                 SavePet();
                 mine=true;
                 Choose(pet,false);
-                Note("已加入自制库。桌面仍使用「"+SavedName+"」。");
+                Note("已加入个人库。桌面仍使用「"+SavedName+"」。");
             });
             Btn("SaveScene").Click+=(s,e)=>Try(SaveScene);
             Btn("Replay").Click+=(s,e)=>{stage.Change(originals[0],scene); stage.Play(0);ChaseTip();};
@@ -178,6 +181,7 @@ namespace MouseFeat
         }
         void Page(bool settings)
         {
+            CloseTools();
             CloseRig();
             InSettings=settings;
             Get<ContentControl>("SettingsHost").Visibility=settings?Visibility.Visible:Visibility.Collapsed;
@@ -192,6 +196,12 @@ namespace MouseFeat
         {
             int mode=Math.Max(0,Array.IndexOf(SceneKeys,committed.Scene));
             var normal=library.FirstOrDefault(p=>Same(p.Name,committed.Selected))??originals[0];
+            if(mode==0){
+                try{normal=catalog.Resolve(normal);}
+                catch(IOException){normal=originals[0];}
+                catch(InvalidDataException){normal=originals[0];}
+                catch(UnauthorizedAccessException){normal=originals[0];}
+            }
             Choose(mode>0?originals[0]:normal,false,mode,committed);
         }
         void SaveScene()
@@ -215,7 +225,7 @@ namespace MouseFeat
         }
         void Render(object sender,EventArgs args)
         {
-            if(!InSettings && win.WindowState!=WindowState.Minimized) {SyncKey();stage.Render(options);ShowFrame();}
+            if(!InSettings && win.WindowState!=WindowState.Minimized) {SyncKey();stage.Render(PreviewOptions);ShowFrame();}
         }
         void ShowFrame()
         {
@@ -312,13 +322,15 @@ namespace MouseFeat
         }
         void Play(int n)
         {
-            if(Rig!=null)Rig.SelectMotion(Motions[n]);
+            if(Rig!=null && n<Motions.Length)Rig.SelectMotion(Motions[n]);
             if(scene==0 || Rig!=null || n>=9){
                 bool chase=n>=Clips.States.Length;
                 Get<Canvas>("Stars").Visibility=chase?Visibility.Hidden:Visibility.Visible;
                 Label("Tip").Text=n==10?"传送门演示 · 缩入后在目标旁出现":n==9?"提速演示 · 加快脚步后自然减速":chase?"观察起跑和变向，移入画布接管目标，双击或连击":"移动鼠标、点击或滚动，试试它的反应";
             }
+            if(n>=11)Label("Tip").Text=ActivityCaption(n);
             stage.Play(n);
+            Btn("PauseDemo").Content="暂停";
             for(int i=0;i<actions.Count;i++) Pick(actions[i],n==i);
         }
         void ChangeView(bool use3D)
@@ -330,8 +342,9 @@ namespace MouseFeat
         }
         void SyncView()
         {
-            bool available=scene==1 || (scene==0 && !imported && !dirty &&
-                baseline.Name==originals[0].Name && pet.Name==baseline.Name && !CustomPicture(pet));
+            bool available=scene==1 || (scene==0 && !dirty &&
+                ((baseline.Name==originals[0].Name && !imported && pet.Name==baseline.Name) || ProjectProfile.IsModel(pet))
+                && !CustomPicture(pet));
             stage.Cat3DAllowed=available;
             if(!available)options.Cat3D=false;
             Get<Border>("CatViews").Visibility=available?Visibility.Visible:Visibility.Collapsed;
@@ -346,81 +359,9 @@ namespace MouseFeat
             Btn("Keep").Visibility=modified?Visibility.Visible:Visibility.Collapsed;
             Btn("Apply").Content=modified?"保存并启用":"应用到桌面";
         }
-        void Cards(bool reveal=true)
-        {
-            var container=Get<WrapPanel>("Cards");
-            var shelf=Get<ScrollViewer>("Shelf");
-            container.Children.Clear();
-            int count=library.Count-originals.Length+presets.Count;
-            Btn("All").Content="全部  "+(library.Count+2+presets.Count);
-            Btn("Mine").Content="自制  "+count;
-            Pick(Btn("All"),!mine);Pick(Btn("Mine"),mine);
-            Label("LibraryStatus").Text=mine && count==0?"尚无自制内容":"";
-            int selected=-1;
-            Action<Pet,int,Options> add=(item,mode,preset)=>{
-                bool custom=preset!=null || (mode==0 && Personal(item));
-                string title=preset!=null?preset.SceneName:mode>0?SceneTitles[mode]:item.Name;
-                bool chosen=!imported && scene==mode && (mode==0?Same(item.Name,baseline.Name):Same(title,SceneTitle));
-                string key=mode+":"+title;
-                int prop=preset==null?0:Array.IndexOf(Props,preset.ScenePointer)+1;
-                BitmapSource img;
-                if(!portraits.TryGetValue(key,out img))portraits[key]=img=Stage.Portrait(item,mode,prop,preset!=null && preset.Cat3D);
-                var content=new StackPanel{Orientation=Orientation.Horizontal,Width=144};
-                content.Children.Add(new Image{Source=img,Width=69,Height=56});
-                var caption=new StackPanel{VerticalAlignment=VerticalAlignment.Center,Width=73,Margin=new Thickness(2,0,0,0)};
-                caption.Children.Add(new TextBlock{Text=title,FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis,
-                    FontWeight=chosen?FontWeights.Bold:FontWeights.SemiBold});
-                caption.Children.Add(new TextBlock{Text=preset!=null?(preset.Cat3D?"3D 场景":"自制场景"):mode>0?"互动场景":custom?"自制":Sprite(item)?"逐帧动画":"实时动画",
-                    FontSize=11,Foreground=Color("#58746C"),Margin=new Thickness(0,4,0,0)});
-                content.Children.Add(caption);
-                var button=new Button{Content=content,Width=151,Height=78,Padding=new Thickness(0),
-                    Margin=new Thickness(0,0,3,7),ToolTip=title,BorderThickness=new Thickness(chosen?2:1),
-                    BorderBrush=Color(chosen?"#247B67":"#DCE4DE"),
-                    Background=Color(chosen?"#E7F6EE":mode==1?"#FFF3EE":mode==2?"#E9F5F5":"#FFFFFF")};
-                System.Windows.Automation.AutomationProperties.SetName(button,title);
-                System.Windows.Automation.AutomationProperties.SetAutomationId(button,preset!=null?"CustomScene"+container.Children.Count:mode==1?"LaserCard":mode==2?"FishCard":"PetCard"+container.Children.Count);
-                if(chosen)selected=container.Children.Count;
-                button.Click+=(s,e)=>Try(()=>{
-                    Choose(item,false,mode,preset);
-                    Note(mode==0?"预览中，点击「应用到桌面」切换。":"正在工坊内试玩。应用到桌面后，下次启动也会使用此场景。");
-                });
-                container.Children.Add(button);
-            };
-            if(!mine){
-                foreach(var item in originals)add(item,0,null);
-                add(originals[0],1,null);add(originals[0],2,null);
-            }
-            foreach(var item in library.Skip(originals.Length))add(item,0,null);
-            foreach(var saved in presets)add(originals[0],Array.IndexOf(SceneKeys,saved.Scene),saved);
-            if(!reveal)shelf.ScrollToTop();
-            else if(selected>=0){
-                double y=selected/3*85;
-                if(y<shelf.VerticalOffset)shelf.ScrollToVerticalOffset(y);
-                else if(y+78>shelf.VerticalOffset+170)shelf.ScrollToVerticalOffset(Math.Max(0,y-85));
-            }
-        }
-        internal void RemovePersonal()
-        {
-            if(scene!=0){
-                string name=options.SceneName;
-                if(String.IsNullOrEmpty(name))throw new InvalidOperationException("内置场景不能移除。");
-                if(Same(name,committed.SceneName))throw new InvalidOperationException("这个场景正在使用。请先应用另一张卡片。");
-                LocalScenes.Remove(name);
-                presets.RemoveAll(p=>Same(p.SceneName,name));
-                portraits.Remove(scene+":"+name);
-            } else {
-                if(imported || !Personal(baseline))throw new InvalidOperationException("只能移除已保存的自制桌宠。");
-                if(Same(baseline.Name,committed.Selected))throw new InvalidOperationException("这只桌宠仍在使用中。请先应用另一只普通桌宠。");
-                Packs.Remove(baseline);
-                library.RemoveAll(p=>Same(p.Name,baseline.Name));
-                portraits.Remove("0:"+baseline.Name);
-            }
-            mine=false;
-            RestoreSelection();
-            Note("已从本地库移除。");
-        }
         void Choose(Pet value,bool fresh,int mode=0,Options preset=null)
         {
+            CloseTools();
             CloseRig();
             bool leaving=scene!=0;
             bool rulesOpen=Panel("Rules").Visibility==Visibility.Visible;
@@ -433,6 +374,7 @@ namespace MouseFeat
                 if(mode==1)options.CatRig=saved.CatRig;
                 options.BoostPercent=saved.BoostPercent;
                 options.PortalClicks=saved.PortalClicks;
+                ActivityPolicy.Copy(options,saved);
                 options.SceneName=preset==null?"":saved.SceneName;
                 options.ScenePointer=preset==null || !Props.Contains(saved.ScenePointer)?(mode==1?"laser":"bait"):saved.ScenePointer;
                 options.SceneDistance=preset!=null && saved.SceneDistance>=0?saved.SceneDistance:mode==1?15:6;
@@ -441,10 +383,12 @@ namespace MouseFeat
                 Get<ComboBox>("ScenePointer").SelectedIndex=Array.IndexOf(Props,options.ScenePointer);
                 Get<TextBox>("SceneName").Text=Unique(SceneTitle);
             }else{
-                if(leaving)options=committed.Copy();
+                if(leaving || (pet!=null && !String.IsNullOrEmpty(pet.Profile)))options=committed.Copy();
                 options.Cat3D=committed.Cat3D;
                 options.Scene=options.SceneName=options.ScenePointer="";
                 options.SceneDistance=options.SceneResponse=-1;
+                if(!String.IsNullOrEmpty(value.Profile))ProjectProfile.Read(value,options);
+                if(preset!=null && preset.Scene=="" && Same(preset.Selected,value.Name))options=preset.Copy();
             }
             imported=fresh; dirty=false; baseline=value.Copy(); pet=value.Copy();
             stage.Change(pet,mode);
@@ -519,8 +463,8 @@ namespace MouseFeat
         }
         void ChooseFile()
         {
-            var dialog=new OpenFileDialog{Title="选择宠物包、.rig.json、透明图片或动画目录中的 pet.json",
-                Filter="桌宠文件|*.zip;*.json;*.png|动画包|*.zip|宠物或动画配置|*.json|透明图片|*.png"};
+            var dialog=new OpenFileDialog{Title="导入桌宠、动作 ZIP、Aseprite JSON、墨团 .rig.json 或透明 PNG",
+                Filter="桌宠文件|*.zip;*.json;*.png|动画包|*.zip|宠物、Aseprite 精灵表或 3D 关节配置|*.json|透明图片|*.png"};
             if(dialog.ShowDialog(win)==true) Open(dialog.FileName);
         }
         void SavePet()
@@ -531,7 +475,7 @@ namespace MouseFeat
                 throw new InvalidDataException("已经有同名桌宠或场景，请换个名字另存。");
             }
             Packs.Save(pet);
-            library.Add(pet.Copy());
+            library.Add(catalog.Remember(pet));
         }
         internal void Apply()
         {
@@ -568,9 +512,7 @@ namespace MouseFeat
         }
         void ExportKit()
         {
-            var result=MessageBox.Show(win,"1   画在 128 × 128 透明画布上，保持每帧中心点一致。\n\n2   每个动作可以用一行 PNG 帧条，或一个放有 0001.png、0002.png 等图片的目录。先做 idle 待机和 walk 移动即可。\n\n3   把包含 pet.json 的文件夹拖进窗口，逐个试播，再保存。\n\n要导出空白模板、分格参考线、AI 提示词和蓝羽示例吗？","制作自己的动画",MessageBoxButton.YesNo,MessageBoxImage.Information);
-            if(result!=MessageBoxResult.Yes)return;
-            using(var folder=new Forms.FolderBrowserDialog{Description="选择模板导出位置"})
+            using(var folder=new Forms.FolderBrowserDialog{Description="导出 2D / 3D 墨团、分镜与绘制模板、Blender 脚本和制作指南"})
             {
                 if(folder.ShowDialog()!=Forms.DialogResult.OK)return;
                 string path=Import.ExportKit(folder.SelectedPath);

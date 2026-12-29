@@ -24,7 +24,8 @@
       </DockPanel>
       <DockPanel Height="31">
         <Button Name="ClearClip" DockPanel.Dock="Right" Content="还原动作" FontSize="12" Padding="9,3" Margin="6,0,0,0" ToolTip="移除这个动作的自制关键帧，保留其他动作"/>
-        <ComboBox Name="Motion" AutomationProperties.Name="选择要编辑的关节动画" VerticalContentAlignment="Center"/>
+        <ComboBox Name="Motion" AutomationProperties.Name="选择要编辑的关节动画" VerticalContentAlignment="Center"
+                  ToolTip="可选常用动作、追赶互动或自由行为。未制作的动作仍使用内置姿势。"/>
       </DockPanel>
       <DockPanel Margin="0,7,0,0" Height="30">
         <Button Name="AddFrame" Content="＋ 加帧" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="8,2" FontSize="12" ToolTip="在当前帧后插入副本，最多 16 帧"/>

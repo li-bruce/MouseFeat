@@ -1,5 +1,11 @@
 use serde::Deserialize;
 
+/// Stable order shared by frame packs, 3D rigs and the WPF preview ABI.
+pub const STATES: [&str; 15] = [
+    "idle", "walk", "run", "click", "drag", "roll", "dizzy", "sleep", "chase", "boost", "portal",
+    "look", "stretch", "groom", "play",
+];
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
     pub state: &'static str,
@@ -8,6 +14,11 @@ pub struct Pose {
     pub gate: f64,
     // Positive only when freezing a key in the workshop (1 + fraction).
     pub rig_phase: f64,
+    /// Time in a one-shot free action, normalized independently of gait.
+    pub free_phase: f64,
+    /// Front paw to cheek and hip-to-shoulder extension, in [0,1].
+    pub wash: f32,
+    pub stretch: f32,
     pub x: f64,
     pub y: f64,
     pub face: f64,
@@ -54,6 +65,13 @@ pub struct Options {
     pub chase_play: bool,
     pub boost_percent: i32,
     pub portal_clicks: i32,
+    pub free_mode: i32,
+    pub free_delay: i32,
+    pub free_interval: i32,
+    pub look_weight: i32,
+    pub stretch_weight: i32,
+    pub groom_weight: i32,
+    pub play_weight: i32,
     pub scene: String,
     // Studio owns the display name. Runtime behavior depends only on scene.
     #[allow(dead_code)]
@@ -78,6 +96,13 @@ impl Default for Options {
             chase_play: false,
             boost_percent: 35,
             portal_clicks: 4,
+            free_mode: 1,
+            free_delay: 5,
+            free_interval: 9,
+            look_weight: 4,
+            stretch_weight: 3,
+            groom_weight: 2,
+            play_weight: 1,
             scene: String::new(),
             scene_name: String::new(),
             scene_pointer: String::new(),

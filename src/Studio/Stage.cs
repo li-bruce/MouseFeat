@@ -37,7 +37,7 @@ namespace MouseFeat
         int frameNumber;
         public string Counter
         {
-            get { return art==null || art.Player==null ? "" : action>=8?"追赶预览":(frameNumber+1)+" / "+art.Player.Frames(action); }
+            get { return art==null || art.Player==null ? "" : action>=8?"场景预览":(frameNumber+1)+" / "+art.Player.Frames(action); }
         }
         Artwork art;
         Pet pet;
@@ -75,13 +75,32 @@ namespace MouseFeat
             motion=new Motion(); guard=new CursorGuard();
         }
         public int Playing {get{return action;}}
+        // Transport freezes the preview's clock, not the desktop or the UI thread.
+        double sampleSpeed=1;
+        double pausedAt;
+        public bool Paused { get; private set; }
+        public double PlaybackRate {
+            get {return sampleSpeed;}
+            set {
+                double now=Paused?pausedAt:clock.Elapsed.TotalSeconds;
+                begin=now-(now-begin)*sampleSpeed/value;
+                sampleSpeed=value;
+            }
+        }
+        public void TogglePause()
+        {
+            double now=clock.Elapsed.TotalSeconds;
+            if(Paused){begin+=now-pausedAt;last=now;}
+            else pausedAt=now;
+            Paused=!Paused;
+        }
         public void Play(int index)
         {
             if(art!=null) {
                 if(index>=8 && nativeView==null) nativeView=new NativePreview(pet,0);
-                if(index<8 && nativeView!=null){nativeView.Dispose();nativeView=null;}
             }
-            begin=clock.Elapsed.TotalSeconds;
+            Paused=false;
+            begin=last=clock.Elapsed.TotalSeconds;
             action=index; live=false; releases=0;pressPoint=null; Frozen=false;frameNumber=0; redraw=true;
         }
         public void Seek(int step)
@@ -99,15 +118,19 @@ namespace MouseFeat
         }
         public void Render(Options opt,bool force=false)
         {
-            double now=clock.Elapsed.TotalSeconds, elapsed=now-last;
+            if(Paused)return;
+            double now=Paused?pausedAt:clock.Elapsed.TotalSeconds, elapsed=now-last;
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
             bool cat3D=Cat3DAllowed && opt.Cat3D;
             if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline && cat3D==lastCat3D &&
                   (Frozen || RigPhase>0 || elapsed<(moving ? .004 : .030))) return;
             redraw=false; lastSize=opt.Size; lastOutline=opt.Outline; lastCat3D=cat3D;
             last=now;
-            double time=now-begin;
-            if(nativeView!=null){
+            double time=(now-begin)*sampleSpeed;
+            elapsed*=sampleSpeed;
+            // A frame pack can switch repeatedly between the managed single-frame
+            // inspector and a native scene. Keep one native decoder per selection.
+            if(nativeView!=null && (art==null || action>=8)){
                 nativeView.Rig(cat3D?opt.CatRig:"");
                 var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
                 var state=new NativePreview.Frame {
@@ -116,10 +139,12 @@ namespace MouseFeat
                     Y=(int)Math.Round(cursor.Y*target.PixelHeight/Math.Max(1,host.ActualHeight)),
                     Size=opt.Size,Sleep=opt.Sleep,
                     Distance=demo==0?opt.Distance:opt.SceneDistance,Response=demo==0?opt.Response:opt.SceneResponse,
-                    Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:0,
+                    Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:opt.ScenePointer=="none"?4:0,
                     Outline=opt.Outline?1:0,Gestures=opt.Gestures?1:0,
                     Clicks=clicked,Wheel=wheel,Cat3D=cat3D?1:0,
                     BoostPercent=opt.BoostPercent,PortalClicks=opt.PortalClicks,Releases=releases,
+                    FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,
+                    LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight, GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
                     Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
                 };
                 clicked=wheel=releases=0;
@@ -177,13 +202,14 @@ namespace MouseFeat
             }
             return p;
         }
-        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0,bool cat3D=false)
+        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0,bool cat3D=false,string rig="")
         {
             if(mode!=0 || Vector(value)){
                 using(var view=new NativePreview(value,mode)){
+                    if(cat3D)view.Rig(rig);
                     var still=new WriteableBitmap(186,126,192,192,PixelFormats.Pbgra32,null);
                     view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,
-                        Time=.25,Delta=.016,Cat3D=mode==1 && cat3D?1:0});
+                        Time=.25,Delta=.016,Cat3D=cat3D?1:0});
                     still.Freeze();
                     return still;
                 }

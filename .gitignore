@@ -6,3 +6,5 @@
 *.user
 *.suo
 Thumbs.db
+__pycache__/
+*.pyc

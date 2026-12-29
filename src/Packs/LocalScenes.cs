@@ -15,6 +15,7 @@ namespace MouseFeat
             public bool Outline, Economy, Cat3D;
             public int BoostPercent, PortalClicks;
             public string CatRig;
+            public int FreeMode,FreeDelay,FreeInterval,LookWeight,StretchWeight,GroomWeight,PlayWeight;
         }
 
         private static string Folder { get { return Path.Combine(Packs.Root, "Scenes"); } }
@@ -80,6 +81,8 @@ namespace MouseFeat
                 SceneResponse = opt.SceneResponse, SceneDistance = opt.SceneDistance,
                 Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy,
                 Cat3D = opt.Scene == "laser" && opt.Cat3D,
+                FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,
+                LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight, GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
                 CatRig = opt.Scene=="laser"?opt.CatRig:"",
                 PortalClicks=opt.PortalClicks,BoostPercent=opt.BoostPercent
             }, false);

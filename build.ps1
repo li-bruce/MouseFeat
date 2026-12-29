@@ -44,14 +44,20 @@ $bird = Get-Item -LiteralPath ('examples\' + [char]0x84DD + [char]0x7FBD + '.zip
 $refs += "/resource:$($bird.FullName),Bird.zip"
 $refs += '/resource:examples\ink-cat.rig.json,InkCatRig.json'
 $refs += '/resource:examples\ink-cat.rig.json,kit/examples/ink-cat.rig.json'
+foreach ($asset in @('ink-cat-2d.zip','ink-cat-2d-template.zip')) {
+  $refs += "/resource:examples\$asset,kit/examples/$asset"
+}
 if (Test-Path 'templates') {
   $root = (Get-Item -LiteralPath 'templates').FullName
-  foreach ($item in (Get-ChildItem -LiteralPath $root -File -Recurse)) {
+  foreach ($item in (Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object { $_.Extension -ne '.pyc' })) {
     $name = $item.FullName.Substring($root.Length+1).Replace('\','/')
     $refs += "/resource:$($item.FullName),kit/templates/$name"
   }
 }
 if (Test-Path 'docs\ANIMATION.md') { $refs += '/resource:docs\ANIMATION.md,kit/docs/ANIMATION.md' }
+foreach ($guide in @('EDITORS.md','TEMPLATES.md')) {
+  if(Test-Path "docs\$guide") { $refs += "/resource:docs\$guide,kit/docs/$guide" }
+}
 $source = @((Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File -Recurse).FullName)
 $target = Join-Path $PSScriptRoot 'build\target'
 if ($Test) {
@@ -101,7 +107,7 @@ if (!$ChecksOnly) {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.exe'),'MouseFeat.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'mousefeat_preview.dll'),'mousefeat_preview.dll')
-        $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse)
+        $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse | Where-Object { $_.Extension -ne '.pyc' })
         foreach($item in $items) {
           $name = $item.FullName.Substring($PSScriptRoot.Length+1).Replace('\','/')
           [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$item.FullName,$name)

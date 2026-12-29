@@ -14,11 +14,13 @@ namespace MouseFeat
     // One sheet per action, no code or filesystem references. Never extract an imported archive.
     internal sealed class Clips : IDisposable
     {
-        // The timeline keeps eight fixed buttons. Chase scenes can supply three
-        // extra sheets without shifting any of the original action indices.
+        // Keep the original eight timeline indices stable. The native preview
+        // and the rig editor use this same order for the optional sequences.
         public static readonly string[] States = { "idle","walk","run","click","drag","roll","dizzy","sleep" };
         public static readonly string[] ChaseStates = { "chase","boost","portal" };
-        public static readonly string[] AllStates = States.Concat(ChaseStates).ToArray();
+        public static readonly string[] FreeStates = { "look","stretch","groom","play" };
+        public static readonly string[] FreeTitles = { "张望","伸懒腰","洗脸","扑玩" };
+        public static readonly string[] AllStates = States.Concat(ChaseStates).Concat(FreeStates).ToArray();
         internal static readonly int[] Rates = { 8,16,20,20,12,24,10,6 };
         internal static readonly int[] Counts = { 8,12,8,6,6,12,10,8 };
         internal static readonly string[] Titles = { "待机","移动","冲刺","点击","拖动","滚轮","摇晃","睡觉" };
@@ -99,7 +101,7 @@ namespace MouseFeat
             if(data.Length > 12*1024*1024) throw Bad("ZIP 包上限为 12 MiB。");
             using(var zip=new ZipArchive(new MemoryStream(data,false),ZipArchiveMode.Read))
             {
-                // Manifest, up to eleven sheets and an optional directory entry.
+                // Manifest, one sheet per action and an optional directory entry.
                 if(zip.Entries.Count>AllStates.Length+2) throw Bad("ZIP 内只需放入 pet.json 和各动作 PNG。");
                 var files=new Dictionary<string,ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
                 var manifest=zip.Entries.FirstOrDefault(e=>e.Name=="pet.json");

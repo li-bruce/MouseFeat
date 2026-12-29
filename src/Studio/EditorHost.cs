@@ -29,7 +29,7 @@ namespace MouseFeat
             IntPtr handle=IntPtr.Zero;
             Action<int> send=code=>PostMessage(resident,Request,new IntPtr(code),handle);
             using(var parent=Process.GetProcessById(pid))
-            using(var studio=new Studio(Program.Originals(),Packs.Custom(),Packs.LoadOptions(),(pet,opt)=>send(4),()=>send(5)))
+            using(var studio=new Studio(Program.Originals(),null,Packs.LoadOptions(),(pet,opt)=>send(4),()=>send(5)))
             {
                 var win=studio.Window;
                 studio.Notify=send;

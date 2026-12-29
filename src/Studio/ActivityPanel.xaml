@@ -1,0 +1,42 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="19,16">
+  <StackPanel>
+    <DockPanel Height="31">
+      <Button Name="ResetActivity" Content="恢复默认" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,1" FontSize="12"/>
+      <TextBlock Text="自由行为" FontSize="18" VerticalAlignment="Center" FontWeight="Bold"/>
+    </DockPanel>
+    <UniformGrid Rows="1" Height="34" Margin="0,10,0,0">
+      <Button Name="ModeOff" Content="关闭" Padding="3" Margin="0,0,3,0"/>
+      <Button Name="ModeAuto" Content="空闲时玩" Padding="3" Margin="3,0"/>
+      <Button Name="ModeFree" Content="自在玩" Padding="3" Margin="3,0,0,0"/>
+    </UniformGrid>
+    <TextBlock Name="ModeHint" Height="40" Margin="0,8,0,3" FontSize="12" LineHeight="18" TextWrapping="Wrap" Foreground="#526D65"/>
+    <Border Background="#F3F7F4" Padding="11,8" CornerRadius="12">
+      <StackPanel>
+        <DockPanel Name="DelayRow" Height="31">
+          <TextBlock Text="静止等待" Width="62" FontSize="13" VerticalAlignment="Center"/>
+          <TextBlock Name="DelayLabel" DockPanel.Dock="Right" TextAlignment="Right" Width="49" FontSize="13" VerticalAlignment="Center" Foreground="#13695A"/>
+          <Slider Name="Delay" Minimum="2" Maximum="120" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="静止等待秒数"/>
+        </DockPanel>
+        <DockPanel Height="31">
+          <TextBlock Text="动作间隔" Width="62" FontSize="13" VerticalAlignment="Center"/>
+          <TextBlock Name="IntervalLabel" DockPanel.Dock="Right" TextAlignment="Right" Width="49" FontSize="13" VerticalAlignment="Center" Foreground="#13695A"/>
+          <Slider Name="Interval" Minimum="3" Maximum="120" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="自由动作间隔秒数"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <DockPanel Height="28" Margin="0,11,0,3">
+      <TextBlock Name="ActivityCount" DockPanel.Dock="Right" FontSize="12" Foreground="#13695A" VerticalAlignment="Center"/>
+      <TextBlock Text="随机动作库" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <TextBlock Text="点动作可试看。滑杆越靠右越常出现，0 为停用。" FontSize="12" Foreground="#526D65" Height="22"/>
+    <StackPanel Name="ActivityRows"/>
+    <TextBlock Name="ActivityHint" FontSize="12" LineHeight="18" Height="39" Foreground="#526D65" TextWrapping="Wrap" Margin="0,5,0,0"/>
+  </StackPanel>
+  <StackPanel VerticalAlignment="Bottom">
+    <TextBlock Text="Ctrl + Alt + F   临时自在玩 / 召回" FontSize="12" Foreground="#176C59" Margin="0,0,0,9"/>
+    <Grid Height="42">
+      <Button Name="PreviewRandom" Content="随机试播" HorizontalAlignment="Left" Width="105" ToolTip="为方便检查，试播会缩短实际等待时间。"/>
+      <Button Name="ApplyActivity" Margin="113,0,0,0" Content="应用到桌面" FontWeight="SemiBold" Background="#13695A" Foreground="White" BorderBrush="#13695A"/>
+    </Grid>
+  </StackPanel>
+</Grid>

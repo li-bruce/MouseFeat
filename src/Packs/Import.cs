@@ -21,7 +21,7 @@ namespace MouseFeat
             }
         }
 
-        static Pet FromBytes(byte[] bytes)
+        internal static Pet FromBytes(byte[] bytes)
         {
             Pet p=Packs.BuiltIns()[0];
             p.Name=Clips.Check(bytes);
@@ -57,14 +57,23 @@ namespace MouseFeat
         }
         public static Pet Load(string path)
         {
-            if(Directory.Exists(path)) return Folder(path);
-            if(Path.GetFileName(path).ToLowerInvariant()=="pet.json") return Folder(Path.GetDirectoryName(path));
+            if(Directory.Exists(path)) {
+                path=Path.Combine(path,"pet.json");
+                if(!File.Exists(path)) throw new InvalidDataException("这个文件夹缺少 pet.json。导入 Aseprite 时请拖入精灵表 JSON。");
+            }
             switch(Path.GetExtension(path).ToLowerInvariant())
             {
                 case ".zip": return Packs.FromZip(path);
-                case ".json": return Packs.Read(path);
+                case ".json":
+                    // pet.json may itself be a sprite sheet export. Convert
+                    // tagged atlases before resolving ordinary folder packs.
+                    byte[] converted;
+                    if(AsepriteAtlas.TryConvert(path,out converted)) return FromBytes(converted);
+                    if(Path.GetFileName(path).Equals("pet.json",StringComparison.OrdinalIgnoreCase))
+                        return Folder(Path.GetDirectoryName(Path.GetFullPath(path)));
+                    return Packs.Read(path);
                 case ".png": return Packs.FromPng(path);
-                default: throw new InvalidDataException("请选择 ZIP、PNG、宠物 JSON 或动画文件夹。");
+                default: throw new InvalidDataException("请选择 ZIP、PNG、宠物 JSON、Aseprite 精灵表 JSON 或动画文件夹。");
             }
         }
 
@@ -76,7 +85,7 @@ namespace MouseFeat
                 using(var reader=new BinaryReader(file)) return reader.ReadBytes((int)file.Length);
             }
         }
-        static void Add(ZipArchive archive,string name,byte[] bytes)
+        internal static void Add(ZipArchive archive,string name,byte[] bytes)
         {
             using(var file=archive.CreateEntry(name,CompressionLevel.Fastest).Open())
                 file.Write(bytes,0,bytes.Length);
@@ -106,7 +115,6 @@ namespace MouseFeat
         static Pet Folder(string dir)
         {
             string path=Path.Combine(dir,"pet.json");
-            if(!File.Exists(path)) throw new InvalidDataException("这个文件夹缺少 pet.json，请先用「制作指南」导出模板。");
             byte[] config=Limited(path,16384);
             var json=Encoding.UTF8.GetString(config).TrimStart('\uFEFF');
             var meta=new JavaScriptSerializer{RecursionLimit=5}.DeserializeObject(json) as System.Collections.Generic.IDictionary<string,object>;

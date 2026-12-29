@@ -123,6 +123,7 @@ namespace MouseFeat
             try
             {
                 var pets=Program.Originals();
+                LibraryIndexChecks.Run();
                 PreviewTrace(pets[0]);
                 CompareCatViews(pets[0]);
                 Checks.Require(pets.Length==4 && pets[3].Name=="蓝羽","built-ins");
@@ -130,6 +131,7 @@ namespace MouseFeat
                 folder.Name="测试鸟";
                 Checks.Require(Clips.Check(Import.RenamedZip(folder))=="测试鸟","renamed pack");
                 string kit=Import.ExportKit(tmp);
+                WorkshopChecks.Run(kit,pets,(studio,name)=>{if(render)Capture(studio,name);});
                 Checks.Require(File.Exists(Path.Combine(kit,"templates/creator.html")),"offline creator missing");
                 Checks.Require(File.Exists(Path.Combine(kit,"templates/128px/pet.json")) && File.Exists(Path.Combine(kit,"docs/ANIMATION.md")),"kit missing");
                 var project=Directory.CreateDirectory(Path.Combine(tmp,"new animation")).FullName;
@@ -224,11 +226,11 @@ namespace MouseFeat
                     trial.TestFrame();
                     Click(trial.Get<Button>("TestBoost"));
                     trial.TestFrame();
-                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("8 / 11"),"preview authored clips");
+                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("8 / 15"),"preview authored clips");
                     trial.Open(Path.GetFullPath("examples/cat-chase.zip"));
                     Click(trial.Get<Button>("RuleTab"));
                     trial.TestFrame();
-                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("11 / 11"),"creator chase expansion, complete pack");
+                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("11 / 15"),"legacy creator chase expansion");
                     Click(trial.Get<Button>("TestPortal"));
                     trial.TestFrame();
                     Click(trial.Get<Button>("Reset"));

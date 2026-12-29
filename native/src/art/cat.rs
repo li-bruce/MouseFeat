@@ -403,7 +403,7 @@ impl Gait {
         let tilt = (9. - 4.8 * run) * look_x + 2.8 * run * (phase - 0.46).sin() + 6. * cycle.bank
             - 18. * nap;
         let stride = (24. * bulk + run * 5.) * (1. - 0.60 * tuck);
-        let lengthening = 4.5 * extension + 0.95 * run * (phase * 2. - 1.1).sin();
+        let lengthening = 4.5 * extension + 0.95 * run * (phase * 2. - 1.1).sin() + 6. * p.stretch;
         // The shoulder line turns into a corner before the pelvis. Rotate
         // their transversal axes separately instead of skewing a flat sprite.
         let bank = (p.face - p.spine).sin() as f32 * (1. - nap) + 0.46 * cycle.bank;
@@ -413,14 +413,17 @@ impl Gait {
         let hip = between(
             along(fw, -stride - lengthening)
                 + along(side, 1.3 * run * (phase - 0.73).sin() - 1.9 * trailing)
-                + along(DOWN, -5. - run * 2.2 * (phase - 0.71).sin()),
+                + along(
+                    DOWN,
+                    -5. - run * 2.2 * (phase - 0.71).sin() - 8. * p.stretch,
+                ),
             V::from_xy(-14., -5.),
             nap,
         );
         let back = Back {
             hip,
             shoulder: along(fw, -4.2 * (1. - nap))
-                + along(DOWN, -4. + run * 1.25 * phase.sin())
+                + along(DOWN, -4. + run * 1.25 * phase.sin() + 2. * p.stretch)
                 + along(side, 1.6 * bank - 0.85 * run * phase.sin()),
             arch: along(
                 DOWN,
@@ -444,13 +447,14 @@ impl Gait {
                 (p.grip + if p.paw == s as i32 { p.hit } else { 0. }).min(1.) as f32
             };
             let planted = if rear {
-                hip + along(axis, s * 8.6) + along(DOWN, 10.)
+                hip + along(axis, s * 8.6) + along(DOWN, 10. + 5. * p.stretch)
             } else {
                 between(
                     V::from_xy(s * 10.4, 13.8),
                     along(axis, s * 9.7) + along(fw, 4.),
                     smooth(-dy),
-                )
+                ) + along(fw, 15. * p.stretch)
+                    - along(DOWN, 3. * p.stretch)
             };
             let ground = 17.6 - 7.5 * dy * dy;
             // Do not inherit the spine's foreshortening or vertical bounce
@@ -468,7 +472,11 @@ impl Gait {
             let joint = if rear { hip } else { back.shoulder };
             let root = joint + along(axis, s * 5.) + along(DOWN, 1.8);
             let target = along(look, 22.) + along(normal(look), s * 5.3);
-            let toe = between(between(planted, traveling, run), target, push);
+            let mut toe = between(between(planted, traveling, run), target, push);
+            if !rear && depth >= 0. && p.wash > 0. {
+                let cheek = V::from_xy(s * 12., -4.);
+                toe = between(toe, cheek, p.wash);
+            }
             Leg {
                 root,
                 toe: between(toe, root, 0.55 * tuck + 0.28 * nap),
@@ -529,6 +537,31 @@ impl Gait {
         }
     }
 
+    // This paw passes in front of the muzzle only during a face wash.
+    pub fn wash_paw(&self, dst: &mut PixmapMut<'_>, t: Transform, p: &Pose, c: &Palette) {
+        if p.wash <= 0. {
+            return;
+        }
+        let paw = if self.legs[2].depth >= 0. {
+            &self.legs[2]
+        } else {
+            &self.legs[3]
+        };
+        let pt = paw.toe;
+        let alpha = smooth((p.wash - 0.13) / 0.36);
+        let mut fur = c.ear;
+        fur[3] = (255. * alpha) as u8;
+        let wrist = [pt.x * 0.74, 10.5, pt.x, pt.y];
+        line(dst, t, [89, 80, 112, (144. * alpha) as u8], 9.5, wrist);
+        line(dst, t, fur, 8.1, wrist);
+        oval(dst, t, fur, pt.x, pt.y, 5.3, 5.5);
+        let mut pad = c.pad;
+        pad[3] = (184. * alpha) as u8;
+        oval(dst, t, pad, pt.x, pt.y + 0.4, 2.3, 1.8);
+        for dx in [-1.9, 0., 1.9] {
+            oval(dst, t, pad, pt.x + dx, pt.y - 2., 0.7, 0.75);
+        }
+    }
     pub fn paint(
         &self,
         dst: &mut PixmapMut<'_>,

@@ -7,10 +7,6 @@ use crate::motion::Motion;
 use crate::scene::Input;
 use tiny_skia::{PixmapMut, Transform};
 
-pub const STATES: [&str; 11] = [
-    "idle", "walk", "run", "click", "drag", "roll", "dizzy", "sleep", "chase", "boost", "portal",
-];
-
 pub fn rules(o: &Options) -> Option<(bool, u8)> {
     let boost = (1..=70).contains(&o.boost_percent);
     let n = if (3..=6).contains(&o.portal_clicks) {

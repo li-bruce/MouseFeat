@@ -2,6 +2,7 @@ use crate::{
     art::Art,
     chase::{self, Effects},
     control::{Action, ChaseEvent, Controls, Mode},
+    leisure::{self, Rules, Schedule},
     media::Media,
     model::{Bounds, Options, Pet, Pose},
     motion::Motion,
@@ -65,7 +66,10 @@ impl Appearance {
         Self::Model(model)
     }
     fn selected(base: &Path, opt: &Options) -> Self {
-        if opt.cat_3d && opt.selected == "墨团" {
+        let custom = !opt.cat_rig.is_empty()
+            && safe(&opt.selected)
+            && !matches!(opt.selected.as_str(), "枫糖" | "雪绒" | "蓝羽");
+        if opt.cat_3d && (opt.selected == "墨团" || custom) {
             Self::model(&opt.cat_rig)
         } else {
             Self::load(base, &opt.selected)
@@ -117,6 +121,16 @@ impl Appearance {
             }
             _ => None,
         }
+    }
+    fn clip_duration(&self, index: usize) -> Option<f64> {
+        match self {
+            Self::Frames(m) => m.duration(crate::model::STATES[leisure::FIRST + index]),
+            _ => None,
+        }
+    }
+    fn free_length(&self, index: usize) -> f64 {
+        self.clip_duration(index)
+            .unwrap_or(leisure::DURATIONS[index])
     }
 }
 
@@ -571,6 +585,11 @@ fn chase_options(opt: &Options, mode: Mode) -> Option<Options> {
 pub struct Scene {
     play: Interaction,
     skin: Appearance,
+    leisure: Schedule,
+    release: leisure::Release,
+    /// Capture the target once when the user leaves the pet to itself.
+    /// The live pointer is still supplied to the compositor's safety mask.
+    pinned_input: Option<Input>,
     opt: Options,
     motion: Motion,
     guard: Guard,
@@ -590,6 +609,15 @@ impl Scene {
         Self::restore(&base, opt, c, probe)
     }
     fn restore(base: &Path, opt: Options, c: &mut Controls, probe: bool) -> Self {
+        c.pet_pointer.clear();
+        if opt.scene.is_empty()
+            && matches!(
+                opt.scene_pointer.as_str(),
+                "wand" | "laser" | "bait" | "none"
+            )
+        {
+            c.pet_pointer.clone_from(&opt.scene_pointer);
+        }
         c.switch(match opt.scene.as_str() {
             "laser" if !probe => Mode::Laser,
             "fish" if !probe => Mode::Fish,
@@ -597,7 +625,10 @@ impl Scene {
             _ => Mode::Off,
         });
         // Seed once. Cycling props while playing must survive subsequent frames.
-        if c.mode != Mode::Off && matches!(opt.scene_pointer.as_str(), "wand" | "laser" | "bait") {
+        c.freestyle = !probe && opt.free_mode == 2;
+        if matches!(c.mode, Mode::Laser | Mode::Fish)
+            && matches!(opt.scene_pointer.as_str(), "wand" | "laser" | "bait")
+        {
             c.pointer.clone_from(&opt.scene_pointer);
         }
         // A saved chase starts directly in its own skin. Defer decoding a
@@ -615,6 +646,9 @@ impl Scene {
         Self {
             opt,
             skin,
+            leisure: Schedule::default(),
+            release: leisure::Release::default(),
+            pinned_input: None,
             play: Interaction::default(),
             motion: Motion::new(),
             guard: Guard {
@@ -624,7 +658,20 @@ impl Scene {
         }
     }
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
+        let parked = c.fixed();
+        if self.play.parked != parked || c.mode != self.play.mode {
+            self.leisure.cancel();
+            self.pinned_input = None;
+            self.play.action = Action::None;
+            if parked {
+                self.play.rest = Rest::default();
+                if let Some(last) = self.play.last {
+                    self.motion.resume_from(last);
+                }
+            }
+        }
         if c.mode != self.play.mode {
+            self.release = leisure::Release::default();
             let continuity = self.play.last.or(self.play.fixed);
             if matches!(c.mode, Mode::Laser | Mode::Fish)
                 || matches!(self.play.mode, Mode::Laser | Mode::Fish)
@@ -668,18 +715,19 @@ impl Scene {
                     Media::sticker(bytes).ok()
                 });
         }
-        a.reading = c.reading && !probe;
-        if a.parked && !c.parked {
+        a.reading = c.reading && !probe && !parked;
+        if a.parked && !parked {
             if let Some(fixed) = a.fixed.take() {
                 self.motion.resume_from(a.last.unwrap_or(fixed));
             }
         }
-        a.parked = c.parked;
-        if c.parked {
+        a.parked = parked;
+        if parked {
             a.effects = Effects::default();
+            c.action = Action::None;
         }
         let event = std::mem::take(&mut c.chase_event);
-        if event != ChaseEvent::None && !c.parked && c.mode != Mode::Off {
+        if event != ChaseEvent::None && !parked && c.mode != Mode::Off {
             a.effects.start(event, a.last);
             a.action = Action::None;
             a.pounce = None;
@@ -709,6 +757,8 @@ impl Scene {
         chase::rules(&self.opt)
     }
     pub fn resume(&mut self) {
+        self.leisure.cancel();
+        self.release = leisure::Release::default();
         self.play.effects = Effects::default();
         if !self.play.parked {
             if let Some(pose) = self.play.last {
@@ -718,7 +768,8 @@ impl Scene {
         }
     }
     pub fn has_pointer(&self) -> bool {
-        self.play.mode != Mode::Off
+        !self.play.parked
+            && self.play.mode != Mode::Off
             && (self.play.custom.is_some()
                 || matches!(self.play.pointer.as_str(), "wand" | "laser" | "bait"))
     }
@@ -785,7 +836,58 @@ impl Scene {
             self.play.rest.caret(point);
         }
     }
-    pub fn pose(&mut self, f: Input, dt: f64) -> Pose {
+    pub fn next_free_action(&self) -> Option<f64> {
+        self.leisure.deadline()
+    }
+    /// The independent, absolute schedule continues across a suspended
+    /// renderer. Motion only advances by a bounded step on the wake frame.
+    pub fn resident_pose(&mut self, input: Input, dt: f64, now: f64, active: bool) -> Pose {
+        let mut p = self.pose(input, dt);
+        let a = &self.play;
+        let may_play = a.parked
+            || (self.opt.free_mode == 1
+                && !active
+                && !input.down
+                && a.rest.target.is_none()
+                && !a.rest.animating()
+                && a.action == Action::None
+                && a.pounce.is_none()
+                && !a.effects.busy()
+                && !self.motion.chasing()
+                && p.speed < 8.);
+        if !may_play {
+            self.leisure.cancel();
+            self.release.settle(&mut p, now);
+            return p;
+        }
+        let rules = Rules::from_options(&self.opt, a.parked);
+        if let Some((index, phase)) = self
+            .leisure
+            .sample(now, rules, |i| self.skin.free_length(i))
+        {
+            let authored = self.skin.clip_duration(index).is_some();
+            if !authored {
+                self.release.remember(index, phase, now);
+            }
+            leisure::perform(&mut p, index, phase, authored);
+        } else {
+            self.release.settle(&mut p, now);
+        }
+        p
+    }
+    pub fn pose(&mut self, input: Input, dt: f64) -> Pose {
+        // K, F and mouse pins use the same frozen target. Only the final
+        // cursor mask sees live input, including when rendering fish.
+        let f = if self.play.parked {
+            *self.pinned_input.get_or_insert(Input {
+                down: false,
+                clicks: 0,
+                wheel: 0,
+                ..input
+            })
+        } else {
+            input
+        };
         if self.play.rest.target.is_some() && (f.down || f.clicks != 0 || f.wheel != 0) {
             // Reset pursuit before consuming the event so the first click or
             // roll survives the transition out of a paragraph.
@@ -921,6 +1023,18 @@ impl Scene {
         };
         2 * ((scale * reach).ceil() as i32 + 2).min(1024)
     }
+    /// Raw mouse traffic outside the pinned overlay cannot change pixels.
+    /// Always allow one last repaint to erase a previous cursor cutout.
+    pub fn pin_mask_changed(&self, x: i32, y: i32) -> bool {
+        if self.guard.prev == Some((x, y)) {
+            return false;
+        }
+        let Some(p) = self.play.last else { return true };
+        let r =
+            self.extent(p.scale) as f64 / 2. + 24. * self.pinned_input.map_or(1., |f| f.dpi as f64);
+        let near = |(x, y): (i32, i32)| (p.x - x as f64).abs() <= r && (p.y - y as f64).abs() <= r;
+        near((x, y)) || self.guard.prev.is_some_and(near)
+    }
     pub fn draw(
         &mut self,
         s: &mut PixmapMut<'_>,
@@ -931,7 +1045,19 @@ impl Scene {
         top: i32,
     ) -> u8 {
         self.draw_actor(s, f, p, dt, left, top);
-        (self.guard.protect(f, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round() as u8
+        let mut mask = f;
+        if self.play.parked {
+            // Far-away drags must neither dim nor steer a resting animal.
+            let radius = (s.width() as i32 / 2 + (22. * f.dpi).ceil() as i32) as f64;
+            if (p.x - f.x as f64).abs() > radius || (p.y - f.y as f64).abs() > radius {
+                self.guard.prev = Some((f.x, f.y));
+                self.guard.alpha = 1.;
+                return 255;
+            }
+            mask.down = false;
+        }
+        (self.guard.protect(mask, dt, p, s, left, top) as f64 * self.play.rest.opacity()).round()
+            as u8
     }
     fn draw_actor(
         &mut self,
@@ -955,11 +1081,23 @@ impl Scene {
             Appearance::Model(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Frames(v) => v.draw(s, p, x, y),
-            Appearance::Shoal => self.play.display.fish(s, f, p, left, top, dt),
+            Appearance::Shoal => {
+                self.play
+                    .display
+                    .fish(s, self.pinned_input.unwrap_or(f), p, left, top, dt)
+            }
         }
     }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
-        if self.play.rest.animating() || self.play.effects.busy() {
+        if self.leisure.playing() {
+            if let Appearance::Frames(m) = &self.skin {
+                if m.playing_free_clip() {
+                    return m.rate().clamp(6, 60).min(refresh);
+                }
+            }
+            return refresh.min(60);
+        }
+        if self.release.playing() || self.play.rest.animating() || self.play.effects.busy() {
             return refresh;
         }
         let perched = self.play.rest.target.is_some() && !self.has_pointer();
@@ -1000,6 +1138,9 @@ impl Scene {
 #[cfg(test)]
 #[path = "scene/commands.rs"]
 mod commands;
+#[cfg(test)]
+#[path = "scene/leisure_tests.rs"]
+mod leisure_tests;
 #[cfg(test)]
 #[path = "scene/preview.rs"]
 mod preview;
@@ -1465,19 +1606,13 @@ mod tests {
 
     #[test]
     fn pin_then_restore_pet_and_clear_pending_effects() {
-        let mut scene = Scene {
-            skin: Appearance::load(Path::new("."), "蓝羽").unwrap(),
-            opt: Options {
+        let mut scene = Scene::new(
+            Options {
                 selected: "蓝羽".into(),
                 ..Default::default()
             },
-            motion: Motion::new(),
-            play: Interaction::default(),
-            guard: Guard {
-                alpha: 1.,
-                prev: None,
-            },
-        };
+            Appearance::load(Path::new("."), "蓝羽").unwrap(),
+        );
         let mut c = Controls::default();
         let mut f = Input {
             dpi: 1.,
@@ -1613,24 +1748,18 @@ mod tests {
                 ("雪绒", false),
                 ("蓝羽", false),
             ] {
-                let mut scene = Scene {
-                    opt: Options {
+                let mut scene = Scene::new(
+                    Options {
                         sleep: 3,
                         cat_3d,
                         ..Default::default()
                     },
-                    play: Interaction::default(),
-                    motion: Motion::new(),
-                    skin: if cat_3d {
+                    if cat_3d {
                         Appearance::Model(Box::default())
                     } else {
                         Appearance::load(Path::new("."), name).unwrap()
                     },
-                    guard: Guard {
-                        alpha: 1.,
-                        prev: None,
-                    },
-                };
+                );
                 let side = scene.extent(1.25);
                 let mut pixels = Pixmap::new(side as u32, side as u32).unwrap();
                 let mut f = Input {
@@ -1688,13 +1817,7 @@ mod tests {
     #[test]
     fn authored_skin_and_economy_policy() {
         let base = Path::new(".");
-        let mut s = Scene {
-            skin: Appearance::load(base, "墨团").unwrap(),
-            opt: Options::default(),
-            play: Interaction::default(),
-            motion: Motion::new(),
-            guard: Guard::default(),
-        };
+        let mut s = Scene::new(Options::default(), Appearance::load(base, "墨团").unwrap());
         let mut p = Pose::default();
         assert_eq!(s.hz(&p, 0., 144), 144);
         assert_eq!(s.hz(&p, 2., 144), 18);

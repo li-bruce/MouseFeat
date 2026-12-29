@@ -20,8 +20,14 @@ namespace MouseFeat
     {
         internal const int MaxBytes=32768;
         const int MaxFrames=16;
-        static readonly string[] Motions={"idle","walk","run","click","drag","roll","dizzy","sleep","chase","boost","portal"};
-        static readonly string[] Titles={"待机","移动","冲刺","点击","拖动","翻滚","摇晃","睡眠","追赶","加速","传送门"};
+        static readonly string[] Motions=Clips.AllStates;
+        static readonly string[] Titles=new[]{"待机","移动","冲刺","点击","拖动","翻滚","摇晃","睡眠","追赶","加速","传送门"}.Concat(Clips.FreeTitles).ToArray();
+        static readonly string[] FreeHints={
+            "张望 · 2.4 秒。先抬头，身体稍后跟上，尾尖慢半拍回摆。",
+            "伸懒腰 · 2 秒。前腿向前，肩背压低，停一拍后收回。",
+            "洗脸 · 2.4 秒。先抬爪，再低头，两次轻擦后放下。",
+            "扑玩 · 1.6 秒。蓄力、伸爪、落地，末帧接回放松姿态。"
+        };
         static readonly string[] Shapes={"body","legs","tail"};
         static readonly string[] Bones={"head","spine","front","back","sway"};
         static readonly int[] Limits={30,20,40,40,60};
@@ -173,6 +179,15 @@ namespace MouseFeat
         }
 
         internal static void Validate(string json) { new Reader(json).Read(); }
+
+        // Count only authored keys. Procedural and inherited poses are still
+        // playable, but should not inflate the template's coverage indicator.
+        internal static int[] FrameCounts(string json)
+        {
+            var rig=new Reader(json??"").Read();
+            return Motions.Select(key=>rig.Clips.ContainsKey(key)?rig.Clips[key].Count:0).ToArray();
+        }
+
         internal FrameworkElement Root {get; private set;}
         internal double Phase {get {return (double)frame / Math.Max(1,frames.Items.Count);}}
         readonly Window owner;
@@ -314,7 +329,8 @@ namespace MouseFeat
                 foreach(string name in Motions) {
                     var source=rig.Source(name);
                     string status=source==null?"内置":source!=name?"沿用"+Titles[Array.IndexOf(Motions,source)]:rig.Clips[name].Count+" 帧";
-                    motions.Items.Add(Titles[Array.IndexOf(Motions,name)]+"  ·  "+status);
+                    string group=Clips.FreeStates.Contains(name)?"自由 · ":Clips.ChaseStates.Contains(name)?"互动 · ":"";
+                    motions.Items.Add(group+Titles[Array.IndexOf(Motions,name)]+"  ·  "+status);
                 }
                 motions.SelectedIndex=Array.IndexOf(Motions,key);
                 Get<TextBlock>("Coverage").Text="自制 "+rig.Clips.Count+" / "+Motions.Length;
@@ -349,7 +365,8 @@ namespace MouseFeat
                     sliders[i].Value=val;
                     amounts[i].Text=ValueLabel(i,val);
                 }
-                Get<TextBlock>("Hint").Text=src==null?
+                int free=Array.IndexOf(Clips.FreeStates,key);
+                Get<TextBlock>("Hint").Text=free>=0?FreeHints[free]:src==null?
                     "拖动关节滑杆可添加第一帧。其他动作仍会自动播放。":src!=key?
                     "此动作沿用已有关键帧。调整滑杆会创建独立副本，原动作保持不变。":count==1?
                     "单帧会保持当前偏移。点「加帧」复制这一帧，再拖动滑杆制作变化。":

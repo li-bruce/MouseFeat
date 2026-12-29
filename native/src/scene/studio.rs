@@ -27,6 +27,13 @@ pub struct Frame {
     boost_percent: i32,
     portal_clicks: i32,
     releases: i32,
+    free_mode: i32,
+    free_delay: i32,
+    free_interval: i32,
+    look_weight: i32,
+    stretch_weight: i32,
+    groom_weight: i32,
+    play_weight: i32,
 }
 
 pub struct Preview {
@@ -172,7 +179,7 @@ fn sample(action: i32, t: f64, scale: f32, w: f64, h: f64) -> Pose {
     let sleeping = action == 7;
     let mut p = Pose {
         time: t,
-        state: chase::STATES
+        state: crate::model::STATES
             .get(action as usize)
             .copied()
             .unwrap_or("idle"),
@@ -262,22 +269,52 @@ fn draw_target(dst: &mut PixmapMut<'_>, f: Input) {
     }
 }
 
+// A solo clip loops at the author's FPS. The guided playlist demonstrates
+// all four slots in order, while the sandbox exercises the real sampler.
+fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f64)> {
+    if args.action == 15 {
+        let mut rules = Rules::from_options(&scene.opt, args.free_mode == 2);
+        // Only shorten the pauses. Keep the authored movement rate intact.
+        rules.delay = (rules.delay * 0.10).clamp(0.16, 1.5);
+        rules.interval = (rules.interval * 0.10).clamp(0.35, 2.);
+        scene
+            .leisure
+            .sample(t, rules, |i| scene.skin.free_length(i))
+    } else if args.action == 16 {
+        let spans = std::array::from_fn::<_, 4, _>(|i| scene.skin.free_length(i));
+        let mut elapsed = t % spans.iter().sum::<f64>();
+        for (i, span) in spans.into_iter().enumerate() {
+            if elapsed < span {
+                return Some((i, elapsed / span));
+            }
+            elapsed -= span;
+        }
+        Some((0, 0.))
+    } else {
+        let index = args.action as usize - leisure::FIRST;
+        Some((index, (t / scene.skin.free_length(index)).fract()))
+    }
+}
+
 impl Preview {
     fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame) -> u8 {
         let scene = &mut self.scene;
         let (w, h) = (dst.width() as f64, dst.height() as f64);
         let t = args.time.max(0.);
         let dt = args.delta.clamp(0.0001, 0.1);
-        let live = args.live != 0;
+        let free = (11..=16).contains(&args.action);
+        let props = args.action == 17;
+        let live = args.live != 0 && !free;
         let demo = scene.play.mode != Mode::Off;
         let scripted = matches!(args.action, 9 | 10);
-        let pursuit = (!demo && args.action == PURSUIT) || scripted;
+        let pursuit = (!demo && args.action == PURSUIT) || scripted || props;
         let reset = self.last_action != args.action || t < self.last_time || (self.live != live);
         let before = if reset { 0. } else { self.last_time };
         self.last_time = t;
         self.last_action = args.action;
         if reset {
             self.taps.clear();
+            scene.leisure.cancel();
             if !live && (!pursuit || !self.pursuit || scripted) {
                 scene.play.effects = Effects::default();
             }
@@ -299,6 +336,13 @@ impl Preview {
         opt.size = size;
         opt.boost_percent = args.boost_percent;
         opt.portal_clicks = args.portal_clicks;
+        opt.free_mode = args.free_mode;
+        opt.free_delay = args.free_delay;
+        opt.free_interval = args.free_interval;
+        opt.look_weight = args.look_weight;
+        opt.stretch_weight = args.stretch_weight;
+        opt.groom_weight = args.groom_weight;
+        opt.play_weight = args.play_weight;
         opt.distance = args.distance.clamp(0, 80);
         opt.response = args.response.clamp(0, 100);
         opt.sleep = args.sleep.clamp(3, 120);
@@ -309,6 +353,7 @@ impl Preview {
                 1 => "laser",
                 2 => "bait",
                 3 => "wand",
+                4 => "none",
                 _ if fish => "bait",
                 _ => "laser",
             };
@@ -357,12 +402,40 @@ impl Preview {
             let mut p = sample(base, phase * 0.78, 4.3 * zoom.min(1.14), w, h);
             p.step = phase * TAU;
             p.rig_phase = args.rig_phase;
-            p.state = chase::STATES
+            p.state = crate::model::STATES
                 .get(args.action as usize)
                 .copied()
                 .unwrap_or("idle");
             p.boost = if args.action == 9 { 1. } else { 0. };
+            if (11..=14).contains(&args.action) {
+                leisure::perform(&mut p, args.action as usize - leisure::FIRST, phase, false);
+            }
             scene.draw_actor(dst, Input::default(), &p, dt, 0, 0);
+            return 255;
+        }
+        if free {
+            let k = if fish {
+                2.35 * zoom
+            } else {
+                4.2 * zoom.min(1.15)
+            };
+            let mut pose = sample(0, t, k, w, h);
+            if let Some((index, phase)) = leisure_preview(scene, args, t) {
+                leisure::perform(
+                    &mut pose,
+                    index,
+                    phase,
+                    scene.skin.clip_duration(index).is_some(),
+                );
+            }
+            self.transition.last = Some(pose);
+            let f = Input {
+                x: (w * 0.7) as i32,
+                y: (h * 0.45) as i32,
+                dpi: k,
+                ..Default::default()
+            };
+            scene.draw_actor(dst, f, &pose, dt, 0, 0);
             return 255;
         }
         if args.action == -1 {
@@ -493,6 +566,17 @@ impl Preview {
         }
         let mut pose = scene.pose(f, dt);
         self.transition.apply(&mut pose, changed, dt);
+        if props {
+            let prop = match args.prop {
+                1 => "laser",
+                2 => "bait",
+                3 => "wand",
+                _ => "none",
+            };
+            scene.draw_actor(dst, f, &pose, dt, 0, 0);
+            scene.play.display.pointer(dst, prop, f, &pose, 0, 0, dt);
+            return 255;
+        }
         if !live && (demo || pursuit) {
             pose.nap = 0.;
             scene.draw_actor(dst, f, &pose, dt, 0, 0);
@@ -515,7 +599,7 @@ impl Preview {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mf_preview_frame_v3(
+pub unsafe extern "C" fn mf_preview_frame_v4(
     ptr: *mut Preview,
     pixels: *mut u8,
     w: i32,

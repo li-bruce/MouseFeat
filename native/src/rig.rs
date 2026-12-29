@@ -1,7 +1,7 @@
 //! Small, data-only animation layers for the ink cat. Joint rotations are
 //! relative to the procedural pose, so a missing track costs no motion.
-use crate::chase::STATES as NAMES;
 use crate::model::Pose;
+use crate::model::STATES as NAMES;
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::fmt;
@@ -227,6 +227,7 @@ impl Rig {
             // Follow the actual gate phase across frames skipped while the
             // actor is fully hidden, including a fallback click clip.
             _ if p.state == "portal" && p.gate > 0. => p.gate,
+            "look" | "stretch" | "groom" | "play" => p.free_phase,
             "walk" | "run" | "chase" | "boost" => p.step / std::f64::consts::TAU,
             "idle" => age / 2.,
             "sleep" => age / 3.,

@@ -15,6 +15,8 @@ namespace MouseFeat
         public int Version = 1;
         public string Name, Body, Belly, Inner, Iris, Ears, Tail, Mark, Image, Animation;
         public float Bulk = 1f, TailLength = 1f;
+        // Optional portable profile. Only the selected policy reaches the desktop.
+        public string Profile;
 
         public Pet Copy() { return (Pet)MemberwiseClone(); }
     }
@@ -28,6 +30,8 @@ namespace MouseFeat
         public bool ChasePlay = false;
         public int BoostPercent = 35, PortalClicks = 4;
         public string CatRig = "";
+        public int FreeMode=1, FreeDelay=5, FreeInterval=9;
+        public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }
@@ -199,12 +203,14 @@ namespace MouseFeat
 
         internal static void ReadChase(Options value, IDictionary<string,object> map)
         {
+            ActivityPolicy.Read(value,map);
             if(map.ContainsKey("CatRig"))value.CatRig=Field<string>(map,"CatRig");
             if(map.ContainsKey("BoostPercent"))value.BoostPercent=Field<int>(map,"BoostPercent");
             if(map.ContainsKey("PortalClicks"))value.PortalClicks=Field<int>(map,"PortalClicks");
         }
         internal static void ValidateSceneSettings(Options value)
         {
+            ActivityPolicy.Validate(value);
             RigEditor.Validate(value.CatRig);
             if (value.BoostPercent<0 || value.BoostPercent>70 ||
                 (value.PortalClicks!=0 && (value.PortalClicks<3 || value.PortalClicks>6)))
@@ -213,7 +219,7 @@ namespace MouseFeat
             if (value.Scene != "" && value.Scene != "laser" && value.Scene != "fish")
                 throw new InvalidDataException("未知追逐场景。");
             if (value.ScenePointer != "" && value.ScenePointer != "laser" &&
-                value.ScenePointer != "bait" && value.ScenePointer != "wand")
+                value.ScenePointer != "bait" && value.ScenePointer != "wand" && !(value.Scene=="" && value.ScenePointer=="none"))
                 throw new InvalidDataException("未知场景道具。");
             if (value.Size < 60 || value.Size > 200 || value.Sleep < 3 || value.Sleep > 120 ||
                 value.SceneDistance < -1 || value.SceneDistance > 80 || value.SceneResponse < -1 || value.SceneResponse > 100)
@@ -222,6 +228,7 @@ namespace MouseFeat
 
         private static void Validate(Pet p)
         {
+            if(!String.IsNullOrEmpty(p.Profile)) ProjectProfile.Read(p,new Options());
             if (p.Version != 1) throw new InvalidDataException("这个宠物包的版本不受支持，目前支持版本 1。");
             ValidateName(p.Name);
             foreach (string color in new[] { p.Body, p.Belly, p.Inner, p.Iris })
@@ -264,6 +271,7 @@ namespace MouseFeat
                 Ears = Field<string>(map, "Ears"), Tail = Field<string>(map, "Tail"),
                 Mark = Field<string>(map, "Mark")
             };
+            if(map.ContainsKey("Profile") && map["Profile"]!=null) p.Profile=Field<string>(map,"Profile");
             if (map.ContainsKey("Bulk")) p.Bulk = Number(map, "Bulk");
             if (map.ContainsKey("TailLength")) p.TailLength = Number(map, "TailLength");
             if (map.ContainsKey("Image") && map["Image"] != null) p.Image = Field<string>(map, "Image");

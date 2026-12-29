@@ -39,6 +39,7 @@ const KEYS: &[(u8, &str)] = &[
     (b'M', "互动模式"),
     (b'P', "暂停跟随"),
     (b'K', "原地停留"),
+    (b'F', "自在玩"),
     (b'T', "切换道具"),
     (b'R', "阅读避让"),
     (b'1', "黑猫追激光"),
@@ -439,13 +440,15 @@ impl Window {
         let mut title = format!("MouseFeat · {mode}");
         if self.paused {
             title += " · 已暂停"
+        } else if self.ctl.freestyle {
+            title += " · 自在玩"
         } else if self.ctl.parked {
-            title += " · 原地停留"
+            title += " · 已固定 · 自在玩"
         }
         if self.ctl.reading {
             title += " · 阅读避让";
         }
-        if self.ctl.mode != Mode::Off {
+        if self.ctl.mode != Mode::Off && !self.ctl.fixed() {
             title += " · ";
             title += match self.ctl.pointer.as_str() {
                 "none" => "无道具",
@@ -485,13 +488,9 @@ impl Window {
             b'0' => self.ctl.switch(Mode::Off),
             b'1' => self.ctl.switch(Mode::Laser),
             b'2' => self.ctl.switch(Mode::Fish),
-            b'K' => {
-                if self.ctl.mode == Mode::Off {
-                    self.ctl.switch(Mode::Pet)
-                }
-                self.ctl.parked = !self.ctl.parked;
-            }
-            b'T' => self.ctl.cycle(),
+            b'F' => self.ctl.toggle_free(),
+            b'K' => self.ctl.toggle_pin(),
+            b'T' if !self.ctl.fixed() => self.ctl.cycle(),
             b'R' => self.ctl.reading = !self.ctl.reading,
             _ => return,
         }
@@ -502,7 +501,9 @@ impl Window {
             s.wheel = 0;
         });
         self.changed = true;
-        if matches!(key, b'1' | b'2' | b'K' | b'T' | b'M') && self.ctl.mode != Mode::Off {
+        if matches!(key, b'K' | b'F')
+            || (matches!(key, b'1' | b'2' | b'T' | b'M') && self.ctl.mode != Mode::Off)
+        {
             self.set_pause(false);
         }
         self.status();
@@ -606,12 +607,13 @@ impl Window {
             return;
         }
         for (i, &(key, title)) in KEYS.iter().enumerate() {
-            if i == 2 || i == 5 || i == 8 {
+            if matches!(key, b'K' | b'1' | b'O') {
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
             }
             let checked = match key {
                 b'M' => self.ctl.mode != Mode::Off,
                 b'K' => self.ctl.parked,
+                b'F' => self.ctl.freestyle,
                 b'R' => self.ctl.reading,
                 b'1' => self.ctl.mode == Mode::Laser,
                 b'2' => self.ctl.mode == Mode::Fish,
@@ -619,7 +621,8 @@ impl Window {
             };
             let label = match key {
                 b'P' if self.paused => "恢复跟随",
-                b'K' if self.ctl.parked => "继续跟随",
+                b'K' if self.ctl.fixed() => "继续跟随",
+                b'F' if self.ctl.fixed() => "结束自在玩",
                 _ => title,
             };
             let suffix = if self.keys & (1 << i) != 0 {
@@ -686,7 +689,7 @@ impl Window {
                 let live = &mut self.ctl;
                 let config = crate::control::Config::load(&crate::scene::data_root());
                 live.reading = config.reading;
-                if live.mode == Mode::Pet {
+                if live.mode == Mode::Pet && live.pet_pointer.is_empty() {
                     live.pointer.clone_from(&config.pointer);
                 }
                 live.config = config;
@@ -695,8 +698,11 @@ impl Window {
                 self.changed = true;
                 self.status();
             }
+            11 => self.shortcut(b'F'),
             6..=9 => {
+                let pointer = std::mem::take(&mut self.ctl.pet_pointer);
                 self.ctl = Controls::load(&crate::scene::data_root());
+                self.ctl.pet_pointer = pointer;
                 self.keys(true);
                 self.shortcut(match code {
                     6 => b'M',
@@ -751,6 +757,40 @@ impl Window {
             e.exit |= EVENTS.with(|v| v.get().exit);
         }
         e
+    }
+
+    // While pinned, evaluate only a possible unlock and the cursor safety
+    // mask. Crossing the rest of the desktop never wakes the animator.
+    unsafe fn poll_pin(&mut self, scene: &Scene, e: &mut Pending) -> bool {
+        let mut pt = POINT { x: 0, y: 0 };
+        let now = GetTickCount();
+        if e.input || self.ctl.unlock_wait(now).is_some() {
+            if e.overflow || GetCursorPos(&mut pt) == 0 {
+                self.ctl.clear_events();
+                e.input = false;
+            } else {
+                self.ctl.update_with_chase(
+                    &e.edges[..e.len],
+                    now,
+                    pt.x,
+                    pt.y,
+                    e.wheel / 120,
+                    None,
+                    |_| false,
+                );
+            }
+            e.input &= scene.pin_mask_changed(pt.x, pt.y);
+        }
+        // Edges handled here must not also reach the normal input path.
+        e.len = 0;
+        e.clicks = 0;
+        e.wheel = 0;
+        e.overflow = false;
+        if !self.ctl.fixed() {
+            self.status();
+            return true;
+        }
+        false
     }
 
     // A null deadline means true suspension: no polling, no timer, no render callbacks.
@@ -865,13 +905,18 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut timings = Vec::new();
         let mut intervals = Vec::new();
         let mut freeze_at = None;
+        // The existing sleep benchmark expects a completely motionless idle.
+        // Opt in to exercising the actual timer wake-ups in an isolated run.
+        let probe_activity = probe && std::env::args_os().any(|a| a == "--probe-activity");
+        let mut free_times = Vec::new();
+        let mut timer_wakes = 0;
         let mut woke = false;
         let mut frozen_frames = 0;
         if !tray && !probe {
             win.open()
         }
         loop {
-            let e = win.pump(&mut scene);
+            let mut e = win.pump(&mut scene);
             if e.exit {
                 break;
             }
@@ -882,7 +927,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 next = 0.;
                 raw = false;
             }
-            let observe = !probe && win.ctl.reading && !win.paused && !win.over && !win.ctl.parked;
+            let observe = !probe && win.ctl.reading && !win.paused && !win.over && !win.ctl.fixed();
             if watch.update(observe, e) {
                 caret_pending = true;
                 focus_pending |= e.focus;
@@ -909,7 +954,15 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if !win.visible || e.display {
                 next = 0.;
             }
-            let changed = std::mem::take(&mut win.changed);
+            let mut changed = std::mem::take(&mut win.changed);
+            if win.ctl.fixed() && !changed && !probe && win.poll_pin(&scene, &mut e) {
+                changed = true;
+                raw = false;
+                next = 0.;
+                wheel = 0;
+                clicks = 0;
+                edge_count = 0;
+            }
             if changed {
                 activity = now;
             }
@@ -928,11 +981,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if raw {
                 next = next.min(last + 1. / display.refresh as f64);
             }
+            if let Some(at) = scene.next_free_action() {
+                next = next.min(at);
+            }
             if now < next {
                 let deadline = if hz == 0 && !raw && win.raw && !probe {
-                    None
+                    // No polling: wake once at the scheduled idle action, or
+                    // sleep indefinitely when disabled or reading.
+                    scene.next_free_action().map(|at| at - now)
                 } else {
                     Some(next - now)
+                };
+                let deadline = if let Some(delay) = win.ctl.unlock_wait(GetTickCount()) {
+                    Some(delay.min(deadline.unwrap_or(delay)))
+                } else {
+                    deadline
                 };
                 win.wait(deadline, !raw && hz < display.refresh)?;
                 continue;
@@ -987,7 +1050,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 f.clicks = 1;
             }
             let mut command = false;
-            if win.ctl.mode != Mode::Off {
+            if win.ctl.mode != Mode::Off && !win.ctl.fixed() {
                 let old = win.ctl.parked;
                 let old_pointer = win.ctl.pointer_revision;
                 let rules = if probe || win.ctl.parked {
@@ -1017,19 +1080,26 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             } else {
                 None
             };
+            let moving = f.x != prev.x || f.y != prev.y;
+            let mask_only = win.ctl.fixed() && moving && scene.pin_mask_changed(f.x, f.y);
             let active = foreground_changed
                 || changed
                 || command
-                || f.x != prev.x
-                || f.y != prev.y
-                || f.clicks != 0
-                || f.wheel != 0
-                || f.down != prev.down
-                || !win.visible;
+                || !win.visible
+                || (!win.ctl.fixed()
+                    && (moving || f.clicks != 0 || f.wheel != 0 || f.down != prev.down));
             if active {
                 activity = now;
             }
-            if hz == 0 && !active && caret_event.is_none() && !e.display && win.visible && next > 0.
+            let free_due = scene.next_free_action().is_some_and(|at| at <= now);
+            if hz == 0
+                && !free_due
+                && !active
+                && !mask_only
+                && caret_event.is_none()
+                && !e.display
+                && win.visible
+                && next > 0.
             {
                 if probe {
                     next = 20.;
@@ -1051,7 +1121,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if let Some(position) = caret_event {
                 scene.caret(position, foreground_changed);
             }
-            let pose = scene.pose(f, dt);
+            let pose = if probe && !probe_activity {
+                scene.pose(f, dt)
+            } else {
+                scene.resident_pose(f, dt, now, active || caret_event.is_some() || e.display)
+            };
             let side = scene.extent(pose.scale);
             if surface.as_ref().is_none_or(|s| s.side != side) {
                 surface = Some(Surface::new(side)?)
@@ -1067,7 +1141,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                     timings.push(t.elapsed().as_micros());
                     intervals.push((dt * 1e6) as u64);
                 }
-                if freeze_at.is_some() && now < 20. {
+                if probe_activity && crate::leisure::slot(pose.state).is_some() {
+                    free_times.push(t.elapsed().as_micros());
+                    if free_due && hz == 0 {
+                        timer_wakes += 1;
+                    }
+                } else if freeze_at.is_some() && now < 20. && (!probe_activity || hz == 0) {
                     frozen_frames += 1;
                 }
                 if now >= 20. && pose.nap < 0.01 {
@@ -1090,10 +1169,13 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         if probe {
             timings.sort_unstable();
             intervals.sort_unstable();
+            free_times.sort_unstable();
             if timings.is_empty() {
                 return Err("No moving frames".into());
             }
             let stats = serde_json::json!({"submitted":submitted,"active":timings.len(),"median_us":timings[timings.len()/2],
+                "free_frames":free_times.len(),"free_p95_us":free_times.get(free_times.len()*95/100),
+                "timer_wakes":timer_wakes,
                 "p95_us":timings[timings.len()*95/100],"refresh":display.refresh,
                 "interval_median_us":intervals[intervals.len()/2],"interval_p95_us":intervals[intervals.len()*95/100],
                 "raw_input":win.raw,"freeze_at":freeze_at,"sleep_redraws":frozen_frames,"woke":woke});

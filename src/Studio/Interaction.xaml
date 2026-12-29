@@ -78,10 +78,10 @@
               <TextBlock Text="按住 Ctrl + Alt，再按下列按键" Style="{StaticResource Hint}"/>
               <Grid Margin="0,6,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <TextBlock LineHeight="23" Text="M　互动开关&#10;K　停留 / 继续&#10;T　切换道具&#10;R　阅读避让"/>
+                <TextBlock LineHeight="23" Text="M　互动开关&#10;K　固定 / 解除&#10;T　切换道具&#10;R　阅读避让"/>
                 <TextBlock Grid.Column="1" LineHeight="23" Text="P　暂停 / 恢复&#10;O　打开工坊&#10;1 / 2　追逐演示&#10;0　回到普通跟随"/>
               </Grid>
-              <TextBlock Text="快捷键被占用时，可从托盘右键菜单操作。" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+              <TextBlock Text="F　自在玩 / 召回　·　也可从托盘切换" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
             </StackPanel>
           </Border>
           <Border Grid.Column="2" CornerRadius="18" Padding="22,19" Background="White" BorderBrush="#DEE7E1" BorderThickness="1">
@@ -90,7 +90,7 @@
                 <Button DockPanel.Dock="Right" Name="Defaults" Content="恢复默认绑定" Padding="8,3" FontSize="12"/>
                 <TextBlock Text="鼠标指令 · 9 项" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
               </DockPanel>
-              <TextBlock Text="按下立即生效，松开后等 300 毫秒区分单击和连击。&#10;拖动会取消长按与连击。仅在互动模式生效。" Style="{StaticResource Hint}" Margin="0,12,0,10"/>
+              <TextBlock Text="默认双击中键固定休息，再双击解除。固定后只播放自由动作，不响应其他鼠标指令。" Style="{StaticResource Hint}" Margin="0,12,0,10"/>
               <StackPanel Name="Mappings"/>
               <TextBlock Style="{StaticResource Hint}" Margin="0,13,0,0" Text="指令不会拦截原应用的点击和滚动。按 Ctrl + Alt + M 可随时关闭互动。"/>
             </StackPanel>

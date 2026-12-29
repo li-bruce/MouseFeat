@@ -21,6 +21,9 @@ namespace MouseFeat
         internal static void Run()
         {
             RigEditor.Validate("");
+            Checks.Require(RigEditor.FrameCounts("").SequenceEqual(new int[15]),"no authored poses");
+            var sparse=RigEditor.FrameCounts("{\"version\":1,\"clips\":{\"walk\":[{}],\"play\":[{},{}]}}");
+            Checks.Require(sparse.Length==15 && sparse[1]==1 && sparse[14]==2 && sparse.Sum()==3,"frame counts exclude inherited poses");
             RigEditor.Validate("{\"version\":1}");
             RigEditor.Validate("{\"version\":1,\"body\":0.75,\"legs\":1.25,\"tail\":1,\"clips\":{\"portal\":[{\"sway\":-60}]}}");
             foreach(string json in new[]{"{}","[]","null","{\"version\":1,}","{\"version\":1.0}",
@@ -40,9 +43,19 @@ namespace MouseFeat
             var frames=(ComboBox)root.FindName("Keyframe");
             var head=(Slider)root.FindName("Rig_head");
             var tail=(Slider)root.FindName("Rig_tail");
-            Checks.Require(motions.Items.Count==11 && !frames.IsEnabled,"built-in 3D actions");
+            Checks.Require(motions.Items.Count==15 && !frames.IsEnabled,"built-in 3D actions");
             Click(root,"Example");
             Checks.Require(jsonOut.Length>0 && motion.Length>0,"embedded rig example");
+            Checks.Require(((TextBlock)root.FindName("Coverage")).Text.Contains("15 / 15"),"complete 3D demo");
+            for(int i=0;i<Clips.FreeStates.Length;i++){
+                motions.SelectedIndex=11+i;
+                Checks.Require(motion==Clips.FreeStates[i] && frames.Items.Count>=4,"free pose "+motion);
+                Checks.Require(((TextBlock)root.FindName("Hint")).Text.Contains(Clips.FreeTitles[i]),"free editing hint");
+            }
+            editor.Load("{\"version\":1,\"clips\":{\"stretch\":[{\"head\":8}]}}");
+            Checks.Require(motion=="stretch" && head.Value==8,"standalone stretch");
+            editor.SelectMotion("look");
+            Checks.Require(!frames.IsEnabled && head.Value==0,"procedural fallback for missing look");
             editor.Load("{\"version\":1,\"clips\":{\"walk\":[{\"head\":9},{\"sway\":14}]}}");
             Checks.Require(motion=="walk" && head.Value==9,"preview imported motion");
             motions.SelectedIndex=9;

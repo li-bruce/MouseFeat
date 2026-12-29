@@ -206,6 +206,9 @@ impl Motion {
         pose.speed = 0.;
         pose.run = 0.;
         pose.grip = 0.;
+        pose.free_phase = 0.;
+        pose.wash = 0.;
+        pose.stretch = 0.;
         *self = Self {
             pose,
             started: true,

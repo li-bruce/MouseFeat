@@ -19,6 +19,7 @@ namespace MouseFeat
             {
                 PackChecks.Run();
                 ChasePackChecks();
+                AssetChecks.Run();
                 Console.WriteLine("PASS packs, PNG, ZIP and preferences");
                 SleepChecks.Run(args.Contains("--soak"));
                 MotionChecks();
@@ -64,6 +65,10 @@ namespace MouseFeat
                 string boost=Directory.CreateDirectory(Path.Combine(dir,"boost")).FullName;
                 File.Copy(idle,Path.Combine(boost,"01.png"));
                 File.Copy(idle,Path.Combine(boost,"02.png"));
+                using(var legacy=new Clips(Convert.FromBase64String(Import.Load(dir).Animation))) {
+                    Require(legacy.Actions.Length==11 && legacy.Describe("groom")=="沿用 idle","legacy eleven-sheet pack");
+                }
+                foreach(string key in Clips.FreeStates) File.Copy(idle,Path.Combine(dir,key+".png"));
                 var pet=Import.Load(dir);
                 pet.Name="追逐二号";
                 byte[] renamed=Import.RenamedZip(pet);
@@ -77,7 +82,7 @@ namespace MouseFeat
                             using(var output=zip.CreateEntry("pet/"+item.Name).Open()) input.CopyTo(output);
                     }
                     using(var clips=new Clips(stream.ToArray())) {
-                        Require(clips.Name==pet.Name && clips.Actions.Length==11 && clips.Actions.SequenceEqual(Clips.AllStates),
+                        Require(clips.Name==pet.Name && clips.Actions.Length==15 && clips.Actions.SequenceEqual(Clips.AllStates),
                             "full chase pack rename and re-import");
                         Require(clips.Rate(9)==24 && clips.Frames(9)==2 && clips.Rate(10)==20,"extra clip timing");
                     }
@@ -90,7 +95,7 @@ namespace MouseFeat
                 }
             }
             finally { Directory.Delete(dir,true); }
-            Console.WriteLine("PASS optional chase clips, 11-sheet round trip and validation");
+            Console.WriteLine("PASS optional chase and free clips, 11/15-sheet round trip and validation");
         }
         static double Pct(List<double> values,double quantile)
         {

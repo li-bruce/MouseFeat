@@ -16,7 +16,7 @@ namespace MouseFeat
         static readonly string[] Events={"左键按下","左键单击","左键双击","左键三连击","左键长按  500 ms","右键按下","中键按下","滚轮向上","滚轮向下"};
         static readonly string[] Defaults={"click","none","jump","park","sleep","none","park","roll","dizzy"};
         static readonly string[] Codes={"none","park","next","jump","idle","walk","run","click","drag","roll","dizzy","sleep"};
-        static readonly string[] Titles={"无指令","停留 / 继续跟随","切换道具","跳跃","待机 · idle","移动 · walk","冲刺 · run","点击 · click","拖动 · drag","翻滚 · roll","摇晃 · dizzy","睡眠 · sleep"};
+        static readonly string[] Titles={"无指令","固定休息 / 解除固定","切换道具","跳跃","待机 · idle","移动 · walk","冲刺 · run","点击 · click","拖动 · drag","翻滚 · roll","摇晃 · dizzy","睡眠 · sleep"};
         static string Config {get{return Path.Combine(Packs.Root,"play.json");}}
         static string Folder {get{return Path.Combine(Packs.Root,"Pointers");}}
         internal readonly UserControl View;
@@ -58,7 +58,16 @@ namespace MouseFeat
                 System.Windows.Automation.AutomationProperties.SetName(input,Events[i]);
                 DockPanel.SetDock(input,Dock.Right);
                 row.Children.Add(input);
-                row.Children.Add(new TextBlock{Text=Events[i],VerticalAlignment=VerticalAlignment.Center});
+                var label=new TextBlock{Text=Events[i],VerticalAlignment=VerticalAlignment.Center};
+                if(Keys[i]=="Middle"){
+                    Action update=()=>{
+                        label.Text=input.SelectedIndex==1?"中键双击":"中键按下";
+                        System.Windows.Automation.AutomationProperties.SetName(input,label.Text);
+                    };
+                    input.SelectionChanged+=(s,e)=>update();
+                    update();
+                }
+                row.Children.Add(label);
                 Get<StackPanel>("Mappings").Children.Add(row);
                 Mappings[i]=input;
             }

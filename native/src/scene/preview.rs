@@ -249,19 +249,13 @@ fn tap_cue(out: &mut Pixmap, f: Input, frame: i32) {
 
 fn replay(dir: &Path, mode: Mode, frames: i32, view: View) {
     std::fs::create_dir_all(dir).unwrap();
-    let mut scene = Scene {
-        skin: Appearance::from_pet(CAT, "墨团").unwrap(),
-        play: Interaction::default(),
-        motion: Motion::new(),
-        opt: Options {
+    let mut scene = Scene::new(
+        Options {
             size: if mode == Mode::Fish { 112 } else { 104 },
             ..Options::default()
         },
-        guard: Guard {
-            prev: None,
-            alpha: 1.,
-        },
-    };
+        Appearance::from_pet(CAT, "墨团").unwrap(),
+    );
     let portal = view == View::Portal;
     if portal {
         scene.opt.chase_play = true;

@@ -1,0 +1,50 @@
+{
+  "format": "mousefeat-authoring-guide",
+  "version": 1,
+  "demo": {
+    "frames": "examples/ink-cat-2d.zip",
+    "drawingKit": "examples/ink-cat-2d-template.zip",
+    "rig": "examples/ink-cat.rig.json"
+  },
+  "frames": {
+    "manifest": "pet.json",
+    "cell": 128,
+    "anchor": [0.5, 0.5],
+    "facing": "right",
+    "cellRange": [32, 512],
+    "framesPerClip": [1, 32],
+    "fpsRange": [1, 60],
+    "zipMaxBytes": 12582912,
+    "maxPixels": 16777216,
+    "required": ["idle"]
+  },
+  "rig": {
+    "model": "ink-cat",
+    "version": 1,
+    "requiredClips": [],
+    "keysPerProvidedClip": [1, 16],
+    "scale": {"body": [0.75, 1.25], "legs": [0.75, 1.25], "tail": [0.75, 1.25]},
+    "degrees": {"head": [-30, 30], "spine": [-20, 20], "front": [-40, 40], "back": [-40, 40], "sway": [-60, 60]}
+  },
+  "sequences": [
+    {"id":"idle",   "group":"base",     "title":"待机",  "frames":8,  "fps":8,  "keys":4},
+    {"id":"walk",   "group":"base",     "title":"移动",  "frames":24, "fps":32, "keys":4},
+    {"id":"run",    "group":"base",     "title":"冲刺",  "frames":16, "fps":40, "keys":4},
+    {"id":"click",  "group":"base",     "title":"点击",  "frames":6,  "fps":20, "keys":4},
+    {"id":"drag",   "group":"gesture",  "title":"拖动",  "frames":6,  "fps":12, "keys":2},
+    {"id":"roll",   "group":"gesture",  "title":"翻滚",  "frames":12, "fps":24, "keys":3},
+    {"id":"dizzy",  "group":"gesture",  "title":"摇晃",  "frames":10, "fps":10, "keys":2},
+    {"id":"sleep",  "group":"gesture",  "title":"睡眠",  "frames":8,  "fps":6,  "keys":2},
+    {"id":"chase",  "group":"pursuit",  "title":"追赶",  "frames":16, "fps":40, "keys":4},
+    {"id":"boost",  "group":"pursuit",  "title":"提速",  "frames":16, "fps":52, "keys":4},
+    {"id":"portal", "group":"pursuit",  "title":"传送",  "frames":12, "fps":24, "keys":4},
+    {"id":"look",   "group":"leisure",  "title":"张望",  "frames":24, "fps":10, "keys":8,  "seconds":2.4,"weight":4},
+    {"id":"stretch","group":"leisure",  "title":"伸懒腰","frames":24, "fps":12, "keys":8,  "seconds":2.0,"weight":3},
+    {"id":"groom",  "group":"leisure",  "title":"洗脸",  "frames":24, "fps":10, "keys":10, "seconds":2.4,"weight":2},
+    {"id":"play",   "group":"leisure",  "title":"扑玩",  "frames":24, "fps":15, "keys":8,  "seconds":1.6,"weight":1}
+  ],
+  "pointer": {"preset":["", "laser", "bait", "wand", "none"], "custom":"local-png", "maxBytes":2097152, "sideMax":1024},
+  "activity":{"FreeMode":1, "FreeDelay":5, "FreeInterval":9, "LookWeight":4, "StretchWeight":3, "GroomWeight":2, "PlayWeight":1},
+  "pursuit":{"BoostPercent":35,"PortalClicks":4},
+  "projectExtension":".pet.json"
+}
