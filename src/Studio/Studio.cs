@@ -46,6 +46,7 @@ namespace MouseFeat
         public Window Window { get {return win;} }
         internal Action<int> Notify;
         internal bool InSettings {get;private set;}
+        internal Interaction Settings {get;private set;}
         internal void TestFrame() { stage.Render(options,true); ShowFrame(); }
         public bool Over { get {return win.IsVisible && win.IsMouseOver;} }
         public T Get<T>(string key) where T:FrameworkElement { return (T)win.FindName(key); }
@@ -86,21 +87,17 @@ namespace MouseFeat
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             Btn("Guide").Click+=(s,e)=>Try(Guide);
             Btn("Kit").Click+=(s,e)=>Try(ExportKit);
-            Btn("Interactions").Click+=(s,e)=>Try(()=>{
-                var panel=new Interaction();
-                panel.Window.Owner=win;
-                InSettings=true;
-                if(Notify!=null)Notify(2);
-                try {
-                    if(panel.Window.ShowDialog()==true){
-                        if(Notify!=null)Notify(panel.Result);
-                        Note(panel.Result==9?"设置已保存。当前为普通跟随。":"互动已开启。移出工坊试玩，从托盘右键菜单可退出互动。");
-                    }
-                } finally {
-                    InSettings=false;
-                    if(Notify!=null)Notify(Over?2:3);
-                }
-            });
+            Settings=new Interaction();
+            Settings.Committed=code=>{
+                if(Notify!=null)Notify(code);
+                ReadingStatus();
+            };
+            Get<ContentControl>("SettingsHost").Content=Settings.View;
+            Btn("Interactions").Click+=(s,e)=>Page(true);
+            Btn("ReadingLink").Click+=(s,e)=>Page(true);
+            Btn("PetsTab").Click+=(s,e)=>Page(false);
+            Page(false);
+            ReadingStatus();
             var prop=Get<ComboBox>("ScenePointer");
             prop.ItemsSource=PropTitles;
             prop.SelectionChanged+=(s,e)=>{
@@ -163,6 +160,17 @@ namespace MouseFeat
             MakeEditor();
             RestoreSelection();
             Tab(false);
+        }
+        void Page(bool settings)
+        {
+            InSettings=settings;
+            Get<ContentControl>("SettingsHost").Visibility=settings?Visibility.Visible:Visibility.Collapsed;
+            Get<Border>("Editor").Visibility=Panel("Library").Visibility=settings?Visibility.Collapsed:Visibility.Visible;
+            Pick(Btn("Interactions"),settings);
+            Pick(Btn("PetsTab"),!settings);
+        }
+        void ReadingStatus(){
+            Btn("ReadingLink").Content="阅读与打字避让  ·  "+(Settings.Get<CheckBox>("Reading").IsChecked==true?"开":"关")+"    ›";
         }
         void RestoreSelection()
         {
@@ -445,7 +453,7 @@ namespace MouseFeat
         {
             var value=Import.Load(path);
             value.Name=Unique(value.Name);
-            mine=false; Choose(value,true); Tab(true);
+            Page(false); mine=false; Choose(value,true); Tab(true);
             Note("已读入预览。检查动作后可仅保存到本地，或保存并启用。");
         }
         void ChooseFile()

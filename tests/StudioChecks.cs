@@ -87,18 +87,19 @@ namespace MouseFeat
                 }
                 File.Copy("examples/蓝羽/walk.png",Path.Combine(project,"walk.png"));
                 var interactive=new Interaction();
-                Checks.Require(interactive.Mappings.Length==9 && interactive.Get<CheckBox>("Reading").IsChecked==false,"interaction defaults");
-                if(render) Snapshot(interactive.Window,"interaction",820,646);
-                interactive.Get<CheckBox>("Reading").IsChecked=true;
+                Checks.Require(interactive.Mappings.Length==9 && interactive.Get<CheckBox>("Reading").IsChecked==true,"interaction defaults");
+                interactive.Get<CheckBox>("Reading").IsChecked=false;
                 interactive.Mappings[2].SelectedIndex=6;
                 interactive.ImportPointer(Path.Combine(idle,"0001.png"));
                 interactive.ImportPointer(Path.Combine(idle,"0001.png"));
                 interactive.Save();
-                interactive.Window.Close();
                 var restored=new Interaction();
-                Checks.Require(restored.Mappings[2].SelectedIndex==6 && restored.Get<CheckBox>("Reading").IsChecked==true &&
+                Checks.Require(restored.Mappings[2].SelectedIndex==6 && restored.Get<CheckBox>("Reading").IsChecked==false &&
                     restored.Get<ComboBox>("Pointer").SelectedItem.ToString()=="自定义 · 0001 2" && Directory.GetFiles(Path.Combine(tmp,"Pointers")).Length==2,"custom pointer and command round trip");
-                restored.Window.Close();
+                restored.Mappings[2].SelectedIndex=3;
+                restored.Get<ComboBox>("Pointer").SelectedIndex=0;
+                restored.Get<CheckBox>("Reading").IsChecked=true;
+                restored.Save();
                 Console.WriteLine("PASS interaction settings, 9 bindings and imported pointer persistence");
                 var custom=Import.Load(Path.Combine(project,"pet.json"));
                 using(var clips=new Clips(Convert.FromBase64String(custom.Animation)))
@@ -116,6 +117,17 @@ namespace MouseFeat
                     var actions=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
                     Checks.Require(cards.Children.Count==6 && actions.Children.Count==8,"control counts");
                     if(render){studio.TestFrame(); Capture(studio,"studio");}
+                    int notice=0;
+                    studio.Notify=n=>notice=n;
+                    Click(studio.Get<Button>("Interactions"));
+                    Checks.Require(studio.InSettings && studio.Get<ContentControl>("SettingsHost").Content==studio.Settings.View &&
+                        studio.Get<StackPanel>("Library").Visibility==Visibility.Collapsed,"single window interaction page");
+                    studio.Settings.Get<CheckBox>("Reading").IsChecked=true;
+                    if(render)Capture(studio,"interaction");
+                    Click(studio.Settings.Get<Button>("KeepMode"));
+                    Checks.Require(notice==10 && new Interaction().Get<CheckBox>("Reading").IsChecked==true,"save while keeping mode");
+                    Click(studio.Get<Button>("PetsTab"));
+                    Checks.Require(!studio.InSettings,"return to library");
                     foreach(int index in new[]{4,5}) {
                         string scene=index==4?"laser":"fish";
                         Click((Button)cards.Children[index]);

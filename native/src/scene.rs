@@ -204,72 +204,207 @@ impl Guard {
 
 #[derive(Default)]
 struct Rest {
-    last: Option<(i32, i32)>,
+    // Last sampled anchor, never a screenshot or a history of user input.
+    anchor: Option<(i32, i32)>,
+    mouse: Option<(i32, i32)>,
+    caret: Option<(i32, i32)>,
+    invalidated: bool,
     quiet: f64,
     cooldown: f64,
     checked: bool,
-    advice: Option<reading::Advice>,
-    blend: f64,
     target: Option<reading::Advice>,
+    origin: Pose,
+    last: Pose,
+    elapsed: f64,
+    flight: f64,
+    veil: f64,
 }
 impl Rest {
+    fn caret(&mut self, point: Option<(i32, i32)>) {
+        if point.is_none() || self.caret.is_none() {
+            self.checked = false;
+            self.invalidated = point.is_none();
+        }
+        self.caret = point;
+    }
+
+    fn animating(&self) -> bool {
+        let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
+        self.elapsed < self.flight || (self.veil - goal).abs() > 0.002
+            // A single caret event must be enough to finish the short dwell
+            // when an otherwise idle renderer has cancelled its sleep timer.
+            || (self.caret.is_some() && self.target.is_none() && !self.checked)
+    }
+
+    fn opacity(&self) -> f64 {
+        1. - self.veil
+    }
+
+    // A cleared target hands its final visible pose back to the pursuit
+    // controller. Never interpolate from the invisible companion at the mouse.
+    fn release(&mut self, p: &mut Pose) -> bool {
+        self.anchor = None;
+        self.checked = false;
+        self.quiet = 0.;
+        self.flight = 0.;
+        self.invalidated = false;
+        if self.target.take().is_none() {
+            return false;
+        }
+        p.x = self.last.x;
+        p.y = self.last.y;
+        p.face = self.last.face;
+        p.spine = self.last.spine;
+        p.tail = self.last.tail;
+        p.scale = self.last.scale;
+        p.step = self.last.step;
+        p.run = 0.;
+        p.speed = 0.;
+        p.lift = 0.;
+        p.squash = 0.;
+        p.lean = 0.;
+        p.nap = self.last.nap;
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self,
         f: Input,
         p: &mut Pose,
         dt: f64,
         enabled: bool,
-        inspect: impl FnOnce(Input, &Pose) -> Option<reading::Advice>,
-    ) {
-        let pt = (f.x, f.y);
-        let changed = self.last.replace(pt) != Some(pt) || f.down || f.clicks != 0 || f.wheel != 0;
+        chasing: bool,
+        sleep: f64,
+        inspect: impl FnOnce(Input, &Pose, bool) -> Option<reading::Advice>,
+    ) -> bool {
+        let dt = dt.clamp(0., 0.1);
+        let dpi = f.dpi as f64;
+        let mouse = (f.x, f.y);
+        let old = self.mouse.get_or_insert(mouse);
+        let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
+        self.veil += (goal - self.veil) * (1. - (-16. * dt).exp());
         self.cooldown = (self.cooldown - dt).max(0.);
-        if changed || !enabled {
-            self.quiet = 0.;
-            self.checked = false;
-            self.advice = None;
+        if !enabled || f.down || f.clicks != 0 || f.wheel != 0 || self.invalidated {
+            self.caret = None;
+            return self.release(p);
+        }
+        if (old.0 as f64 - f.x as f64).hypot(old.1 as f64 - f.y as f64) > dpi {
+            *old = mouse;
+            self.caret = None;
+        }
+        if self.caret.is_some_and(|(x, y)| {
+            let b = f.bounds;
+            !(b.left..b.right).contains(&(x as f64))
+                || !(b.top..b.bottom).contains(&(y as f64))
+                || (x as f64 - f.x as f64).hypot(y as f64 - f.y as f64) > 280. * dpi
+        }) {
+            self.caret = None;
+        }
+        let pt = self.caret.unwrap_or(mouse);
+        let delta = self.anchor.map_or(f64::INFINITY, |(x, y)| {
+            (pt.0 as f64 - x as f64).hypot(pt.1 as f64 - y as f64)
+        });
+        if let Some(to) = self.target {
+            let pad = 9. * dpi;
+            let hold = to.block.is_some_and(|b| b.contains(pt.0, pt.1, pad)) || delta <= pad;
+            let cover =
+                (to.x - f.x as f64).hypot(to.y - f.y as f64) < 19. * p.scale as f64 + 15. * dpi;
+            if !hold
+                || cover
+                || (self.origin.scale - p.scale).abs() > 0.01
+                || !(f.bounds.left..f.bounds.right).contains(&to.x)
+                || !(f.bounds.top..f.bounds.bottom).contains(&to.y)
+            {
+                return self.release(p);
+            }
         } else {
+            // Tolerate hand tremor and slow motion into text. A native insertion
+            // point shortens dwell, but key repeats cannot bypass the rate limit.
+            let typing = self.caret.is_some();
+            if delta > if typing { 48. * dpi } else { 11. * dpi } {
+                self.anchor = Some(pt);
+                self.quiet = 0.;
+                self.checked = false;
+            }
             self.quiet += dt;
-            if !self.checked && self.quiet >= 0.65 && self.cooldown == 0. {
-                self.checked = true;
-                self.cooldown = 2.;
-                self.advice = inspect(f, p);
-                if self.advice.is_some() {
-                    self.target = self.advice;
-                }
+            if self.checked
+                || self.cooldown > 0.
+                || self.quiet < if typing { 0.05 } else { 0.25 }
+                || chasing
+                || p.speed > 105.
+                || p.lift > 0.
+                || p.tuck > 0.
+                || p.dizzy > 0.
+                || p.hit > 0.
+            {
+                return false;
+            }
+            self.checked = true;
+            self.cooldown = 1.2;
+            let input = Input {
+                x: pt.0,
+                y: pt.1,
+                ..f
+            };
+            let Some(advice) = inspect(input, p, typing) else {
+                return false;
+            };
+            self.target = Some(advice);
+            self.anchor = Some(pt);
+            self.origin = *p;
+            self.elapsed = 0.;
+            let distance = (p.x - advice.x).hypot(p.y - advice.y);
+            self.flight = (distance / (820. * dpi)).clamp(0.18, 0.52);
+        }
+        let to = self.target.unwrap();
+        self.elapsed += dt;
+        let u = (self.elapsed / self.flight).min(1.);
+        let t = u * u * (3. - 2. * u);
+        let from = self.origin;
+        // Keep the orbit anchored to the original pointer or caret, even if the user
+        // moves through the paragraph while we are still moving into position.
+        if u >= 1. {
+            p.x = to.x;
+            p.y = to.y;
+        } else {
+            let (cx, cy) = self.anchor.unwrap();
+            let (cx, cy) = (cx as f64, cy as f64);
+            let (ax, ay) = (from.x - cx, from.y - cy);
+            let (bx, by) = (to.x - cx, to.y - cy);
+            let delta = (ax * by - ay * bx).atan2(ax * bx + ay * by);
+            let radius = ax.hypot(ay) * (1. - t) + bx.hypot(by) * t;
+            let (dy, dx) = (ay.atan2(ax) + t * delta).sin_cos();
+            p.x = cx + radius * dx;
+            p.y = cy + radius * dy;
+            let b = f.bounds;
+            let pad = (24. * p.scale as f64).min((b.right - b.left).min(b.bottom - b.top) * 0.4);
+            if pad > 0. {
+                p.x = p.x.clamp(b.left + pad, b.right - pad);
+                p.y = p.y.clamp(b.top + pad, b.bottom - pad);
             }
         }
-        let Some(to) = self.target else { return };
-        let want = if self.advice.is_some() { 1. } else { 0. };
-        self.blend = want + (self.blend - want) * (-18. * dt).exp();
-        if want == 0.
-            && (self.blend < 0.002 || (p.x - to.x).hypot(p.y - to.y) > 240. * f.dpi as f64)
-        {
-            self.target = None;
-            self.blend = 0.;
-            return;
-        }
-        let t = self.blend * self.blend * (3. - 2. * self.blend);
-        // A margin may be on the opposite side of the pointer. Approach it
-        // along an arc so a straight handover never cuts across the hotspot.
-        let (cx, cy) = (f.x as f64, f.y as f64);
-        let (ax, ay) = (p.x - cx, p.y - cy);
-        let (bx, by) = (to.x - cx, to.y - cy);
-        let delta = (ax * by - ay * bx).atan2(ax * bx + ay * by);
-        let radius = ax.hypot(ay) * (1. - t) + bx.hypot(by) * t;
-        let (dy, dx) = (ay.atan2(ax) + t * delta).sin_cos();
-        p.x = cx + radius * dx;
-        p.y = cy + radius * dy;
-        let angle = (f.y as f64 - p.y).atan2(f.x as f64 - p.x);
-        for v in [&mut p.face, &mut p.spine, &mut p.tail] {
-            let d = angle - *v;
-            *v += d.sin().atan2(d.cos()) * t;
-        }
-    }
-    fn opacity(&self) -> f64 {
-        self.target
-            .map(|to| 1. - (1. - to.alpha) * self.blend)
-            .unwrap_or(1.)
+        let turn = |a: f64| a + (to.face - a).sin().atan2((to.face - a).cos()) * t;
+        p.face = turn(from.face);
+        p.spine = turn(from.spine);
+        p.tail = turn(from.tail);
+        let distance = (from.x - to.x).hypot(from.y - to.y);
+        p.speed = distance * 6. * u * (1. - u) / (self.flight * p.scale.max(0.1) as f64);
+        p.run = (p.speed / 155.).min(1.);
+        p.step = from.step + t * std::f64::consts::TAU * (distance / (85. * dpi)).min(1.5);
+        p.grip = 0.;
+        p.hit = 0.;
+        p.lift = 0.;
+        p.lean = 0.;
+        p.squash = 0.;
+        p.roll = 0.;
+        p.tuck = 0.;
+        p.dizzy = 0.;
+        p.cue = None;
+        p.nap = 1. - (-4. * (self.elapsed - self.flight - sleep).max(0.)).exp();
+        p.blink = p.nap.max(1. - (p.time % 4.71 - 2.16).abs() / 0.095);
+        self.last = *p;
+        false
     }
 }
 #[derive(Default)]
@@ -432,6 +567,7 @@ impl Scene {
     }
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
         if c.mode != self.play.mode {
+            let continuity = self.play.fixed.or(self.play.last);
             if matches!(c.mode, Mode::Laser | Mode::Fish)
                 || matches!(self.play.mode, Mode::Laser | Mode::Fish)
             {
@@ -443,11 +579,15 @@ impl Scene {
                 };
             }
             self.play = Interaction {
+                last: continuity,
                 mode: c.mode,
                 tuned: chase_options(&self.opt, c.mode),
                 ..Default::default()
             };
             self.motion = Motion::new();
+            if let Some(pose) = continuity {
+                self.motion.resume_from(pose);
+            }
             self.guard = Guard {
                 alpha: 1.,
                 prev: None,
@@ -470,7 +610,12 @@ impl Scene {
                     Media::sticker(bytes).ok()
                 });
         }
-        a.reading = c.reading && c.mode == Mode::Off && !probe;
+        a.reading = c.reading && !probe;
+        if a.parked && !c.parked {
+            if let Some(fixed) = a.fixed.take() {
+                self.motion.resume_from(fixed);
+            }
+        }
         a.parked = c.parked;
         if c.action != Action::None {
             let next = std::mem::take(&mut c.action);
@@ -479,6 +624,14 @@ impl Scene {
                 a.age = 0.;
                 a.sign = c.sign;
                 a.serial = a.serial.checked_sub(1).unwrap_or(-1);
+            }
+        }
+    }
+    pub fn resume(&mut self) {
+        if !self.play.parked {
+            if let Some(pose) = self.play.last {
+                self.motion.resume_from(pose);
+                self.play.rest = Rest::default();
             }
         }
     }
@@ -531,6 +684,11 @@ impl Scene {
             255
         }
     }
+    pub fn caret(&mut self, point: Option<(i32, i32)>) {
+        if self.play.reading {
+            self.play.rest.caret(point);
+        }
+    }
     pub fn pose(&mut self, f: Input, dt: f64) -> Pose {
         let a = &mut self.play;
         let playing = a.mode != Mode::Off;
@@ -550,8 +708,22 @@ impl Scene {
             f.down,
             false,
         );
-        if a.reading || a.rest.target.is_some() {
-            a.rest.apply(f, &mut p, dt, a.reading, reading::assess)
+        if a.reading || a.rest.target.is_some() || a.rest.animating() {
+            let enabled = a.reading && !a.parked && a.action == Action::None;
+            if a.rest.apply(
+                f,
+                &mut p,
+                dt,
+                enabled,
+                self.motion.chasing(),
+                opt.sleep as f64,
+                reading::assess,
+            ) {
+                self.motion.resume_from(p);
+            }
+            if a.rest.target.is_some() {
+                a.chase = 0.;
+            }
         } else {
             a.rest = Rest::default();
         }
@@ -571,7 +743,7 @@ impl Scene {
             p.cue = None;
         } else {
             a.fixed = None;
-            if a.mode == Mode::Laser && !f.down {
+            if a.mode == Mode::Laser && !f.down && a.rest.target.is_none() {
                 // After a fast chase the cat briefly pounces when the dot stops.
                 if p.speed > 245. {
                     a.chase = 0.5;
@@ -638,6 +810,12 @@ impl Scene {
         }
     }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
+        if self.play.rest.animating() {
+            return refresh;
+        }
+        if !self.play.parked && self.motion.chasing() {
+            return refresh;
+        }
         if self.play.action != Action::None
             && (quiet < 1.35 || !matches!(&self.skin,Appearance::Frames(m) if m.rate()>0))
         {
@@ -685,43 +863,186 @@ mod tests {
             dpi: 1.,
             x: 100,
             y: 200,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 800.,
+                bottom: 500.,
+            },
             ..Default::default()
         };
         let mut calls = 0;
         for frame in 0..950 {
-            if frame == 60 {
-                f.wheel = 1;
-            } else {
-                f.wheel = 0;
-            }
+            f.wheel = i32::from(frame == 60);
             let mut p = Pose {
                 x: 53.,
                 y: 200.,
+                scale: 1.,
                 ..Default::default()
             };
-            rest.apply(f, &mut p, 1. / 60., frame < 900, |_, _| {
+            rest.apply(f, &mut p, 1. / 60., frame < 900, false, 12., |_, _, _| {
                 calls += 1;
                 Some(reading::Advice {
                     x: 147.,
                     y: 200.,
                     alpha: 1.,
+                    block: None,
+                    face: std::f64::consts::PI,
                 })
             });
             assert!((p.x - 100.).hypot(p.y - 200.) >= 46.99);
-            if frame == 35 {
+            if frame == 12 {
                 assert_eq!(calls, 0)
             }
-            if frame == 146 {
+            if frame == 79 {
                 assert_eq!(calls, 1)
             }
             if frame == 899 {
-                assert!((p.x - 147.).abs() < 0.01)
+                assert_eq!(p.x, 147.);
+                assert!(p.nap > 0.995)
             }
             if frame == 949 {
                 assert_eq!(p.x, 53.)
             }
         }
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn typing_parks_once_and_resumes_at_the_last_visible_position() {
+        let mut rest = Rest::default();
+        let mut f = Input {
+            dpi: 1.,
+            x: 210,
+            y: 195,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 1100.,
+                bottom: 750.,
+            },
+            ..Default::default()
+        };
+        let mut calls = 0;
+        let mut resumed = 0;
+        for i in 0..270 {
+            if i < 110 && i % 3 == 0 {
+                rest.caret(Some((210 + i, 195)));
+            }
+            if (120..240).contains(&i) {
+                f.x += 1;
+            }
+            if i == 240 {
+                f.x = 660;
+            }
+            let mut p = Pose {
+                x: (f.x - 47) as f64,
+                y: 195.,
+                scale: 1.,
+                speed: 70.,
+                run: 0.9,
+                ..Default::default()
+            };
+            if rest.apply(
+                f,
+                &mut p,
+                1. / 60.,
+                true,
+                i >= 240,
+                1.,
+                |input, _, typing| {
+                    calls += 1;
+                    assert!(typing);
+                    assert_eq!(input.x, 210);
+                    Some(reading::Advice {
+                        x: 115.,
+                        y: 145.,
+                        alpha: 1.,
+                        face: 0.1,
+                        block: Some(reading::Block {
+                            left: 154.,
+                            top: 145.,
+                            right: 450.,
+                            bottom: 253.,
+                        }),
+                    })
+                },
+            ) {
+                resumed += 1;
+                assert_eq!(i, 240);
+                assert_eq!((p.x, p.y), (115., 145.));
+            }
+            if i == 5 {
+                assert_eq!(calls, 1);
+            }
+            if (60..240).contains(&i) {
+                assert_eq!((p.x, p.y), (115., 145.));
+                assert_eq!(p.run, 0.);
+            }
+        }
+        assert_eq!((calls, resumed), (1, 1));
+    }
+
+    #[test]
+    fn one_caret_event_wakes_just_long_enough_for_a_single_read() {
+        let mut rest = Rest::default();
+        let f = Input {
+            x: 90,
+            y: 90,
+            dpi: 1.,
+            bounds: Bounds {
+                left: 0.,
+                top: 0.,
+                right: 1920.,
+                bottom: 1080.,
+            },
+            ..Default::default()
+        };
+        let mut calls = 0;
+        rest.caret(Some((100, 100)));
+        for i in 0..12 {
+            rest.apply(
+                f,
+                &mut Pose::default(),
+                1. / 60.,
+                true,
+                false,
+                5.,
+                |_, _, typing| {
+                    assert!(typing);
+                    calls += 1;
+                    None
+                },
+            );
+            if i == 0 {
+                assert!(rest.animating());
+            }
+        }
+        assert_eq!(calls, 1);
+        assert!(!rest.animating());
+    }
+
+    #[test]
+    fn no_reads_during_pursuit_drag_or_disabled_reading() {
+        let mut rest = Rest::default();
+        for frame in 0..200 {
+            let f = Input {
+                dpi: 1.,
+                x: 100,
+                y: 100,
+                down: (60..120).contains(&frame),
+                ..Default::default()
+            };
+            rest.apply(
+                f,
+                &mut Pose::default(),
+                1. / 60.,
+                frame < 120,
+                frame < 60,
+                5.,
+                |_, _, _| panic!("unexpected read"),
+            );
+        }
     }
 
     #[test]
@@ -858,6 +1179,21 @@ mod tests {
             let p = scene.pose(f, 1. / 60.);
             assert_eq!((start.x, start.y), (p.x, p.y));
         }
+        c.parked = false;
+        scene.control(&mut c, false);
+        let released = scene.pose(f, 1. / 60.);
+        assert!((released.x - start.x).abs() < 40., "snap from parked");
+        for _ in 0..120 {
+            scene.pose(f, 1. / 60.);
+        }
+        let settled = scene.pose(f, 1. / 60.);
+        assert!((settled.x - f.x as f64).abs() < 90.);
+        scene.resume();
+        f.x -= 650;
+        assert!(
+            (scene.pose(f, 1. / 60.).x - settled.x).abs() < 40.,
+            "snap from hidden"
+        );
         c.switch(Mode::Laser);
         scene.control(&mut c, false);
         assert!(matches!(scene.skin, Appearance::Vector(_)));

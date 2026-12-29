@@ -1,3 +1,4 @@
+mod caret;
 use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
 use crate::scene::{Input, Scene};
@@ -60,6 +61,8 @@ struct Pending {
     overflow: bool,
     input: bool,
     display: bool,
+    focus: bool,
+    caret: bool,
     readd: bool,
     open: bool,
     popup: bool,
@@ -439,11 +442,7 @@ impl Window {
             title += " · 原地停留"
         }
         if self.ctl.reading {
-            title += if self.ctl.mode == Mode::Off {
-                " · 阅读避让"
-            } else {
-                " · 阅读避让暂挂"
-            }
+            title += " · 阅读避让";
         }
         if self.ctl.mode != Mode::Off {
             title += " · ";
@@ -620,7 +619,6 @@ impl Window {
             let label = match key {
                 b'P' if self.paused => "恢复跟随",
                 b'K' if self.ctl.parked => "继续跟随",
-                b'R' if self.ctl.mode != Mode::Off => "阅读避让（普通跟随时）",
                 _ => title,
             };
             let suffix = if self.keys & (1 << i) != 0 {
@@ -683,6 +681,19 @@ impl Window {
                 self.changed = true;
             }
             5 => self.set_pause(!self.paused),
+            10 => {
+                let live = &mut self.ctl;
+                let config = crate::control::Config::load(&crate::scene::data_root());
+                live.reading = config.reading;
+                if live.mode == Mode::Pet {
+                    live.pointer.clone_from(&config.pointer);
+                }
+                live.config = config;
+                live.clear_events();
+                self.keys(true);
+                self.changed = true;
+                self.status();
+            }
             6..=9 => {
                 self.ctl = Controls::load(&crate::scene::data_root());
                 self.keys(true);
@@ -845,6 +856,10 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut clicks = 0i32;
         let mut hz = 60;
         let mut raw = false;
+        let mut watch = caret::Caret::default();
+        let mut caret_pending = false;
+        let mut focus_pending = false;
+        let mut hidden = false;
         let mut submitted = 0u64;
         let mut timings = Vec::new();
         let mut intervals = Vec::new();
@@ -866,7 +881,17 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 next = 0.;
                 raw = false;
             }
+            let observe = !probe && win.ctl.reading && !win.paused && !win.over && !win.ctl.parked;
+            if watch.update(observe, e) {
+                caret_pending = true;
+                focus_pending |= e.focus;
+            }
+            if !observe {
+                caret_pending = false;
+                focus_pending = false;
+            }
             if win.paused || win.over {
+                hidden = true;
                 edge_count = 0;
                 win.ctl.clear_events();
                 win.show(false);
@@ -898,7 +923,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             }
             clicks = clicks.saturating_add(if changed { 0 } else { e.clicks });
             wheel = wheel.saturating_add(if changed { 0 } else { e.wheel });
-            raw |= e.input && !probe;
+            raw |= (e.input || caret_pending) && !probe;
             if raw {
                 next = next.min(last + 1. / display.refresh as f64);
             }
@@ -973,6 +998,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 command |= win.ctl.action != Action::None || edge_count > 0;
             }
             edge_count = 0;
+            let caret_event = if std::mem::take(&mut caret_pending) {
+                watch.sample(f.bounds, std::mem::take(&mut focus_pending))
+            } else {
+                None
+            };
             let active = changed
                 || command
                 || f.x != prev.x
@@ -984,7 +1014,8 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if active {
                 activity = now;
             }
-            if hz == 0 && !active && !e.display && win.visible && next > 0. {
+            if hz == 0 && !active && caret_event.is_none() && !e.display && win.visible && next > 0.
+            {
                 if probe {
                     next = 20.;
                 } else {
@@ -992,13 +1023,19 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 }
                 continue;
             }
-            let dt = if !win.visible || changed || (hz == 0 && active) {
+            let dt = if !win.visible || changed || hz == 0 {
                 1. / display.refresh as f64
             } else {
                 now - last
             };
             let t0 = if probe { Some(Instant::now()) } else { None };
             scene.control(&mut win.ctl, probe);
+            if std::mem::take(&mut hidden) {
+                scene.resume();
+            }
+            if let Some(position) = caret_event {
+                scene.caret(position);
+            }
             let pose = scene.pose(f, dt);
             let side = scene.extent(pose.scale);
             if surface.as_ref().is_none_or(|s| s.side != side) {

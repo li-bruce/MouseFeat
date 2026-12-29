@@ -19,12 +19,12 @@ namespace MouseFeat
         static readonly string[] Titles={"无指令","停留 / 继续跟随","切换道具","跳跃","待机 · idle","移动 · walk","冲刺 · run","点击 · click","拖动 · drag","翻滚 · roll","摇晃 · dizzy","睡眠 · sleep"};
         static string Config {get{return Path.Combine(Packs.Root,"play.json");}}
         static string Folder {get{return Path.Combine(Packs.Root,"Pointers");}}
-        internal readonly Window Window;
+        internal readonly UserControl View;
+        internal Action<int> Committed;
         internal readonly ComboBox[] Mappings=new ComboBox[Keys.Length];
         readonly List<string> props=new List<string>{"wand","laser","bait","none"};
         readonly ComboBox pointer;
-        public int Result {get;private set;}
-        internal T Get<T>(string id) where T:FrameworkElement {return (T)Window.FindName(id);}
+        internal T Get<T>(string id) where T:FrameworkElement {return (T)View.FindName(id);}
         static IDictionary<string,object> Read()
         {
             try {
@@ -38,7 +38,7 @@ namespace MouseFeat
         }
         internal Interaction()
         {
-            using(var stream=new MemoryStream(Import.Resource("Interaction.xaml")))Window=(Window)XamlReader.Load(stream);
+            using(var stream=new MemoryStream(Import.Resource("Interaction.xaml")))View=(UserControl)XamlReader.Load(stream);
             var values=Read();
             object saved;
             pointer=Get<ComboBox>("Pointer");
@@ -48,11 +48,11 @@ namespace MouseFeat
                 if(name.Length>0 && name.Length<=32)AddProp(name);
             }
             pointer.SelectedIndex=values.TryGetValue("Pointer",out saved)?Math.Max(0,props.IndexOf(saved as string)):0;
-            Get<CheckBox>("Reading").IsChecked=values.TryGetValue("Reading",out saved) && true.Equals(saved);
+            Get<CheckBox>("Reading").IsChecked=!values.TryGetValue("Reading",out saved) || !false.Equals(saved);
             Get<CheckBox>("Hotkeys").IsChecked=!values.TryGetValue("Hotkeys",out saved) || !false.Equals(saved);
             for(int i=0;i<Keys.Length;i++){
-                var row=new DockPanel{Height=31};
-                var input=new ComboBox{Width=200,Height=27,ItemsSource=Titles,VerticalAlignment=VerticalAlignment.Center};
+                var row=new DockPanel{Height=38};
+                var input=new ComboBox{Width=211,Height=31,ItemsSource=Titles,VerticalAlignment=VerticalAlignment.Center};
                 int index=values.TryGetValue(Keys[i],out saved)?Array.IndexOf(Codes,saved as string):-1;
                 input.SelectedIndex=index>=0?index:Array.IndexOf(Codes,Defaults[i]);
                 System.Windows.Automation.AutomationProperties.SetName(input,Events[i]);
@@ -65,16 +65,15 @@ namespace MouseFeat
             Get<Button>("Defaults").Click+=(s,e)=>{for(int i=0;i<Keys.Length;i++)Mappings[i].SelectedIndex=Array.IndexOf(Codes,Defaults[i]);};
             Get<Button>("AddPointer").Click+=(s,e)=>Try(()=>{
                 var dialog=new OpenFileDialog{Title="添加鼠标道具",Filter="透明 PNG|*.png"};
-                if(dialog.ShowDialog(Window)==true)ImportPointer(dialog.FileName);
+                if(dialog.ShowDialog(Window.GetWindow(View))==true)ImportPointer(dialog.FileName);
             });
             Get<Button>("Enable").Click+=(s,e)=>Commit(6);
-            Get<Button>("LaserDemo").Click+=(s,e)=>Commit(7);
-            Get<Button>("FishDemo").Click+=(s,e)=>Commit(8);
+            Get<Button>("KeepMode").Click+=(s,e)=>Commit(10);
             Get<Button>("Save").Click+=(s,e)=>Commit(9);
         }
         void Try(Action action){
             try{action();}
-            catch(Exception ex){MessageBox.Show(Window,ex.Message,"MouseFeat",MessageBoxButton.OK,MessageBoxImage.Warning);}
+            catch(Exception ex){MessageBox.Show(Window.GetWindow(View),ex.Message,"MouseFeat",MessageBoxButton.OK,MessageBoxImage.Warning);}
         }
         void AddProp(string name){
             props.Add("png:"+name);
@@ -95,6 +94,12 @@ namespace MouseFeat
             for(int i=0;i<Keys.Length;i++)config.Add(Keys[i],Codes[Mappings[i].SelectedIndex]);
             Packs.WriteJson(Config,config);
         }
-        void Commit(int code){Try(()=>{Save();Result=code;Window.DialogResult=true;});}
+        void Commit(int code){
+            Try(()=>{
+                Save();
+                if(Committed!=null)Committed(code);
+                Get<TextBlock>("Feedback").Text=code==6?"已保存，互动已开启。":code==9?"已保存，当前为普通跟随。":"已保存，当前模式保持不变。";
+            });
+        }
     }
 }

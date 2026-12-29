@@ -60,7 +60,7 @@ impl Default for Config {
         Self {
             pointer: "wand".into(),
             hotkeys: true,
-            reading: false,
+            reading: true,
             press: Click,
             single: None,
             double: Jump,
@@ -277,6 +277,16 @@ mod tests {
             10,
             0,
         )
+    }
+    #[test]
+    fn reading_defaults_on_but_respects_opt_out() {
+        assert!(Config::default().reading);
+        assert!(serde_json::from_str::<Config>("{}").unwrap().reading);
+        assert!(
+            !serde_json::from_str::<Config>(r#"{"Reading":false}"#)
+                .unwrap()
+                .reading
+        );
     }
     #[test]
     fn distinct_clicks_hold_drag_and_cancel() {

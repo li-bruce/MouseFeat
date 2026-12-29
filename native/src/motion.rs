@@ -39,6 +39,93 @@ fn turn(a: f64, b: f64, rate: f64, dt: f64) -> f64 {
     wrap(a + mix(0.0, wrap(b - a), rate, dt))
 }
 
+/// Velocity lives in physical pixels / second. A flick can leave the pet far
+/// behind the pointer: cap acceleration and speed, never the separation.
+#[derive(Default)]
+struct Pursuit {
+    active: bool,
+    vx: f64,
+    vy: f64,
+    age: f64,
+    prepare: f64,
+    brake_age: Option<f64>,
+}
+
+impl Pursuit {
+    fn start(&mut self, scale: f64) {
+        self.active = true;
+        self.age = 0.;
+        self.prepare = 1. - ease(length(self.vx, self.vy) / (480. * scale));
+        self.brake_age = None;
+    }
+
+    fn advance(
+        &mut self,
+        p: &mut Pose,
+        goal: (f64, f64),
+        travel: (f64, f64),
+        response: f64,
+        dt: f64,
+    ) {
+        let scale = p.scale as f64;
+        let acceleration = (16_000. + 14_000. * response) * scale;
+        let rate = 34. + 14. * response;
+        // Advance along the sampled cursor segment. Bounded substeps give a
+        // similar braking distance on a 30 Hz monitor and on a 240 Hz one.
+        let steps = (dt * 240.).ceil() as u32;
+        let h = dt / steps as f64;
+        let gain = 1. - (-rate * h).exp();
+        for i in 0..steps {
+            let remaining = 1. - (i as f64 + 0.5) / steps as f64;
+            let dx = goal.0 - travel.0 * remaining - p.x;
+            let dy = goal.1 - travel.1 * remaining - p.y;
+            let distance = length(dx, dy).max(0.001);
+            self.age += h;
+            // Crouch for a few frames only when launching from rest. A pet
+            // already running keeps its momentum when the target changes.
+            let drive = 1. - self.prepare * (1. - ease((self.age - 0.032) / 0.058));
+            let top = (1550. + 1150. * response) * scale + distance.min(1800. * scale);
+            let speed = top
+                .min((acceleration * distance).sqrt())
+                .min(distance * (14. + 7. * response));
+            let factor = drive * speed / distance;
+            let ax = dx * factor - self.vx;
+            let ay = dy * factor - self.vy;
+            let amount = gain.min(acceleration * h / length(ax, ay).max(0.001));
+            p.x += (self.vx + ax * amount * 0.5) * h;
+            p.y += (self.vy + ay * amount * 0.5) * h;
+            let old_speed = length(self.vx, self.vy);
+            self.vx += ax * amount;
+            self.vy += ay * amount;
+            if let Some(age) = &mut self.brake_age {
+                *age += h;
+            }
+            // Don't add a second landing bounce when leaving a short dodge.
+            if self.age > 0.14
+                && old_speed >= 185. * scale
+                && length(self.vx, self.vy) < 185. * scale
+                && distance < 20. * scale
+            {
+                self.brake_age = Some(0.);
+            }
+        }
+        let crouch =
+            self.prepare * ease(self.age / 0.044) * (1. - ease((self.age - 0.044) / 0.068));
+        let landing = self.brake_age.map_or(0., |age| {
+            ease(age / 0.045) * (1. - ease((age - 0.045) / 0.095))
+        });
+        p.squash = 0.70 * crouch + 0.43 * landing;
+        p.tuck = p.tuck.max(0.21 * crouch);
+        if self.age >= 0.14
+            && length(goal.0 - p.x, goal.1 - p.y) < 1.2 * scale
+            && length(self.vx, self.vy) < 11. * scale
+            && p.squash < 0.005
+        {
+            self.active = false;
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Motion {
     pose: Pose,
@@ -66,11 +153,31 @@ pub struct Motion {
     pass_start: f64,
     pass_arc: f64,
     pass_radius: f64,
+    pursuit: Pursuit,
+    resuming: bool,
 }
 
 impl Motion {
     pub fn wake(&mut self) {
         self.idle = 0.;
+    }
+    pub fn chasing(&self) -> bool {
+        self.pursuit.active || self.resuming
+    }
+
+    /// The hidden simulation may have kept following the cursor while parked.
+    /// Restart at the last visible pose and ignore the stale input segment.
+    pub fn resume_from(&mut self, mut pose: Pose) {
+        pose.pass_age = 1.;
+        pose.speed = 0.;
+        pose.run = 0.;
+        pose.grip = 0.;
+        *self = Self {
+            pose,
+            started: true,
+            resuming: true,
+            ..Self::new()
+        };
     }
     pub fn new() -> Self {
         Self {
@@ -97,7 +204,8 @@ impl Motion {
             || side > 22.0 * scale
             || side > along * 0.68
             || along > distance + distance / dt * 0.115 + 16.0 * scale
-            || distance > gap * 6.0
+            || distance > (4. + 2400. * dt) * scale
+            || length(hx, hy) > gap + 110. * scale
         {
             return;
         }
@@ -175,7 +283,9 @@ impl Motion {
         // Low-frequency rest frames still consume real animation time. Bound the
         // physical step independently, so a wake-up after a long wait stays gentle.
         let elapsed = elapsed.max(0.00001);
-        let dt = elapsed.min(0.1);
+        let resumed = std::mem::take(&mut self.resuming);
+        let dt = elapsed.min(if resumed { 1. / 60. } else { 0.1 });
+        let first = !self.started;
         let gap = (20.0 * scale) as f64
             + ((15 + opt.distance) as f32 * scale * 100.0 / opt.size as f32) as f64;
         if !self.started {
@@ -193,6 +303,10 @@ impl Motion {
             self.old_y = y;
             self.started = true;
         }
+        if resumed {
+            self.old_x = x;
+            self.old_y = y;
+        }
         self.pose.scale = scale;
         let scale = scale as f64;
         self.pose.cue = None;
@@ -200,7 +314,16 @@ impl Motion {
         let dx = x - self.old_x;
         let dy = y - self.old_y;
         let travel = length(dx, dy);
-        if opt.gestures && !down && wheel == 0 && clicks == 0 && self.spin_age > ROLL_DURATION {
+        if travel > (4. + 2400. * dt) * scale {
+            // A skipped cursor sample or a new monitor must not drag a jump's
+            // entire circular path to the other side of the desktop.
+            self.pose.pass_age = self.pose.pass_age.max(PASS_DURATION);
+        } else if opt.gestures
+            && !down
+            && wheel == 0
+            && clicks == 0
+            && self.spin_age > ROLL_DURATION
+        {
             self.detect_pass(dx, dy, travel, dt, gap, bounds);
         }
         // Coming out of an idle wait, do not skip the take-off frames.
@@ -209,7 +332,7 @@ impl Motion {
         } else {
             elapsed
         };
-        self.idle = if travel > 0.1 || down || clicks != 0 || wheel != 0 {
+        self.idle = if resumed || travel > 0.1 || down || clicks != 0 || wheel != 0 {
             0.0
         } else {
             self.idle + elapsed
@@ -290,9 +413,12 @@ impl Motion {
             target = turn(target, edge_y.atan2(edge_x), 1.0, 5.0 * edge);
         }
         let reach = gap - scale * (p.hit * 3.0 + p.grip * 4.0);
+        let pad =
+            (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
         let (old_x, old_y) = (p.x, p.y);
         let u = (p.pass_age / PASS_DURATION).clamp(0.0, 1.0);
         if u < 1.0 {
+            self.pursuit.active = false;
             let progress = ((u / 0.86).min(1.0) * PI * 0.5).sin();
             p.lift = if progress < 1.0 {
                 (progress * PI).sin()
@@ -312,23 +438,59 @@ impl Motion {
             p.lift = 0.0;
             p.squash = 0.0;
             p.lean = 0.0;
-            let rate = 13.0 + 0.39 * opt.response as f64;
             p.face = turn(p.face, target, 20.0 + 0.19 * opt.response as f64, dt);
-            p.x = mix(p.x, x - p.face.cos() * reach, rate, dt);
-            p.y = mix(p.y, y - p.face.sin() * reach, rate, dt);
+            let goal = (
+                (x - p.face.cos() * reach).clamp(bounds.left + pad, bounds.right - pad),
+                (y - p.face.sin() * reach).clamp(bounds.top + pad, bounds.bottom - pad),
+            );
+            let error = length(goal.0 - p.x, goal.1 - p.y) / scale;
+            if !self.pursuit.active
+                && !first
+                && (error > 56.
+                    || (resumed && error > 5.)
+                    || (travel > 2. * scale && travel / dt > 740. * scale))
+            {
+                self.pursuit.start(scale);
+            }
+            if self.pursuit.active {
+                self.pursuit
+                    .advance(p, goal, (dx, dy), opt.response as f64 / 100., dt);
+                self.idle = 0.;
+            } else {
+                let rate = 13.0 + 0.39 * opt.response as f64;
+                p.x = mix(p.x, goal.0, rate, dt);
+                p.y = mix(p.y, goal.1, rate, dt);
+            }
         }
-        p.spine = turn(p.spine, p.face, 10.5 + 14.0 * p.lift, dt);
+        let body = if self.pursuit.active {
+            // The eyes turn first; the hips continue along the current bearing.
+            let v = &self.pursuit;
+            let carry = 0.58 * ease(length(v.vx, v.vy) / (420. * scale));
+            p.face + carry * wrap(v.vy.atan2(v.vx) - p.face)
+        } else {
+            p.face
+        };
+        p.spine = turn(p.spine, body, 10.5 + 14.0 * p.lift, dt);
         p.tail = turn(p.tail, p.spine, 6.7 + 5.0 * p.lift, dt);
-        let lag = length(p.x - x, p.y - y);
-        let leash = gap + 47.0 * scale;
-        if lag > leash {
-            p.x = x + (p.x - x) * leash / lag;
-            p.y = y + (p.y - y) * leash / lag;
+        // The cursor's monitor can change long before the pet crosses the
+        // seam. Allow the old position while travelling towards that screen.
+        let bound = |v: f64, old: f64, low: f64, high: f64| {
+            if self.pursuit.active {
+                v.clamp((low + pad).min(old), (high - pad).max(old))
+            } else {
+                v.clamp(low + pad, high - pad)
+            }
+        };
+        let u = bound(p.x, old_x, bounds.left, bounds.right);
+        let v = bound(p.y, old_y, bounds.top, bounds.bottom);
+        if p.x != u {
+            self.pursuit.vx = 0.;
         }
-        let pad =
-            (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
-        p.x = p.x.clamp(bounds.left + pad, bounds.right - pad);
-        p.y = p.y.clamp(bounds.top + pad, bounds.bottom - pad);
+        if p.y != v {
+            self.pursuit.vy = 0.;
+        }
+        p.x = u;
+        p.y = v;
         let vx = (p.x - old_x) / (dt * scale);
         let vy = (p.y - old_y) / (dt * scale);
         let speed = length(vx, vy);
@@ -337,6 +499,10 @@ impl Motion {
         // Filter signed velocity so tiny reversals cancel. Limit only the gait
         // input so a screen jump cannot leave the paws running in place.
         let limit = 600.0 / speed.max(600.0);
+        if !self.pursuit.active {
+            self.pursuit.vx = vx * scale * limit;
+            self.pursuit.vy = vy * scale * limit;
+        }
         let before = length(self.gait_vx, self.gait_vy);
         self.gait_vx += (vx * limit - self.gait_vx) * blend;
         self.gait_vy += (vy * limit - self.gait_vy) * blend;
@@ -358,6 +524,97 @@ mod tests {
         bottom: 1000.0,
     };
     const RATES: [i32; 5] = [30, 60, 120, 144, 240];
+
+    #[test]
+    fn flick_and_resume_both_crouch_accelerate_and_land_outside_hotspot() {
+        let opt = Options::default();
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            for resume in [false, true] {
+                let mut motion = Motion::new();
+                let start = motion.advance(-1510., 350., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                if resume {
+                    // Deliberately let the hidden pose walk away during parking.
+                    for _ in 0..hz {
+                        motion.advance(-260., 620., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                    }
+                    motion.resume_from(start);
+                }
+                let mut previous = start;
+                let mut crouch = 0.0_f64;
+                let mut landing = 0.0_f64;
+                let mut peak = 0.0_f64;
+                let mut min_gap = f64::INFINITY;
+                let mut stopped = None;
+                for i in 0..hz {
+                    let t = (i + 1) as f64 * dt;
+                    let p = motion.advance(-510., 350., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                    let speed = length(p.x - previous.x, p.y - previous.y) / dt;
+                    let gap = length(p.x + 510., p.y - 350.);
+                    assert!(speed < 3450., "{hz} Hz, resume={resume}: {speed}");
+                    if i == 0 {
+                        assert!(speed < 1. && motion.chasing());
+                    }
+                    if t <= 0.10 {
+                        crouch = crouch.max(p.squash);
+                        assert!(gap > 960.);
+                    }
+                    if (0.18..0.31).contains(&t) {
+                        assert!(p.run > 0.85 && speed > 2400.);
+                    }
+                    if t > 0.38 {
+                        landing = landing.max(p.squash);
+                    }
+                    peak = peak.max(speed);
+                    min_gap = min_gap.min(gap);
+                    if !motion.chasing() {
+                        stopped.get_or_insert(t);
+                    }
+                    previous = p;
+                }
+                assert!(peak > 2900. && crouch > 0.50 && landing > 0.35);
+                assert!((40.0..46.0).contains(&min_gap));
+                assert!((0.62..0.74).contains(&stopped.unwrap()));
+                assert!((length(previous.x + 510., previous.y - 350.) - 47.).abs() < 0.15);
+                assert!(previous.run < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn fast_drag_builds_a_gap_and_monitor_changes_do_not_snap() {
+        let next = Bounds {
+            left: 0.,
+            top: 0.,
+            right: 1920.,
+            bottom: 1080.,
+        };
+        let opt = Options::default();
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            let mut previous = m.advance(-1300., 400., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            let mut greatest = 0.0_f64;
+            for i in 1..=hz * 2 {
+                let t = i as f64 * dt;
+                let x = -1300. + 4000. * t.min(0.45);
+                let b = if x < 0. { SCREEN } else { next };
+                let p = m.advance(x, 400., b, dt, 1., &opt, 0, 0, false, false);
+                greatest = greatest.max(x - p.x);
+                assert!(length(p.x - previous.x, p.y - previous.y) < 4200. * dt);
+                if (0.33..0.40).contains(&t) {
+                    assert!(x > 0. && p.x < 0. && m.chasing());
+                }
+                previous = p;
+            }
+            assert!(greatest > 350. && !m.chasing());
+            assert!((previous.x - 453.).abs() < 1.);
+            for _ in 0..hz * 2 {
+                m.advance(1919., 0., next, dt, 1., &opt, 0, 0, false, false);
+            }
+            assert!(!m.chasing() && m.pose.x <= 1894. && m.pose.y >= 26.);
+        }
+    }
 
     #[test]
     fn cadence_is_stable_across_refresh_rates_and_stops_cleanly() {

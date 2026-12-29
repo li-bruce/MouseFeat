@@ -69,6 +69,32 @@ fn gradient(a: Rgba, b: Rgba, y0: f32, y1: f32) -> Paint<'static> {
     paint
 }
 
+// A soft key from the upper left. Build once per palette and reuse as the
+// camera turns, so changing the eye position never moves the light source.
+fn dome(fur: Rgba) -> Paint<'static> {
+    let center = Point::from_xy(-6., -8.);
+    let stops = [
+        (0., mix(fur, MILK, 0.22)),
+        (0.62, fur),
+        (1., mix(fur, INK, 0.74)),
+    ]
+    .into_iter()
+    .map(|(at, c)| GradientStop::new(at, Color::from_rgba8(c[0], c[1], c[2], 255)))
+    .collect();
+    let mut paint = solid(fur);
+    if let Some(shader) = tiny_skia::RadialGradient::new(
+        center,
+        center,
+        25.,
+        stops,
+        SpreadMode::Pad,
+        Transform::from_scale(1., 0.9),
+    ) {
+        paint.shader = shader;
+    }
+    paint
+}
+
 impl Palette {
     fn new(pet: &Pet) -> Self {
         let fur = rgb(&pet.body);
@@ -96,7 +122,11 @@ impl Palette {
             whisker: mix(fur, if luminance < 0.45 { MILK } else { INK }, 0.52),
             back: Shade::new(light, deep, -19., 20.),
             coat: gradient(light, deep, -20., 16.),
-            cheek: gradient(light, fur, -16., 8.),
+            cheek: if pet.ears == "point" && pet.mark == "solid" && pet.tail == "curve" {
+                dome(fur)
+            } else {
+                gradient(light, fur, -16., 8.)
+            },
             iris: Shade::new(mix(iris, INK, 0.17), mix(iris, MILK, 0.16), -7., 7.),
         }
     }
@@ -346,10 +376,15 @@ impl Art {
             || 9. * p.face.cos() as f32 + 4. * run * p.step.sin() as f32 - 18. * nap,
             |g| g.tilt,
         );
-        let head = t.pre_translate(0., nap * 2. - 1.2 * run).pre_rotate(angle);
+        let view = cat.as_ref().map(|g| &g.view);
+        let mut head = t.pre_translate(0., nap * 2. - 1.2 * run).pre_rotate(angle);
+        if let Some(v) = view {
+            head = v.orient(head);
+        }
         let ears = SIDES.map(|s| {
             let twitch = (3.4 * p.time + s as f64).sin().max(0.).powi(24) as f32;
-            head.pre_scale(s, 1.).pre_rotate_at(
+            let base = view.map_or(head, |v| v.ear(head, s));
+            base.pre_scale(s, 1.).pre_rotate_at(
                 4. * twitch + 13. * nap + 6. * run * p.step.sin() as f32,
                 11.,
                 -7.,
@@ -359,23 +394,37 @@ impl Art {
         let mut paths = std::mem::take(&mut self.cat_paths);
         let c = &self.colors;
         let draw_head = |dst: &mut PixmapMut<'_>, border: bool| {
-            if !border && self.collar {
+            if let Some(v) = view {
+                if !border {
+                    v.collar(dst, t);
+                }
+            } else if !border && self.collar {
                 oval(dst, t, [88, 189, 164, 255], -1., 9., 11.4, 6.4);
                 oval(dst, t, GOLD, 1.6, 14., 2.75, 2.75);
                 oval(dst, t, INK, 1.6, 14.7, 0.64, 0.74);
                 oval(dst, t, MILK, 0.95, 12.95, 0.68, 0.51);
             }
             if let Some((outer, inner)) = &self.ears {
-                for et in ears {
+                for (et, s) in ears.into_iter().zip(SIDES) {
                     outer.paint(dst, et, border, &solid(c.ear), c.key);
                     if !border {
-                        fill(dst, et, inner, &solid(c.lining));
+                        let mut lining = c.lining;
+                        if let Some(v) = view {
+                            lining[3] = v.lining(s);
+                        }
+                        if lining[3] > 0 {
+                            fill(dst, et, inner, &solid(lining));
+                        }
                     }
                 }
             }
             self.head.paint(dst, head, border, &c.cheek, c.key);
             if !border {
-                self.face(dst, head, p);
+                if let Some(v) = view {
+                    v.face(dst, head, p, self);
+                } else {
+                    self.face(dst, head, p);
+                }
             }
         };
         if let Some(g) = &cat {

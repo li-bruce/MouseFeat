@@ -4,14 +4,33 @@ use crate::{model::Pose, scene::Input};
 use std::{mem, ptr, slice};
 use windows_sys::Win32::Graphics::Gdi::*;
 
-const W: usize = 144;
-const H: usize = 112;
+const W: usize = 232;
+const H: usize = 152;
+
+/// Geometric retention region. Only these four edges survive the readback.
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Block {
+    pub fn contains(self, x: i32, y: i32, pad: f64) -> bool {
+        let (x, y) = (x as f64, y as f64);
+        (self.left - pad..=self.right + pad).contains(&x)
+            && (self.top - pad..=self.bottom + pad).contains(&y)
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Advice {
     pub x: f64,
     pub y: f64,
     pub alpha: f64,
+    pub block: Option<Block>,
+    pub face: f64,
 }
 
 fn fade(p: &Pose) -> Advice {
@@ -19,6 +38,8 @@ fn fade(p: &Pose) -> Advice {
         x: p.x,
         y: p.y,
         alpha: 0.22,
+        block: None,
+        face: p.face,
     }
 }
 
@@ -34,10 +55,10 @@ impl Area {
     fn around(f: Input, p: &Pose) -> Option<Self> {
         let b = f.bounds;
         let (dpi, scale) = (f.dpi, p.scale);
-        // At normal size inspect just 352 x 272 logical pixels. Cap readback
-        // even on very high-DPI displays. Never straddle a monitor boundary.
-        let width = ((176. * dpi).max(130. * scale + 40. * dpi) * 2.).round() as i32;
-        let height = ((136. * dpi).max(95. * scale + 40. * dpi) * 2.).round() as i32;
+        // Leave room to see both margins of a short paragraph. Never straddle
+        // a monitor boundary and never read more than 640 x 480 physical pixels.
+        let width = (608. * dpi).max(400. * scale).round() as i32;
+        let height = (368. * dpi).max(250. * scale).round() as i32;
         let width = width.min(640).min((b.right - b.left) as i32);
         let height = height.min(480).min((b.bottom - b.top) as i32);
         if width < 48 || height < 48 || scale <= 0. || dpi <= 0. {
@@ -127,15 +148,171 @@ impl Texture {
         Some(head.max(torso * 0.9).max(root * 0.65).max(tip * 0.55))
     }
 
-    fn choose(&self, f: Input, p: &Pose) -> Option<Advice> {
+    // Recover local line extents from the integral image. For each scanline
+    // keep only the run nearest the anchor; a column gutter breaks a run.
+    // A larger vertical gap breaks the paragraph rather than joining a title.
+    fn block(&self, f: Input) -> Option<Block> {
+        let a = self.area;
+        let dx = a.width as f64 / W as f64;
+        let dy = a.height as f64 / H as f64;
+        let cx = (f.x - a.left) as f64 / dx;
+        let cy = (f.y - a.top) as f64 / dy;
+        let dpi = f.dpi as f64;
+        let join = (15. * dpi / dx).ceil() as usize;
+        let line_gap = (12. * dpi / dy).ceil() as usize;
+        let mut rows = [(W, 0usize); H];
+        let mut seed = None;
+        let mut best = 11. * dpi;
+        for (y, row) in rows.iter_mut().enumerate() {
+            let mut left = W;
+            let mut last = 0;
+            let mut count = 0;
+            let mut closest = 42. * dpi;
+            for x in 0..=W {
+                let ink = x < W
+                    && (self.sums[y + 1][x + 1] - self.sums[y + 1][x])
+                        > (self.sums[y][x + 1] - self.sums[y][x]);
+                if count > 0 && (x == W || x - last > join) {
+                    if count >= 4 {
+                        let distance = ((left as f64 - cx).max(cx - last as f64)).max(0.) * dx;
+                        if distance < closest {
+                            closest = distance;
+                            *row = (left, last + 1);
+                        }
+                    }
+                    count = 0;
+                }
+                if ink {
+                    if count == 0 {
+                        left = x;
+                    }
+                    count += 1;
+                    last = x;
+                }
+            }
+            let distance = ((y as f64 - cy).abs() * dy).hypot(closest);
+            if distance <= best {
+                seed = Some(y);
+                best = distance;
+            }
+        }
+        let seed = seed?;
+        let (mut top, mut bottom) = (seed, seed);
+        let (mut left, mut right) = rows[seed];
+        let mut strokes = 1;
+        for dir in [-1isize, 1] {
+            let mut anchor = seed;
+            for n in 1..H {
+                let y = (seed as isize + n as isize * dir) as usize;
+                if y >= H || y.abs_diff(anchor) > line_gap + 1 {
+                    break;
+                }
+                let (l, r) = rows[y];
+                if r == 0 {
+                    continue;
+                }
+                if l > right + join || r + join < left {
+                    break;
+                }
+                left = left.min(l);
+                right = right.max(r);
+                top = top.min(y);
+                bottom = bottom.max(y);
+                strokes += 1;
+                anchor = y;
+            }
+        }
+        if strokes < 2 || (right - left) as f64 * dx < 16. * dpi {
+            return None;
+        }
+        Some(Block {
+            left: a.left as f64 + left as f64 * dx,
+            top: a.top as f64 + top as f64 * dy,
+            right: a.left as f64 + right as f64 * dx,
+            bottom: a.top as f64 + (bottom + 1) as f64 * dy,
+        })
+    }
+
+    fn corner(&self, f: Input, p: &Pose, b: Block) -> Option<Advice> {
+        use std::f64::consts::PI;
+        let (s, dpi) = (p.scale as f64, f.dpi as f64);
+        let gap = 30. * s + 6. * dpi;
+        let a = self.area;
+        // A clipped edge tells us nothing about the actual corner. Prefer
+        // a verified outer gutter over a perch directly above the first line.
+        if b.top <= a.top as f64 + 2. * dpi {
+            return None;
+        }
+        let mut best = None;
+        let mut cost = f64::INFINITY;
+        for (edge, side) in [(b.left, -1.), (b.right, 1.)] {
+            if edge <= a.left as f64 + 2. * dpi || edge >= (a.left + a.width) as f64 - 2. * dpi {
+                continue;
+            }
+            for (x, y, face, penalty) in [
+                (
+                    edge + side * gap,
+                    b.top + 3. * dpi,
+                    if side < 0. { 0.18 } else { PI - 0.18 },
+                    0.,
+                ),
+                (
+                    edge,
+                    b.top - gap,
+                    if side < 0. { PI - 0.13 } else { 0.13 },
+                    38.,
+                ),
+            ] {
+                if (x - f.x as f64).hypot(y - f.y as f64) < 25. * s + 16. * dpi {
+                    continue;
+                }
+                let Some(risk) = self.risk(x, y, s, face, true) else {
+                    continue;
+                };
+                if risk > 0.013 {
+                    continue;
+                }
+                let score = (x - p.x).hypot(y - p.y) / dpi + penalty + risk * 1400.;
+                if score < cost {
+                    best = Some(Advice {
+                        x,
+                        y,
+                        alpha: 1.,
+                        block: Some(b),
+                        face,
+                    });
+                    cost = score;
+                }
+            }
+        }
+        best
+    }
+
+    fn choose(&self, f: Input, p: &Pose, typing: bool) -> Option<Advice> {
         let (dpi, scale) = (f.dpi as f64, p.scale as f64);
         let (cx, cy) = (f.x as f64, f.y as f64);
         let before = self.risk(p.x, p.y, scale, p.spine, false)?;
-        if before < 0.035 {
+        let block = self.block(f).or_else(|| {
+            // Empty input fields and the beginning of an IME composition can
+            // have a native caret before any strokes can be detected.
+            (typing && (p.x - cx).hypot(p.y - cy) < 112. * dpi + 50. * scale).then_some(Block {
+                left: cx - 32. * dpi,
+                right: cx + 78. * dpi,
+                top: cy - 10. * dpi,
+                bottom: cy + 12. * dpi,
+            })
+        });
+        if let Some(b) = block {
+            if let Some(perch) = self.corner(f, p, b) {
+                return Some(perch);
+            }
+        }
+        if before < 0.035 && block.is_none() {
             return None;
         }
         let near = (p.x - cx).hypot(p.y - cy).max(29. * scale + 15. * dpi);
         let mut best = fade(p);
+        best.block = block;
         let mut cost = f64::INFINITY;
         // Prefer a nearby clean margin over moving across a paragraph.
         for i in 0..16 {
@@ -146,13 +323,22 @@ impl Texture {
                 let Some(risk) = self.risk(x, y, scale, angle, true) else {
                     continue;
                 };
-                if risk > 0.025 || risk > before * 0.35 {
+                if risk > 0.025
+                    || risk > before.max(0.035) * 0.35
+                    || block.is_some_and(|b| b.contains(x as i32, y as i32, 23. * scale))
+                {
                     continue;
                 }
                 let score = risk + (x - p.x).hypot(y - p.y) * 0.00016 / dpi;
                 if score < cost {
                     cost = score;
-                    best = Advice { x, y, alpha: 1. };
+                    best = Advice {
+                        x,
+                        y,
+                        alpha: 1.,
+                        block,
+                        face: angle,
+                    };
                 }
             }
         }
@@ -265,9 +451,9 @@ fn sample(area: Area) -> Option<Texture> {
     analyze(screen.0, area)
 }
 
-pub fn assess(f: Input, p: &Pose) -> Option<Advice> {
+pub fn assess(f: Input, p: &Pose, typing: bool) -> Option<Advice> {
     match Area::around(f, p).and_then(sample) {
-        Some(texture) => texture.choose(f, p),
+        Some(texture) => texture.choose(f, p, typing),
         None => Some(fade(p)),
     }
 }
@@ -320,11 +506,11 @@ mod tests {
         let (f, p) = setup();
         let a = Area::around(f, &p).unwrap();
         let mut pixels = vec![0xffffff; W * H];
-        assert!(Texture::new(a, &pixels).choose(f, &p).is_none());
+        assert!(Texture::new(a, &pixels).choose(f, &p, false).is_none());
         for y in 0..H {
             pixels[y * W + 53] = 0;
         }
-        assert!(Texture::new(a, &pixels).choose(f, &p).is_none());
+        assert!(Texture::new(a, &pixels).choose(f, &p, false).is_none());
     }
 
     #[test]
@@ -335,14 +521,16 @@ mod tests {
             for end in [94, 196] {
                 let s = paragraph(|x, _| x < end, dark);
                 let t = analyze(s.dc, area).unwrap();
-                let advice = t.choose(f, &p).expect("tail or head covers the paragraph");
+                let advice = t
+                    .choose(f, &p, false)
+                    .expect("tail or head covers the paragraph");
                 assert!(
                     advice.x >= end as f64 + 18. && advice.alpha == 1.,
                     "{advice:?}"
                 );
             }
             let s = paragraph(|_, y| (100..172).contains(&y), dark);
-            let a = analyze(s.dc, area).unwrap().choose(f, &p).unwrap();
+            let a = analyze(s.dc, area).unwrap().choose(f, &p, false).unwrap();
             assert!((a.y - p.y).abs() > 55. && a.alpha == 1., "{a:?}");
         }
     }
@@ -352,8 +540,55 @@ mod tests {
         let (f, p) = setup();
         let area = Area::around(f, &p).unwrap();
         let s = paragraph(|_, _| true, false);
-        let advice = analyze(s.dc, area).unwrap().choose(f, &p).unwrap();
+        let advice = analyze(s.dc, area).unwrap().choose(f, &p, false).unwrap();
         assert_eq!((advice.x, advice.y, advice.alpha), (p.x, p.y, 0.22));
+    }
+
+    #[test]
+    fn identifies_both_top_corners_and_retains_the_paragraph() {
+        let (f, p) = setup();
+        let area = Area::around(f, &p).unwrap();
+        for dark in [false, true] {
+            for (left, right, is_left) in [(128, 341, true), (8, 216, false)] {
+                let s = paragraph(
+                    |x, y| (left..right).contains(&x) && (80..188).contains(&y),
+                    dark,
+                );
+                let t = analyze(s.dc, area).unwrap();
+                let a = t.choose(f, &p, false).unwrap();
+                let block = a.block.unwrap();
+                assert!(
+                    (block.left - left as f64).abs() < 14.
+                        && (block.right - right as f64).abs() < 14.,
+                    "{a:?}"
+                );
+                assert!(
+                    (block.top - 80.).abs() < 6. && block.contains(175, 173, 0.),
+                    "{a:?}"
+                );
+                assert!((a.y - block.top).abs() < 8., "{a:?}");
+                assert!(
+                    if is_left {
+                        a.x < block.left - 24.
+                    } else {
+                        a.x > block.right + 24.
+                    },
+                    "{a:?}"
+                );
+                assert_eq!(a.alpha, 1.);
+            }
+        }
+    }
+
+    #[test]
+    fn native_caret_guards_an_empty_input_without_ocr() {
+        let (f, p) = setup();
+        let area = Area::around(f, &p).unwrap();
+        let t = Texture::new(area, &vec![0xffffff; W * H]);
+        assert!(t.choose(f, &p, false).is_none());
+        let a = t.choose(f, &p, true).unwrap();
+        assert!(a.block.unwrap().contains(f.x, f.y, 0.));
+        assert!((a.x - f.x as f64).hypot(a.y - f.y as f64) > 46.);
     }
 
     #[test]

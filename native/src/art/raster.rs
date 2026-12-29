@@ -43,7 +43,25 @@ pub(crate) fn oval(
     rx: f32,
     ry: f32,
 ) {
-    shade_oval(dst, t, |_| c, x, y, rx, ry);
+    shade_oval(dst, t, |_, _| c, x, y, rx, ry);
+}
+
+/// A compact specular lobe that goes to zero with zero slope at the edge.
+/// Reuse the same ellipse coverage data as the eye and paw rasterizer.
+pub(super) fn gleam(dst: &mut PixmapMut<'_>, t: Transform, c: Rgba, x: f32, y: f32, r: f32) {
+    shade_oval(
+        dst,
+        t,
+        |_, e| {
+            let mut pixel = c;
+            pixel[3] = (e.max(0.).powi(2) * c[3] as f32 + 0.5) as u8;
+            pixel
+        },
+        x,
+        y,
+        r,
+        r,
+    );
 }
 
 /// Interpolate the body and eyes in local space, avoiding a new vector path
@@ -82,7 +100,7 @@ impl Shade {
         shade_oval(
             dst,
             t,
-            |v| self.ramp[((offset + v * slope + 0.5) as usize).min(127)],
+            |v, _| self.ramp[((offset + v * slope + 0.5) as usize).min(127)],
             x,
             y,
             rx,
@@ -94,7 +112,7 @@ impl Shade {
 fn shade_oval(
     dst: &mut PixmapMut<'_>,
     t: Transform,
-    color: impl Fn(f32) -> Rgba,
+    color: impl Fn(f32, f32) -> Rgba,
     x: f32,
     y: f32,
     rx: f32,
@@ -120,10 +138,10 @@ fn shade_oval(
             let grad2 = gx * gx + gy * gy;
             if e * e >= grad2 {
                 if e > 0.0 {
-                    over(pixel, color(v), 1.0);
+                    over(pixel, color(v, e), 1.0);
                 }
             } else {
-                over(pixel, color(v), 0.5 + 0.5 * e / grad2.sqrt());
+                over(pixel, color(v, e), 0.5 + 0.5 * e / grad2.sqrt());
             }
             u += inv.sx;
             v += inv.ky;

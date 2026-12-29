@@ -6,6 +6,137 @@ use Point as V;
 
 const DOWN: V = V { x: 0., y: 1. };
 
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+
+// A shallow orbit around an ellipsoidal skull. Bias the camera towards a
+// readable three-quarter pose for horizontal travel. The head still turns
+// all the way away from the camera when the pointer goes north.
+pub(super) struct View {
+    yaw_sin: f32,
+    yaw_cos: f32,
+    pitch: f32,
+    aim: V,
+    sway: f32,
+}
+
+impl View {
+    fn new(p: &Pose, run: f32) -> Self {
+        let (dy, dx) = (p.face as f32).sin_cos();
+        let theta = dx.atan2(dy);
+        let (sin, cos) = (theta - 0.93 * dx).sin_cos();
+        let awake = 1. - smooth(p.nap as f32);
+        Self {
+            yaw_sin: sin * awake,
+            yaw_cos: 1. + (cos - 1.) * awake,
+            pitch: (dy * 1.68 + 0.27 * run * (p.step as f32 * 2. - 0.5).sin()) * awake,
+            aim: V::from_xy(dx * awake, dy * awake),
+            sway: run * (p.step as f32 - 0.8).sin() + 1.5 * (p.face - p.spine).sin() as f32 * awake,
+        }
+    }
+
+    pub fn orient(&self, t: Transform) -> Transform {
+        let depth = self.aim.y * 0.065;
+        t.pre_translate(1.15 * self.aim.x + 0.52 * self.sway, 1.4 * self.aim.y)
+            .pre_scale(1. + depth - 0.075 * self.yaw_sin.powi(2), 1. + depth)
+    }
+
+    pub fn ear(&self, t: Transform, s: f32) -> Transform {
+        let depth = -s * self.yaw_sin;
+        // Rotate both bases towards the nape. The receding ear is shorter.
+        t.pre_translate(-2.3 * self.yaw_sin, 1.34 * depth - 0.63 * self.pitch)
+            .pre_scale(1. + 0.125 * depth, 1. + 0.155 * depth)
+    }
+
+    pub fn lining(&self, s: f32) -> u8 {
+        let visible = smooth((self.yaw_cos - 0.28 * s * self.yaw_sin + 0.18) / 0.81);
+        (visible * 255.) as u8
+    }
+
+    pub fn collar(&self, dst: &mut PixmapMut<'_>, t: Transform) {
+        let offset = self.aim.y * 1.2;
+        let t = t.pre_translate(-self.aim.x, offset);
+        oval(dst, t, [42, 125, 117, 255], 0., 9., 11.6, 6.7);
+        oval(dst, t, [98, 214, 173, 255], 0., 8.6, 11.3, 6.4);
+        let bell = smooth((self.yaw_cos + 0.18) / 0.85);
+        if bell < 0.01 {
+            return;
+        }
+        let t = t
+            .pre_translate(
+                7. * self.yaw_sin + 1.15 * self.sway,
+                14.6 - 1.9 * self.yaw_sin.powi(2),
+            )
+            .pre_scale(bell, bell);
+        oval(dst, t, [191, 107, 38, 255], 0., 0.2, 2.9, 2.9);
+        oval(dst, t, GOLD, -0.12, -0.12, 2.7, 2.6);
+        oval(dst, t, INK, 0.14, 0.68, 0.64, 0.74);
+        oval(dst, t, MILK, -0.75, -1.05, 0.68, 0.51);
+    }
+
+    // Rotate the two local eye normals (±0.5, 0, 0.866). The z coordinate
+    // controls perspective scale, foreshortening and facial occlusion.
+    fn eye(&self, s: f32) -> (V, f32, f32) {
+        let x = 0.866 * self.yaw_sin + 0.5 * s * self.yaw_cos;
+        let z = 0.866 * self.yaw_cos - 0.5 * s * self.yaw_sin;
+        let visibility = smooth((z + 0.13) / 0.36);
+        let center = V::from_xy(x * 14.5, 0.45 + self.pitch * z + 0.95 * (z - 0.866));
+        let sx = (0.36 + 0.72 * z) * visibility;
+        let sy = (0.85 + 0.17 * z) * visibility.sqrt();
+        (center, sx, sy)
+    }
+
+    pub fn face(&self, dst: &mut PixmapMut<'_>, t: Transform, p: &Pose, art: &Art) {
+        let c = &art.colors;
+        fill(dst, t, &art.glint, &solid(SHINE));
+        for s in SIDES {
+            let (eye, sx, sy) = self.eye(s);
+            if sx < 0.01 {
+                continue;
+            }
+            let t = t.pre_translate(eye.x, eye.y).pre_scale(sx, sy);
+            if p.dizzy > 0.4 {
+                line(dst, t, c.smile, 0.83, [-2.9, -2.9, 2.9, 2.9]);
+                line(dst, t, c.smile, 0.83, [2.9, -2.9, -2.9, 2.9]);
+            } else if p.blink > 0.82 || p.nap > 0.24 {
+                fill(dst, t, &art.eyelid, &solid(c.smile));
+            } else {
+                let open = (1. - p.blink.max(3.5 * p.nap)) as f32;
+                oval(dst, t, INK, 0., 0., 5.35, 6.08 * open);
+                c.iris.draw(dst, t, 0., 0., 4.72, 5.47 * open);
+                let x = 0.86 * self.aim.x;
+                let y = 0.62 * self.aim.y * open;
+                oval(dst, t, INK, x, y, 2.82, 4.58 * open);
+                oval(dst, t, MILK, x - 1.01, y - 1.98 * open, 1.29, 1.36 * open);
+                oval(dst, t, MILK, x + 1.12, y + 1.66 * open, 0.56, 0.56 * open);
+            }
+        }
+        let visible = smooth((self.yaw_cos + 0.21) / 0.52);
+        if visible < 0.01 {
+            return;
+        }
+        let nose = V::from_xy(14.8 * self.yaw_sin, self.pitch + 0.45 * self.yaw_cos);
+        let muzzle = t
+            .pre_translate(nose.x, nose.y + 5.37)
+            .pre_scale((0.59 + 0.41 * self.yaw_cos) * visible, visible)
+            .pre_translate(0., -5.37);
+        for s in SIDES {
+            oval(dst, muzzle, c.snout, 1.45 * s, 6.3, 2.42, 2.13);
+            fill(dst, muzzle.pre_scale(s, 1.), &art.mouth, &solid(c.smile));
+            let emergence = smooth((self.yaw_cos - 0.32 * s * self.yaw_sin + 0.13) / 0.68);
+            let w = t.pre_translate(nose.x * 0.6 + s * 8.8 * self.yaw_cos, nose.y);
+            let mut whisker = c.whisker;
+            whisker[3] = (emergence * 255.) as u8;
+            let side = s * (0.93 - 0.18 * s * self.yaw_sin);
+            line(dst, w, whisker, 0.63, [side * 1.2, 4.7, side * 11.6, 4.12]);
+            line(dst, w, whisker, 0.63, [side * 0.9, 6.1, side * 10.8, 8.8]);
+        }
+        oval(dst, muzzle, c.pad, 0., 5.37, 1.58, 1.08);
+    }
+}
+
 fn along(v: V, k: f32) -> V {
     V::from_xy(v.x * k, v.y * k)
 }
@@ -37,6 +168,7 @@ struct Leg {
     breadth: f32,
     push: f32,
     depth: f32,
+    perspective: f32,
 }
 
 impl Leg {
@@ -48,9 +180,12 @@ impl Leg {
         let cross = normal(tangent);
         let flex = along(cross, self.knee.dot(cross) * (axis.length() / 12.).min(1.));
         let thigh = along(cross, self.breadth + pad);
-        let wrist = along(cross, 2.8 + pad);
-        let paw = along(cross, 4.35 + pad + self.push * 2.);
-        let end = along(tangent, 5.1 + pad * 1.33 + self.push * 2.7);
+        let wrist = along(cross, 2.8 * self.perspective + pad);
+        let paw = along(cross, 4.35 * self.perspective + pad + self.push * 2.);
+        let end = along(
+            tangent,
+            5.1 * self.perspective + pad * 1.33 + self.push * 2.7,
+        );
         let bend = self.root + along(axis, 0.46) + flex;
         let heel = self.toe - along(axis, 0.31) - along(flex, 0.85);
         let start = self.root - thigh;
@@ -72,6 +207,7 @@ struct Back {
     shoulder: V,
     arch: V,
     radius: f32,
+    depth: f32,
 }
 
 impl Back {
@@ -80,21 +216,22 @@ impl Back {
         let f = unit(delta);
         let side = normal(f);
         let r = self.radius + pad;
-        let width = along(side, r);
+        let width = along(side, r * (1. - self.depth));
+        let shoulder_width = along(side, r * (0.91 + self.depth));
         let rump = along(f, r * 1.21);
         let chest = along(f, r * 1.05);
         let rear = self.hip + along(delta, 0.38) + self.arch;
         let fore = self.shoulder - along(delta, 0.36) + self.arch;
         let haunch = self.hip - width;
-        let neck = self.shoulder - along(width, 0.9);
-        let breast = self.shoulder + along(width, 0.9);
+        let neck = self.shoulder - shoulder_width;
+        let breast = self.shoulder + shoulder_width;
         let belly = self.hip + width;
         b.move_to(haunch.x, haunch.y);
-        cubic(b, rear - width, fore - along(width, 0.91), neck);
+        cubic(b, rear - width, fore - shoulder_width, neck);
         cubic(b, neck + chest, breast + chest, breast);
         cubic(
             b,
-            fore + along(width, 0.70),
+            fore + along(shoulder_width, 0.77),
             rear + along(width, 0.84),
             belly,
         );
@@ -105,6 +242,15 @@ impl Back {
     fn highlight(&self, dst: &mut PixmapMut<'_>, t: Transform, builder: &mut PathBuilder) {
         let x = unit(self.shoulder - self.hip).x;
         let radial = along(unit(V::from_xy(-0.8 * x, -1.)), self.radius);
+        let light = self.hip + along(radial, 0.25);
+        raster::gleam(
+            dst,
+            t,
+            [222, 218, 255, 20],
+            light.x,
+            light.y,
+            self.radius * 0.79,
+        );
         let tangent = normal(radial);
         let center = self.hip + along(radial, 0.68);
         let a = center - along(tangent, 0.39);
@@ -165,6 +311,7 @@ pub(super) struct Paths {
 }
 
 pub(super) struct Gait {
+    pub view: View,
     pub bob: f32,
     pub tilt: f32,
     back: Back,
@@ -186,7 +333,7 @@ impl Gait {
         };
         let gallop = gallop * gallop * (3. - 2. * gallop);
         let (dy, dx) = (p.spine as f32).sin_cos();
-        let fw = V::from_xy(dx, dy * 0.78);
+        let fw = V::from_xy(dx, dy * 0.71);
         let side = V::from_xy(-dy, dx);
         let (look_y, look_x) = (p.face as f32).sin_cos();
         let look = V::from_xy(look_x, look_y);
@@ -197,26 +344,38 @@ impl Gait {
         let tilt = (9. - 4.8 * run) * look_x + 2.8 * run * (phase - 0.46).sin() - 18. * nap;
         let stride = (24. * bulk + run * 5.) * (1. - 0.60 * tuck);
         let lengthening = 4.5 * extension + 0.95 * run * (phase * 2. - 1.1).sin();
+        // The shoulder line turns into a corner before the pelvis. Rotate
+        // their transversal axes separately instead of skewing a flat sprite.
+        let bank = (p.face - p.spine).sin() as f32 * (1. - nap);
+        let trailing = (p.tail - p.spine).sin() as f32 * (1. - nap);
+        let hip_axis = unit(side - along(fw, 0.32 * trailing - 0.22 * run * phase.cos()));
+        let shoulder_axis = unit(side - along(fw, 0.48 * bank + 0.22 * run * phase.cos()));
         let hip = between(
             along(fw, -stride - lengthening)
-                + along(side, 1.3 * run * (phase - 0.73).sin())
+                + along(side, 1.3 * run * (phase - 0.73).sin() - 1.9 * trailing)
                 + along(DOWN, -5. - run * 2.2 * (phase - 0.71).sin()),
             V::from_xy(-14., -5.),
             nap,
         );
         let back = Back {
             hip,
-            shoulder: along(fw, -4.2 * (1. - nap)) + along(DOWN, -4. + run * 1.25 * phase.sin()),
+            shoulder: along(fw, -4.2 * (1. - nap))
+                + along(DOWN, -4. + run * 1.25 * phase.sin())
+                + along(side, 1.6 * bank - 0.85 * run * phase.sin()),
             arch: along(
                 DOWN,
                 -0.8 + 3.55 * extension - 1.05 * run * (phase * 2. - 0.18).sin(),
-            ) + along(side, 3.65 * run * (p.face - p.spine).sin() as f32),
+            ) + along(side, 4.1 * bank - 1.1 * trailing),
             radius: (13.8 + 2.3 * nap) * bulk - 1.4 * extension + 0.49 * breath,
+            depth: 0.086 * dy * (1. - nap),
         };
         let legs = std::array::from_fn(|i| {
             let rear = i < 2;
             let s = SIDES[i % 2];
             let depth = s * dx;
+            let perspective =
+                1. + (depth * 0.14 + dy * if rear { -0.085 } else { 0.085 }) * (1. - nap);
+            let axis = if rear { hip_axis } else { shoulder_axis };
             // Diagonal walk resolves to two offset fore and hind contacts.
             // During support only the foot advances backwards. Lifting and
             // folding the wrist belong to the returning half of the cycle.
@@ -231,9 +390,13 @@ impl Gait {
                 (p.grip + if p.paw == s as i32 { p.hit } else { 0. }).min(1.) as f32
             };
             let planted = if rear {
-                hip + along(side, s * 8.6) + along(DOWN, 10.)
+                hip + along(axis, s * 8.6) + along(DOWN, 10.)
             } else {
-                V::from_xy(s * 10.4, 13.8)
+                between(
+                    V::from_xy(s * 10.4, 13.8),
+                    along(axis, s * 9.7) + along(fw, 4.),
+                    smooth(-dy),
+                )
             };
             let fold = gallop * swing.max(0.).powi(2);
             let reach = if rear {
@@ -241,15 +404,15 @@ impl Gait {
             } else {
                 reach + 4. + 5.7 * fold
             };
-            let ground = 17.6 - 8.8 * dy * dy - if rear { 0. } else { 3.5 * fold };
+            let ground = 17.6 - 7.5 * dy * dy - if rear { 0. } else { 3.5 * fold };
             let traveling = along(fw, reach)
-                + along(side, s * (3. + 11. * dy * dy))
+                + along(axis, s * (3.7 + 10.9 * dy * dy))
                 + along(
                     DOWN,
-                    ground - 6.6 * lift - bob * (1. - lift) - 2.6 * extension.max(0.),
+                    ground - 6.6 * lift * perspective - bob * (1. - lift) - 2.6 * extension.max(0.),
                 );
             let joint = if rear { hip } else { back.shoulder };
-            let root = joint + along(side, s * 5.) + along(DOWN, 1.8);
+            let root = joint + along(axis, s * 5.) + along(DOWN, 1.8);
             let target = along(look, 22.) + along(normal(look), s * 5.3);
             let toe = between(between(planted, traveling, run), target, push);
             Leg {
@@ -259,9 +422,10 @@ impl Gait {
                     fw,
                     (if rear { 4.2 } else { -3.6 }) * (1. + 0.68 * lift * run),
                 ),
-                breadth: if rear { 8.5 } else { 6.6 },
+                breadth: (if rear { 8.5 } else { 6.6 }) * perspective,
                 push,
                 depth,
+                perspective,
             }
         });
         let len = length * (1. - 0.58 * tuck) * (1. - nap);
@@ -300,6 +464,7 @@ impl Gait {
             }
         });
         Self {
+            view: View::new(p, run),
             bob,
             tilt,
             back,
@@ -355,18 +520,12 @@ impl Gait {
         self.back.highlight(dst, t, &mut paths.outer);
         for leg in &self.legs[2..] {
             let (x, y) = (leg.toe.x, leg.toe.y);
-            if leg.push > 0.44 {
-                oval(dst, t, c.pad, x, y + 1., 2.95, 2.35);
+            let reveal = smooth((leg.push - 0.22) / 0.45);
+            if reveal > 0.01 {
+                let pad = t.pre_translate(x, y).pre_scale(reveal, reveal);
+                oval(dst, pad, c.pad, 0., 1., 2.95, 2.35);
                 for i in [-1.0f32, 0.0, 1.0] {
-                    oval(
-                        dst,
-                        t,
-                        c.pad,
-                        x + i * 2.68,
-                        y - 2.6 + i.abs() * 0.65,
-                        1.,
-                        1.08,
-                    );
+                    oval(dst, pad, c.pad, i * 2.68, -2.6 + i.abs() * 0.65, 1., 1.08);
                 }
             }
             if leg.push > 0.1 && p.grip < 0.3 {
@@ -386,6 +545,57 @@ impl Gait {
 mod tests {
     use super::*;
     use std::f64::consts::{FRAC_PI_2, TAU};
+
+    fn facing(angle: f64) -> Gait {
+        Gait::new(
+            &Pose {
+                face: angle,
+                spine: angle,
+                tail: angle,
+                ..Pose::default()
+            },
+            0.,
+            1.,
+            1.,
+        )
+    }
+
+    #[test]
+    fn orbital_depth_and_leg_perspective_reverse_with_heading() {
+        let right = facing(0.);
+        let left = facing(TAU / 2.);
+        let near = right.view.eye(-1.);
+        let far = right.view.eye(1.);
+        assert!(near.1 > far.1 * 1.25 && far.1 > 0.);
+        assert!((left.view.eye(1.).0.x + near.0.x).abs() < 0.0001);
+        assert!((left.view.eye(-1.).1 - far.1).abs() < 0.0001);
+        assert!(right.legs[0].perspective < right.legs[1].perspective);
+        assert!(left.legs[0].perspective > left.legs[1].perspective);
+        let front = facing(FRAC_PI_2);
+        let back = facing(-FRAC_PI_2);
+        assert!(front.legs[0].perspective < back.legs[0].perspective);
+        for s in SIDES {
+            assert!(front.view.eye(s).1 > 0.9);
+            assert_eq!(back.view.eye(s).1, 0.);
+            assert_eq!(back.view.lining(s), 0);
+        }
+    }
+
+    #[test]
+    fn full_orbit_has_no_eye_or_ear_discontinuities() {
+        let mut last = facing(-TAU / 2.).view;
+        for i in 1..=1440 {
+            let view = facing((i as f64 / 1440. - 0.5) * TAU).view;
+            for s in SIDES {
+                let (a, x, y) = last.eye(s);
+                let (b, u, v) = view.eye(s);
+                assert!(a.distance(b) < 0.15);
+                assert!((x - u).abs() < 0.04 && (y - v).abs() < 0.05);
+                assert!(last.lining(s).abs_diff(view.lining(s)) < 6);
+            }
+            last = view;
+        }
+    }
 
     fn sample(step: f64, speed: f64, run: f32) -> Gait {
         Gait::new(
