@@ -4,82 +4,6 @@ const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const one = (selector, parent = document) => parent.querySelector(selector);
 const all = (selector, parent = document) => Array.from(parent.querySelectorAll(selector));
 
-// Follow the pointer within the illustration. Decode the 6 × 4 strip only
-// after the first interaction. At rest the single full-resolution pose wins.
-function enableMascot() {
-  const area = one(".playground");
-  const cat = one(".pet", area);
-  const strip = one(".strip", area);
-  const arrow = one(".cursor", area);
-  const sheet = new Image();
-  let loaded = false, started = 0, end = 0, frame = 0;
-  let targetX = 0, targetY = 0, x = 0, y = 0, prev = 0;
-  const duration = 680;
-
-  function stop() {
-    cancelAnimationFrame(frame);
-    frame = end = prev = targetX = targetY = x = y = 0;
-    cat.style.transform = arrow.style.transform = "";
-    cat.classList.remove("playing");
-    strip.style.backgroundImage = "";
-  }
-
-  function draw(now) {
-    const phase = (Math.max(0, now - started) / duration) % 1;
-    const active = now < end && !motion.matches;
-    const blend = 1 - Math.exp(-Math.min(50, now - prev) / 86);
-    prev = now;
-    x += ((active ? targetX : 0) - x) * blend;
-    y += ((active ? targetY : 0) - y) * blend;
-    if (!active && Math.abs(x) + Math.abs(y) < 0.08) return stop();
-
-    // Finish the current step even when the pointer has left.
-    if (loaded && active) {
-      const index = Math.floor(phase * 24);
-      if (!cat.classList.contains("playing")) {
-        strip.style.backgroundImage = 'url("site/pounce.png")';
-        cat.classList.add("playing");
-      }
-      strip.style.backgroundPosition = (index % 6) * 20 + "% " + Math.floor(index / 6) * (100 / 3) + "%";
-    } else {
-      cat.classList.remove("playing");
-      strip.style.backgroundImage = "";
-      arrow.style.transform = "";
-    }
-    const lift = active ? 3.8 * Math.sin(phase * Math.PI) ** 2 : 0;
-    cat.style.transform = "translate(" + x + "%," + (y - lift) + "%)";
-    frame = requestAnimationFrame(draw);
-  }
-
-  function chase(event) {
-    if (motion.matches) {
-      arrow.style.transform = "rotate(12deg)";
-      setTimeout(() => { arrow.style.transform = ""; }, 240);
-      return;
-    }
-    if (!sheet.src) {
-      sheet.onload = () => { loaded = true; };
-      sheet.src = "site/pounce.png";
-    }
-    const now = performance.now();
-    const rect = area.getBoundingClientRect();
-    const keyboard = event.type === "click" && event.detail === 0;
-    targetX = keyboard ? 4 : ((event.clientX - rect.x) / rect.width - 0.5) * 12;
-    targetY = keyboard ? -3 : ((event.clientY - rect.y) / rect.height - 0.5) * 13;
-    arrow.style.transform = "translate(" + targetX * 3.4 + "%," + targetY * 4 + "%)";
-    if (!frame || now >= end) started = prev = now;
-    end = started + Math.ceil((now - started + 180) / duration) * duration;
-    if (!frame) frame = requestAnimationFrame(draw);
-  }
-
-  area.addEventListener("pointermove", event => {
-    if (event.pointerType !== "touch" && !motion.matches) chase(event);
-  });
-  area.addEventListener("click", chase);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
-  motion.addEventListener("change", stop);
-}
-
 // Keep the source GIF out of the DOM while paused or offscreen. A frozen
 // frame is inexpensive and the next playback starts at the beginning.
 function makePlayer(box) {
@@ -223,6 +147,5 @@ function enableViewer() {
 }
 
 all("[data-tabs]").forEach(enableTabs);
-enableMascot();
 enableDemo();
 enableViewer();

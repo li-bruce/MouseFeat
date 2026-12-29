@@ -1,6 +1,7 @@
 /build/
 /dist/
 /native/target/
+/web/target/
 /debug.log
 .vs/
 *.user
