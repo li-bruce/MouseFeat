@@ -1,8 +1,10 @@
 mod blank;
 mod caret;
+mod launch;
 use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
 use crate::scene::{Input, Scene};
+use launch::{Startup, Workspace};
 use std::{
     cell::Cell,
     mem::{size_of, zeroed},
@@ -34,6 +36,7 @@ use windows_sys::{
 };
 
 const CLASS: *const u16 = w!("MouseFeat.Resident.2");
+const WORKSPACES: *const u16 = w!("MouseFeat.Workspaces.1");
 const POINTER_CLASS: *const u16 = w!("MouseFeat.Target.3");
 const KEYS: &[(u8, &str)] = &[
     (b'M', "互动模式"),
@@ -66,7 +69,7 @@ struct Pending {
     focus: bool,
     caret: bool,
     readd: bool,
-    open: bool,
+    open: Option<Workspace>,
     popup: bool,
     exit: bool,
 }
@@ -93,9 +96,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return 0;
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => signal(|s| s.display = true),
-        OPEN => signal(|s| s.open = true),
+        OPEN => {
+            if let Some(workspace) = Workspace::from_message(wp) {
+                signal(|s| workspace.queue(&mut s.open));
+            }
+        }
         TRAY => match lp as u32 {
-            WM_LBUTTONDBLCLK => signal(|s| s.open = true),
+            WM_LBUTTONDBLCLK => signal(|s| Workspace::Current.queue(&mut s.open)),
             WM_RBUTTONUP => signal(|s| s.popup = true),
             _ => {}
         },
@@ -314,6 +321,7 @@ struct Window {
     over: bool,
     child: Option<Child>,
     studio: HWND,
+    pending_workspace: Option<Workspace>,
     probe: bool,
     ctl: Controls,
     keys: u32,
@@ -383,6 +391,14 @@ impl Window {
             *v = c;
         }
         if !probe {
+            // Older residents ignore the OPEN argument. Advertise support
+            // before releasing the startup lock, without a blocking IPC call.
+            if SetPropW(hwnd, WORKSPACES, hwnd) == 0 {
+                let err = last("无法注册工坊入口");
+                CloseHandle(timer);
+                DestroyWindow(hwnd);
+                return Err(err);
+            }
             Shell_NotifyIconW(NIM_ADD, &icon);
         }
         let mut win = Self {
@@ -395,6 +411,7 @@ impl Window {
             over: false,
             child: None,
             studio: null_mut(),
+            pending_workspace: None,
             probe,
             ctl: Controls::load(&crate::scene::data_root()),
             keys: 0,
@@ -480,7 +497,7 @@ impl Window {
                 return;
             }
             b'O' => {
-                self.open();
+                self.open(Workspace::Current);
                 return;
             }
             b'M' if self.ctl.mode != Mode::Off => self.ctl.switch(Mode::Off),
@@ -576,10 +593,14 @@ impl Window {
         self.input(on);
         ShowWindow(self.handle, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
-    unsafe fn open(&mut self) {
+    unsafe fn open(&mut self, workspace: Workspace) {
         if self.child.is_some() {
-            if !self.studio.is_null() {
-                PostMessageW(self.studio, STATUS, 2, 0);
+            if self.studio.is_null()
+                || PostMessageW(self.studio, STATUS, 2, workspace as isize) == 0
+            {
+                // The editor is still starting, or its HWND just went away.
+                workspace.queue(&mut self.pending_workspace);
+            } else {
                 SetForegroundWindow(self.studio);
             }
             return;
@@ -588,9 +609,14 @@ impl Window {
             Ok(p) => p.with_file_name("MouseFeat.Studio.exe"),
             Err(_) => return,
         };
-        match Command::new(&path).arg("--editor").arg((self.handle as usize).to_string()).spawn(){
-            Ok(c)=>self.child=Some(c),
-            Err(_)=>warn("无法打开工坊。请解压完整便携包，确保 MouseFeat.Studio.exe 与 MouseFeat.exe 在同一目录。")
+        match Command::new(&path)
+            .arg("--editor")
+            .arg((self.handle as usize).to_string())
+            .args(workspace.flag())
+            .spawn()
+        {
+            Ok(c) => self.child = Some(c),
+            Err(_) => warn("无法打开工坊。请解压完整便携包，确保 MouseFeat.Studio.exe 与 MouseFeat.exe 在同一目录。"),
         }
     }
     unsafe fn set_pause(&mut self, new: bool) {
@@ -674,6 +700,9 @@ impl Window {
             1 => {
                 self.studio = window;
                 self.set_pause(self.paused);
+                if let Some(target) = self.pending_workspace.take() {
+                    self.open(target);
+                }
             }
             2 => self.over = true,
             3 => self.over = false,
@@ -745,12 +774,19 @@ impl Window {
             self.child = None;
             self.studio = null_mut();
             self.over = false;
+            if let Some(target) = self.pending_workspace.take() {
+                let mut pending = Some(target);
+                if let Some(newer) = e.open {
+                    newer.queue(&mut pending);
+                }
+                e.open = pending;
+            }
         }
         if e.readd && !self.probe {
             Shell_NotifyIconW(NIM_ADD, &self.icon);
         }
-        if e.open {
-            self.open()
+        if let Some(target) = e.open.filter(|_| !e.exit && !self.probe) {
+            self.open(target)
         }
         if e.popup {
             self.menu();
@@ -839,6 +875,7 @@ impl Drop for Window {
                 PostMessageW(self.studio, STATUS, 3, 0);
             }
             if !self.probe {
+                RemovePropW(self.handle, WORKSPACES);
                 Shell_NotifyIconW(NIM_DELETE, &self.icon);
             }
             if self.raw {
@@ -857,6 +894,8 @@ impl Drop for Window {
 pub fn run(tray: bool, probe: bool) -> Result<(), String> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let workspace = Workspace::from_args();
+        let startup = Startup::acquire()?;
         let other = FindWindowW(CLASS, null());
         if !probe && std::env::args_os().any(|a| a == "--exit") {
             if !other.is_null() && PostMessageW(other, WM_CLOSE, 0, 0) == 0 {
@@ -869,11 +908,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 return Err("请先退出其他桌宠实例".into());
             }
             if !tray {
-                PostMessageW(other, OPEN, 0, 0);
+                if GetPropW(other, WORKSPACES).is_null() {
+                    return Err("当前桌宠不支持分开的 2D 和 3D 工坊。请先保存编辑，从托盘退出旧版，再打开新版。".into());
+                }
+                let mut pid = 0;
+                if GetWindowThreadProcessId(other, &mut pid) != 0 {
+                    AllowSetForegroundWindow(pid);
+                }
+                if PostMessageW(other, OPEN, workspace as usize, 0) == 0 {
+                    return Err(last("无法通知现有桌宠打开工坊"));
+                }
             }
             return Ok(());
         }
         let mut win = Window::new(probe)?;
+        drop(startup);
         let mut scene = Scene::load(&mut win.ctl, probe);
         if !probe && std::env::args_os().any(|a| a == "--paused") {
             win.set_pause(true);
@@ -913,7 +962,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut woke = false;
         let mut frozen_frames = 0;
         if !tray && !probe {
-            win.open()
+            win.open(workspace)
         }
         loop {
             let mut e = win.pump(&mut scene);

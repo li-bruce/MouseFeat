@@ -1,0 +1,86 @@
+using System;
+using System.IO;
+using System.Linq;
+
+namespace MouseFeat
+{
+    internal static class CasePreferencesChecks
+    {
+        internal static void Run()
+        {
+            string previous=Environment.GetEnvironmentVariable("MOUSEFEAT_DATA");
+            string temp=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"MouseFeat-cases-"+Guid.NewGuid().ToString("N"))).FullName;
+            try{
+                Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",temp);
+                var cat=Packs.BuiltIns()[0];
+                // Simulate an existing installation with only options.json.
+                var flat=new Options{Size=149,Distance=76,Response=29,FreeMode=2,LookWeight=9,
+                    BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
+                Packs.SaveOptions(flat);
+                var model=CasePreferences.Open(cat,false,"",null,true,flat);
+                Checks.Require(model.Cat3D && model.Size==100 && model.FreeMode==1 && model.ScenePointer=="" &&
+                    model.Distance==12 && model.Response==70 && model.Economy,"3D opens with its own defaults");
+                model.Size=74;
+                model.CatRig="{\"version\":1,\"body\":1.05}";
+                Checks.Require(CasePreferences.Open(cat,false,"",null,true,flat).Size==100 &&
+                    !Directory.Exists(Path.Combine(temp,"Cases")) && Packs.LoadOptions().Size==149,
+                    "previewing a case neither persists edits nor changes the desktop");
+                CasePreferences.Apply(flat,model);
+                var active=Packs.LoadOptions();
+                var restored=CasePreferences.Open(cat,false,"",null,false,active);
+                Checks.Require(restored.Size==149 && restored.FreeMode==2 && restored.LookWeight==9 &&
+                    restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
+                    restored.CatRig=="" && !restored.Economy,"first switch preserves the legacy 2D configuration");
+
+                var laser=CasePreferences.Open(cat,false,"laser",null,true,active);
+                Checks.Require(laser.Cat3D && laser.CatRig=="" && laser.Size==100 && laser.SceneDistance==15,
+                    "3D laser does not inherit ink-cat rig or size");
+                laser.ScenePointer="wand";laser.SceneDistance=32;laser.FreeDelay=17;
+                CasePreferences.Apply(active,laser);
+                var laser2D=CasePreferences.Open(cat,false,"laser",null,false,Packs.LoadOptions());
+                Checks.Require(!laser2D.Cat3D && laser2D.ScenePointer=="laser" && laser2D.SceneDistance==15,
+                    "2D laser defaults independent of 3D");
+                CasePreferences.Apply(laser,laser2D);
+                var laser3D=CasePreferences.Open(cat,false,"laser",null,true,Packs.LoadOptions());
+                Checks.Require(laser3D.ScenePointer=="wand" && laser3D.SceneDistance==32 && laser3D.FreeDelay==17,
+                    "3D laser settings return after switching");
+                Checks.Require(CasePreferences.Open(cat,false,"",null,true,laser2D).CatRig==model.CatRig,
+                    "3D ink-cat rig survives a roundtrip");
+
+                var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;
+                LocalScenes.Save(preset);
+                var custom=CasePreferences.Open(cat,false,"laser",preset,true,laser2D);
+                custom.SceneResponse=66;
+                CasePreferences.Apply(laser2D,custom);
+                CasePreferences.Apply(custom,flat);
+                Checks.Require(CasePreferences.Open(cat,false,"laser",preset,true,flat).SceneResponse==66 &&
+                    CasePreferences.Open(cat,false,"laser",preset,true,flat,true).SceneResponse==34 &&
+                    LocalScenes.All().Single().SceneResponse==34,"named scene keeps both original and applied settings");
+
+                var project=ProjectProfile.Snapshot(cat,model,"自制墨团");
+                Packs.Save(project);
+                var personal=CasePreferences.Open(project,false,"",null,true,flat);
+                personal.Size=82;personal.GroomWeight=10;
+                CasePreferences.Apply(flat,personal);
+                CasePreferences.Apply(personal,flat);
+                Checks.Require(CasePreferences.Open(project,false,"",null,true,flat).GroomWeight==10 &&
+                    CasePreferences.Open(project,true,"",null,true,flat).GroomWeight==2,
+                    "fresh imports never inherit archived preferences");
+                string source=Path.Combine(Packs.Folder,"pet-"+project.Name+".pet.json");
+                File.SetLastWriteTimeUtc(source,DateTime.UtcNow.AddDays(-1));
+                var replaced=CasePreferences.Open(project,false,"",null,true,flat);
+                Checks.Require(replaced.Size==100 && replaced.CatRig==model.CatRig,
+                    "changed project uses its embedded rig and factory follow defaults");
+                foreach(string file in Directory.GetFiles(Path.Combine(temp,"Cases"),"case-*.json"))
+                    File.WriteAllText(file,"{\"Size\":-1}");
+                Checks.Require(CasePreferences.Open(cat,false,"",null,true,flat).Size==100 &&
+                    Packs.LoadOptions().Size==149,"bad archive cannot corrupt the active selection");
+            }
+            finally{
+                Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",previous);
+                Directory.Delete(temp,true);
+            }
+            Console.WriteLine("PASS separate 2D/3D case preferences, legacy migration, named scenes, replacement and corruption");
+        }
+    }
+}

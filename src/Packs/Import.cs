@@ -143,18 +143,23 @@ namespace MouseFeat
             }
         }
 
-        public static string ExportKit(string parent)
+        public static string ExportKit(string parent,bool? is3D=null)
         {
-            string dir=Path.Combine(parent,"MouseFeat 动画模板");
-            for(int n=2;Directory.Exists(dir);n++) dir=Path.Combine(parent,"MouseFeat 动画模板 "+n);
+            string title=is3D==null?"MouseFeat 动画模板":is3D.Value?"MouseFeat 3D 模板":"MouseFeat 2D 模板";
+            string dir=Path.Combine(parent,title);
+            for(int n=2;Directory.Exists(dir);n++) dir=Path.Combine(parent,title+" "+n);
             Directory.CreateDirectory(dir);
             foreach(string key in Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(k=>k.StartsWith("kit/")))
             {
+                bool model=key.StartsWith("kit/templates/blender/") || key.StartsWith("kit/examples/dog/") ||
+                    key=="kit/docs/MODELS.md" || key.EndsWith(".rig.json",StringComparison.Ordinal);
+                bool shared=key=="kit/templates/model-spec.json";
+                if(is3D.HasValue && !shared && is3D.Value!=model)continue;
                 string name=Path.Combine(dir,key.Substring(4));
                 Directory.CreateDirectory(Path.GetDirectoryName(name));
                 File.WriteAllBytes(name,Resource(key));
             }
-            File.WriteAllBytes(Path.Combine(dir,"蓝羽.zip"),Resource("Bird.zip"));
+            if(is3D!=true)File.WriteAllBytes(Path.Combine(dir,"蓝羽.zip"),Resource("Bird.zip"));
             return dir;
         }
     }

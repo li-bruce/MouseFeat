@@ -18,9 +18,6 @@ namespace MouseFeat
         void InitChase()
         {
             Btn("RigTab").Click+=(s,e)=>Try(()=>{if(scene==0 && pet.IsMesh)ShowMesh();else ShowRig();});
-            Btn("DogDemo").Click+=(s,e)=>Try(LoadDog);
-            Btn("GlbImport").Click+=(s,e)=>Try(ChooseGlb);
-            Btn("RigBack").Click+=(s,e)=>Page(false);
             Btn("FrameLock").Click+=(s,e)=>{
                 locked=!locked;
                 Btn("FrameLock").Content=locked?"播放":"定格";
@@ -68,8 +65,7 @@ namespace MouseFeat
         void RulesTab()
         {
             Tab(false);
-            Pick(Btn("FollowTab"),false);
-            Pick(Btn("RuleTab"),true);
+            Section("RuleTab");
             Panel("Follow").Visibility=Visibility.Collapsed;
             Panel("Rules").Visibility=Visibility.Visible;
             ShowRules();
@@ -105,8 +101,8 @@ namespace MouseFeat
                 var titles=new[]{"追赶","提速","传送"};
                 string extra=String.Join("、",titles.Where((name,i)=>!stage.Info(Clips.ChaseStates[i]).StartsWith("沿用")));
                 Label("RuleCoverage").Text="自绘 "+n+" / 15 组。"+(n==15?"追赶与自由动作已齐全。":extra.Length>0?"含"+extra+"，其余自动补位。":"追赶会沿用已有画稿。");
-            }else Label("RuleCoverage").Text=pet.IsMesh?"可在「3D 动画」绑定追赶、提速和传送动作。":CustomPicture(pet)?"单张贴纸可直接追赶和传送。若要独立步态，可导入帧图包。":
-                scene==2?"鱼群保留各自的游动节奏。":"顶部「3D 动画」可编辑墨团的 15 组动作。";
+            }else Label("RuleCoverage").Text=pet.IsMesh?"可在「动作映射」绑定追赶、提速和传送动作。":CustomPicture(pet)?"单张贴纸可直接追赶和传送。若要独立步态，可导入帧图包。":
+                scene==2?"鱼群保留各自的游动节奏。":is3D?"可在「关节动画」编辑 15 组动作。":"在「动作与道具」可预览追赶和休息动作。";
             updatingRules=false;
         }
 
@@ -117,10 +113,8 @@ namespace MouseFeat
             Get<Border>("RigPanel").Visibility=Visibility.Collapsed;
             Rig=null;
             locked=false; SyncKey(); Btn("FrameLock").Content="定格";
-            Get<Border>("CatViews").Visibility=Visibility.Visible;
             Label("PetName").Text=pet.Name;
             Get<Border>("Editor").Visibility=Visibility.Visible;
-            Pick(Btn("RigTab"),false);Pick(Btn("PetsTab"),true);
             if(scene==1){
                 stage.Change(pet,scene);
                 Get<FrameworkElement>("Actions").Visibility=Visibility.Collapsed;
@@ -133,22 +127,17 @@ namespace MouseFeat
         void ShowRig()
         {
             if(Rig!=null)return;
-            Page(false);
-            if(!stage.Cat3DAllowed){
-                if(dirty || imported || pet.Name!=baseline.Name)
-                    throw new InvalidOperationException("请先保存当前作品，或选中墨团后打开 3D 动画。");
-                mine=false; Choose(originals[0],false);
-            }
+            if(!is3D || pet.IsMesh)return;
+            CloseTools();
+            Section("RigTab");
             options.Cat3D=true;
             SyncView();
             if(scene==1)stage.Change(originals[0],0);
             Get<FrameworkElement>("Actions").Visibility=Visibility.Visible;
             Get<FrameworkElement>("ChaseBar").Visibility=Visibility.Collapsed;
-            Get<Border>("CatViews").Visibility=Visibility.Collapsed;
-            Get<TextBlock>("PetName").Text="墨团   ·   3D";
+            Label("PetName").Text=scene==1?SceneTitle:pet.Name;
             Get<Border>("Editor").Visibility=Visibility.Collapsed;
             Get<Border>("RigPanel").Visibility=Visibility.Visible;
-            Pick(Btn("RigTab"),true);Pick(Btn("PetsTab"),false);
             Rig=new RigEditor(win,options.CatRig,json=>{
                 string old=options.CatRig;
                 options.CatRig=json;

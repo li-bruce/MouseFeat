@@ -1,5 +1,14 @@
 # MouseFeat 的实现选择与验证边界
 
+## 工坊如何分开
+
+1. `MouseFeat.2D.exe` 和 `MouseFeat.3D.exe` 分别请求 `--2d`、`--3d` 后退出。Rust 常驻进程使用启动互斥锁处理同时启动，工坊正在加载时只保留最后一个明确指定的入口。托盘双击会调出原页面。运行时只有一组鼠标监听和快捷键。
+2. `Studio/Workspaces/Frames.cs` 管理二维卡片、逐帧示例、导入范围和离线绘制指南。`Models.cs` 管理三维卡片、关节示例、GLB 导入范围和 Blender 指南。两者共享 WPF 外壳、预览接口和跟随控制。素材使用各自对应的渲染路径，逐帧包、程序化关节模型和自定义 GLB 各有独立的编辑工具。
+3. `Navigation.cs` 控制桌宠库、单个作品和全局设置之间的切换。库中使用静态缩略图。打开作品后分配预览画布，返回库时释放。进入设置、最小化或隐藏窗口时取消逐帧回调。GLB 动作映射面板在首次打开时创建。
+4. `CasePreferences.cs` 只在用户应用时保存参数。当前作品沿用 `options.json`。换到其他作品前，程序将旧参数归档到 `Cases`，内置角色和场景区分 2D 与 3D。个人作品按来源文件的时间和长度判断归档是否仍适用。损坏的归档会退回素材自带参数。旧的 `Pets`、`Scenes`、`Pointers` 和 `play.json` 都保留原位置。
+
+页面入口与截图见[工坊操作指南](WORKSPACES.md)。
+
 ## 独立模型如何进入渲染循环
 
 1. `MeshAsset.cs` 从文件或模板得到 GLB，通过 `mf_glb_open_v1` 获取原始动作名和秒数。WPF 只处理名称匹配、朝向与界面状态。场景选择改变时，`mf_glb_map_v1` 更新动作索引，复用网格、贴图与已有画布。
@@ -53,7 +62,8 @@ src/
   Desktop/            C# 旧版叠加层对照实现与预览光标保护
   Animation/          C# 工坊预览、姿态计算、动画包校验与逐帧检查
   Packs/              造型、本地场景库、偏好、PNG 校验、序列拼合与导出
-  Studio/             按需打开的 WPF 工坊、交互配置、追赶规则与 3D 关节编辑器
+  Studio/             按需打开的 WPF 工坊、全局设置、追赶规则与 3D 关节编辑器
+  Studio/Workspaces/  2D 与 3D 各自的作品库、示例和制作入口
   Studio/Gallery.cs   个人卡片、场景筛选与选择
   Studio/LibraryIndex.cs  个人作品索引和缩略图缓存
   Packs/ProjectProfile.cs 可携带的作品参数、权重读写与取值校验

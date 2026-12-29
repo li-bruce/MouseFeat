@@ -1,34 +1,69 @@
 using System;
 using System.IO;
+using System.Reflection;
+using Forms=System.Windows.Forms;
+#if !WORKSHOP_2D && !WORKSHOP_3D
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
-using System.Reflection;
-using Forms=System.Windows.Forms;
+#endif
 
 [assembly: AssemblyTitle("MouseFeat")]
+#if WORKSHOP_2D
+[assembly: AssemblyDescription("2D 桌宠工坊")]
+#elif WORKSHOP_3D
+[assembly: AssemblyDescription("3D 桌宠工坊")]
+#else
 [assembly: AssemblyDescription("桌宠工坊")]
-[assembly: AssemblyVersion("0.8.1.0")]
+#endif
+[assembly: AssemblyVersion("0.9.0.0")]
 
 namespace MouseFeat
 {
     internal static class Program
     {
+        // Two tiny direct entry points share the same resident, editor and
+        // assets. The launchers exit immediately and never install input hooks.
+        static void StartResident(string flag)
+        {
+            var dir=AppDomain.CurrentDomain.BaseDirectory;
+            using(System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(dir,"MouseFeat.exe"),flag) {UseShellExecute=false,WorkingDirectory=dir})) {}
+        }
+
+#if WORKSHOP_2D || WORKSHOP_3D
+        [STAThread] public static void Main()
+        {
+            try {
+#if WORKSHOP_2D
+                StartResident("--2d");
+#else
+                StartResident("--3d");
+#endif
+            }
+            catch(Exception ex) {
+                Forms.MessageBox.Show("请将便携包完整解压到同一目录。\n"+ex.GetBaseException().Message,
+                    "MouseFeat",Forms.MessageBoxButtons.OK,Forms.MessageBoxIcon.Warning);
+            }
+        }
+#else
         [STAThread] public static void Main(string[] args)
         {
             try
             {
                 long parent;
-                if(args.Length==2 && args[0]=="--editor" && long.TryParse(args[1],out parent))
+                string flag=args.LastOrDefault(s=>s=="--2d" || s=="--3d");
+                if((args.Length==2 || (args.Length==3 && flag==args[2])) &&
+                    args[0]=="--editor" && long.TryParse(args[1],out parent))
                 {
-                    EditorHost.Run(new IntPtr(parent));
+                    EditorHost.Run(new IntPtr(parent),flag==null?(bool?)null:flag=="--3d");
                     return;
                 }
                 var resident=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"MouseFeat.exe");
                 if(File.Exists(resident) && !String.Equals(Assembly.GetExecutingAssembly().Location,resident,StringComparison.OrdinalIgnoreCase))
                 {
-                    System.Diagnostics.Process.Start(resident);
+                    StartResident(flag??"");
                     return;
                 }
                 bool first;
@@ -119,5 +154,6 @@ namespace MouseFeat
                 }
             }
         }
+#endif
     }
 }

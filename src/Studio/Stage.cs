@@ -21,7 +21,7 @@ namespace MouseFeat
         Graphics g;
         NativePreview nativeView;
         int demo;
-        readonly WriteableBitmap target=new WriteableBitmap(964,586,192,192,PixelFormats.Pbgra32,null);
+        WriteableBitmap target;
         Motion motion=new Motion();
         CursorGuard guard=new CursorGuard();
         double last, begin, animateUntil;
@@ -45,7 +45,7 @@ namespace MouseFeat
 
         public Stage(Image image)
         {
-            host=image; host.Source=target;
+            host=image;
             host.MouseMove+=(s,e)=>live=true;
             host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;live=false; pressPoint=null; releases=0; motion=new Motion();guard=new CursorGuard();};
             host.MouseDown+=(s,e)=>{
@@ -62,6 +62,8 @@ namespace MouseFeat
         static bool Vector(Pet value) { return String.IsNullOrEmpty(value.Image) && String.IsNullOrEmpty(value.Animation); }
         public void Change(Pet value,int mode=0)
         {
+            // Opening the library alone needs no full-resolution playback surface.
+            if(target==null)host.Source=target=new WriteableBitmap(964,586,192,192,PixelFormats.Pbgra32,null);
             var nextNative=mode!=0 || Vector(value) ? new NativePreview(value,mode) : null;
             var fresh=nextNative==null ? new Artwork(value) : null;
             Release();
@@ -207,25 +209,25 @@ namespace MouseFeat
             }
             return p;
         }
-        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0,bool cat3D=false,string rig="")
+        public static BitmapSource Portrait(Pet value,int mode=0,int prop=0,bool cat3D=false,string rig="",int density=1)
         {
             if(mode!=0 || Vector(value)){
                 using(var view=new NativePreview(value,mode)){
                     if(value.IsMesh)cat3D=false;
                     if(cat3D)view.Rig(rig);
-                    var still=new WriteableBitmap(186,126,192,192,PixelFormats.Pbgra32,null);
+                    var still=new WriteableBitmap(186*density,126*density,192,192,PixelFormats.Pbgra32,null);
                     view.Draw(still,new NativePreview.Frame{Action=-1,Size=100,Outline=1,Prop=prop,
                         Time=.25,Delta=.016,Cat3D=cat3D?1:0});
                     still.Freeze();
                     return still;
                 }
             }
-            using(var b=new Bitmap(186,126,PixelFormat.Format32bppPArgb))
+            using(var b=new Bitmap(186*density,126*density,PixelFormat.Format32bppPArgb))
             using(var gr=Graphics.FromImage(b))
             using(var painter=new Artwork(value))
             {
-                var pose=Pose.Portrait(0,2.06f);
-                painter.Draw(gr,pose,93,63,true);
+                var pose=Pose.Portrait(0,2.06f*density);
+                painter.Draw(gr,pose,93*density,63*density,true);
                 var pixels=b.LockBits(new Rectangle(0,0,b.Width,b.Height),ImageLockMode.ReadOnly,b.PixelFormat);
                 try
                 {
@@ -242,6 +244,15 @@ namespace MouseFeat
             if(g!=null){g.Dispose();g=null;}
             if(frame!=null){frame.Dispose();frame=null;}
         }
-        public void Dispose() { Release(); }
+        public void Clear()
+        {
+            Release();
+            host.Source=null;
+            target=null;
+            pet=null;
+            ClipSeconds=0;
+            Paused=live=false;
+        }
+        public void Dispose() { Clear(); }
     }
 }

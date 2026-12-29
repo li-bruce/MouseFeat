@@ -7,8 +7,7 @@ using System.Windows.Markup;
 
 namespace MouseFeat
 {
-    // Preview-only tools share the stage, never a second animation loop. A sample
-    // temporarily replaces the stage without mutating the current pet or the desktop.
+    // Each tool previews the open project on the same stage and animation clock.
     internal sealed partial class Studio
     {
         enum ToolPage { None, Activity, Templates, Mesh }
@@ -55,29 +54,27 @@ namespace MouseFeat
 
         void ShowTool(ToolPage target)
         {
-            Page(false);
+            if(toolPage==target)return;
+            CloseTools();
+            CloseRig();
             toolPage=target;
             bool activity=target==ToolPage.Activity;
-            Pick(Btn("ActivityTab"),activity);
-            Pick(Btn("TemplateTab"),target==ToolPage.Templates);
-            Pick(Btn("RigTab"),target==ToolPage.Mesh);
-            Pick(Btn("PetsTab"),false);
+            Section(activity?"ActivityTab":target==ToolPage.Mesh?"RigTab":"TemplateTab");
             Get<Border>("Editor").Visibility=Visibility.Collapsed;
             Get<Border>("ToolPanel").Visibility=Visibility.Visible;
             Get<ContentControl>("ToolHost").Content=activity?activityPanel:target==ToolPage.Mesh?meshPanel:templatePanel;
             Get<FrameworkElement>("Actions").Visibility=Visibility.Collapsed;
             Get<FrameworkElement>("ChaseBar").Visibility=Visibility.Collapsed;
             Get<FrameworkElement>("Transport").Visibility=Visibility.Visible;
-            Get<Border>("CatViews").Visibility=Visibility.Collapsed;
             Btn("Keep").Visibility=Btn("Export").Visibility=Btn("Remove").Visibility=Visibility.Collapsed;
         }
 
         void CloseTools()
         {
             if(toolPage==ToolPage.None)return;
-            KeepMeshSettings();
+            KeepProjectSettings();
             bool sample=toolPage==ToolPage.Templates;
-            stage.ClipSeconds=0; Pick(Btn("RigTab"),false);
+            stage.ClipSeconds=0;
             toolPage=ToolPage.None;
             Get<ComboBox>("DemoSpeed").SelectedIndex=1;
             Get<ContentControl>("ToolHost").Content=null;
@@ -86,20 +83,16 @@ namespace MouseFeat
             Get<FrameworkElement>("Transport").Visibility=Visibility.Collapsed;
             Get<FrameworkElement>("Actions").Visibility=scene==0?Visibility.Visible:Visibility.Collapsed;
             Get<FrameworkElement>("ChaseBar").Visibility=scene==0?Visibility.Collapsed:Visibility.Visible;
-            Pick(Btn("ActivityTab"),false); Pick(Btn("TemplateTab"),false); Pick(Btn("PetsTab"),true);
-            if(sample){
-                stage.Change(pet,scene);
-                samplePet=null; sampleOptions=null;
-            }
+            if(sample){samplePet=null; sampleOptions=null;}
             Label("PetName").Text=scene==0?pet.Name:SceneTitle;
-            Label("PetType").Text=scene!=0?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":CustomPicture(pet)?"PNG 贴纸":"实时动画";
+            Label("PetType").Text=scene!=0?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":CustomPicture(pet)?"PNG 贴纸":is3D?"3D 关节":"2D 实时";
             Btn("Export").Visibility=scene==0?Visibility.Visible:Visibility.Collapsed;
             Btn("Remove").Visibility=(!imported && scene==0 && Personal(baseline)) ||
                 (scene!=0 && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;
             UpdateButton();
             Play(0);
             if(scene!=0)ChaseTip();
-            Note("可以切换卡片预览，点击「应用到桌面」保存当前设置。");
+            Note("预览只在工坊中播放，应用后才会更换桌宠。");
         }
 
         void CreateActivityControls()
@@ -133,10 +126,12 @@ namespace MouseFeat
 
         void OpenActivity()
         {
+            if(toolPage==ToolPage.Activity)return;
             ShowTool(ToolPage.Activity);
+            Btn("ApplyActivity").Content=imported || dirty || pet.Name!=baseline.Name?"保存并启用":"应用到桌面";
             FillActivity();
             PreviewActivity(ActivityPolicy.Weights(options).Sum()>0?15:0);
-            Note("点动作名可单独查看。调整完成后应用到桌面，或到「模板与创作」另存作品。");
+            Note("点动作名可单独查看。调整完成后应用到桌面，也可在作品编辑中另存。");
         }
 
         void FillActivity()

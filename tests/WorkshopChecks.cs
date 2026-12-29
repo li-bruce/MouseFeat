@@ -78,10 +78,16 @@ namespace MouseFeat
             Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",root);
             try{
                 CheckGuide(kit);
+                var flat=Import.ExportKit(root,false);
+                var model=Import.ExportKit(root,true);
+                Checks.Require(File.Exists(Path.Combine(flat,"templates/creator.html")) && !Directory.Exists(Path.Combine(flat,"examples/dog")) &&
+                    File.Exists(Path.Combine(flat,"docs/EDITORS.md")) && !File.Exists(Path.Combine(model,"docs/EDITORS.md")) &&
+                    File.Exists(Path.Combine(model,"examples/dog/dog.glb")) && !File.Exists(Path.Combine(model,"templates/creator.html")),"separate export kits");
                 foreach(var asset in new[]{"templates/blender/mousefeat_rig.py","examples/ink-cat-2d.zip",
                     "examples/ink-cat-2d-template.zip","examples/ink-cat.rig.json","docs/EDITORS.md"})
                     Checks.Require(File.Exists(Path.Combine(kit,asset)),"missing "+asset);
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
+                    Press((Button)s.Get<WrapPanel>("Cards").Children[0]);
                     Tap(s,"ActivityTab");
                     capture(s,"activity");
                     Tap(s,"ModeFree");s.Get<Slider>("Delay").Value=3;s.Get<Slider>("Interval").Value=17;
@@ -93,14 +99,16 @@ namespace MouseFeat
                     var settings=Packs.LoadOptions();
                     Checks.Require(settings.FreeMode==2 && settings.FreeInterval==17 && settings.FreeDelay==3 &&
                         settings.GroomWeight==7 && settings.LookWeight==0,"activity policy persistence");
-                    Tap(s,"TemplateTab");
+                    Tap(s,"PetsTab");Tap(s,"ExampleCard");
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"2D coverage");
                     capture(s,"templates-2d");
                     CheckClips(s);
                     s.Get<TextBox>("ProjectName").Text="帧图习作";
+                    Tap(s,"ActivityTab");Tap(s,"TemplateTab");
+                    Checks.Require(s.Get<TextBox>("ProjectName").Text=="帧图习作","frame project name survives navigation");
                     Tap(s,"StoreProject");
                     Checks.Require(Packs.Custom().Length==1,"personal frame pack");
-                    Tap(s,"TemplateTab");Tap(s,"Demo3D");
+                    s.OpenWorkspace(true);Tap(s,"ExampleCard");
                     s.Get<ComboBox>("TemplatePointer").SelectedIndex=3;
                     Tap(s,"TestSequence");
                     capture(s,"templates-3d");
@@ -109,7 +117,7 @@ namespace MouseFeat
                     var test=Path.Combine(root,"portable.pet.json");
                     Packs.Export(s.CurrentProject(),test);
                     Tap(s,"UseProject");
-                    capture(s,"personal-library");
+                    Tap(s,"PetsTab");Tap(s,"Mine");capture(s,"personal-library");
                     var copies=Packs.Custom();
                     Checks.Require(copies.Length==2 && ProjectProfile.IsModel(copies.Single(p=>p.Name=="立体习作")),"named models");
                     var active=Packs.LoadOptions();
@@ -120,12 +128,11 @@ namespace MouseFeat
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"imported profile");
                     Tap(s,"EditRig");
                     Checks.Require(s.Rig!=null,"template to 3D editing");
-                    Tap(s,"PetsTab");
                     using(var restored=new Studio(pets,null,active,(p,o)=>{},()=>{})){
                         restored.TestFrame();
-                        Checks.Require(restored.Get<RadioButton>("View3D").IsChecked==true,"restore named 3D");
+                        Checks.Require(restored.Is3D && restored.AtHome,"restore named 3D");
                         Tap(restored,"Mine");
-                        Checks.Require(restored.Get<WrapPanel>("Cards").Children.Count==2,"persistent library");
+                        Checks.Require(restored.Get<WrapPanel>("Cards").Children.Count==1,"persistent 3D library");
                     }
                     var bad=copies.First().Copy();
                     bad.Profile="{\"Version\":1,\"Cat3D\":true,\"Pointer\":\"wand\",\"ChasePlay\":false,\"LookWeight\":80}";

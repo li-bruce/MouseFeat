@@ -16,9 +16,9 @@ namespace MouseFeat
         const int Width=186,Height=126,Stride=Width*4,Bytes=Stride*Height;
         const int Header=8+8+8+1+4; // version, source UTC ticks, length, type, checksum
         const byte Model=1,Sprite=2;
-        // Changing the lighting or silhouette invalidates only 3D portraits.
-        // Keep the format id stable so we can replace our older cache files.
-        const uint ModelPreviewRevision=1;
+        // The new gallery camera leaves room for ears and tails. Frame-pack
+        // thumbnails are unchanged. Never rewrite the user's source asset.
+        const uint ModelPreviewRevision=2,VectorPreviewRevision=1;
         sealed class Row
         {
             public string Name;
@@ -144,6 +144,7 @@ namespace MouseFeat
             unchecked {
                 uint hash=2166136261u^kind;
                 if(kind==Model)hash^=ModelPreviewRevision<<16;
+                if(kind==0)hash^=VectorPreviewRevision<<16;
                 for(int i=0;i<Bytes;i++)hash=(hash^buffer[i])*16777619u;
                 return hash;
             }

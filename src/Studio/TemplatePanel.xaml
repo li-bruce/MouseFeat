@@ -1,15 +1,9 @@
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="17,14">
   <StackPanel>
     <DockPanel Height="31">
-      <Button Name="DownloadDemo" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,2" Content="下载素材" ToolTip="下载选中模型的 ZIP 帧条或 3D 关节文件"/>
-      <TextBlock Text="模板与创作" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
+      <Button Name="DownloadDemo" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,2" Content="导出素材" ToolTip="导出当前作品的原始素材"/>
+      <TextBlock Text="动作与道具" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
     </DockPanel>
-    <UniformGrid Rows="1" Height="35" Margin="0,8,0,0">
-      <Button Name="Demo2D" Content="墨团 2D" Padding="3" Margin="0,0,3,0" ToolTip="加载完整 15 动作的逐帧示例"/>
-      <Button Name="Demo3D" Content="墨团 3D" Padding="3" Margin="3,0" ToolTip="加载完整 15 动作的关节示例"/>
-      <Button Name="DemoDog" Content="麦芽 GLB" Padding="2" FontSize="12" Margin="3,0" ToolTip="试用 Blender 小狗和 15 种动作绑定"/>
-      <Button Name="DemoCurrent" Content="当前作品" Padding="3" Margin="3,0,0,0" ToolTip="回到进入模板页时选择的桌宠"/>
-    </UniformGrid>
     <TextBlock Name="TemplateIntro" TextWrapping="Wrap" FontSize="12" LineHeight="17" Height="35" Margin="0,6,0,0" Foreground="#526D65"/>
     <DockPanel Height="28">
       <TextBlock Name="CoverageLabel" DockPanel.Dock="Right" Foreground="#13695A" FontSize="12" VerticalAlignment="Center"/>
@@ -31,11 +25,7 @@
         </UniformGrid>
       </StackPanel>
     </Border>
-    <UniformGrid Rows="1" Height="32" Margin="0,8,0,0">
-      <Button Name="Guide" Content="制作指南" ToolTip="打开离线分镜、参考线和 AI 提示词" Margin="0,0,3,0" Padding="2"/>
-      <Button Name="EditRig" Content="编辑关节" ToolTip="用顶部 3D 动画编辑当前墨团" Margin="3,0" Padding="2"/>
-      <Button Name="Kit" Content="导出模板" ToolTip="全部示例、规范、空白条、外部编辑器工具" Margin="3,0,0,0" Padding="2"/>
-    </UniformGrid>
+    <Button Name="EditRig" Content="编辑关节" Margin="0,9,0,0" Height="32" Padding="2"/>
     <CheckBox Name="ProjectInteractive" Content="应用作品时开启鼠标互动" FontSize="12" Margin="0,5,0,0" ToolTip="勾选时应用桌宠就会显示所选道具。也可以按 Ctrl + Alt + M 临时开关互动。"/>
   </StackPanel>
   <StackPanel VerticalAlignment="Bottom">

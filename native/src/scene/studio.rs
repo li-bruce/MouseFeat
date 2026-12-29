@@ -518,21 +518,27 @@ impl Preview {
             return 255;
         }
         if args.action == -1 {
+            // The gallery and the compact personal-library cache share one
+            // camera. Leave clearance for high tails and a fully extended run.
+            let unit = ((w / 186.).min(h / 126.) as f32).min(3.);
             let k = if fish {
-                1.34
+                1.2
             } else if demo {
-                1.38
+                1.12
+            } else if model {
+                1.68
             } else {
-                1.84
-            };
+                1.43
+            } * unit;
             let mut pose = sample(if demo { 2 } else { 0 }, t, k, w, h);
+            pose.y += if model { 5. } else { 11. } * unit as f64;
             if mesh {
                 pose.x = w * 0.5;
                 pose.y = h * 0.5;
-                pose.scale = 1.42;
+                pose.scale = 1.46 * unit;
             }
             if demo {
-                pose.x = w * 0.56;
+                pose.x = w * 0.60;
                 pose.y = h * 0.52;
                 pose.face = -0.12;
             }

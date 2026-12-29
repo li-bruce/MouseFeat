@@ -92,6 +92,14 @@ if (!$ChecksOnly) {
   if (Test-Path 'src\app.ico') { $refs += '/win32icon:src\app.ico' }
   & $csc @refs /target:winexe "/out:$dist\MouseFeat.Studio.exe" /main:MouseFeat.Program @source
   if ($LASTEXITCODE -ne 0) { throw 'MouseFeat build failed' }
+  # Only the main editor embeds preview art, templates and WPF resources.
+  $entryRefs = @('/nologo','/optimize+','/codepage:65001','/platform:x64','/target:winexe',
+    '/win32manifest:src\app.manifest','/r:System.dll','/r:System.Windows.Forms.dll')
+  if (Test-Path 'src\app.ico') { $entryRefs += '/win32icon:src\app.ico' }
+  foreach ($mode in @('2D','3D')) {
+    & $csc @entryRefs "/define:WORKSHOP_$mode" "/out:$dist\MouseFeat.$mode.exe" src\Program.cs
+    if ($LASTEXITCODE -ne 0) { throw "MouseFeat $mode launcher build failed" }
+  }
   & $csc /nologo /target:exe /out:build\StampNative.exe tools\StampNative.cs
   if ($LASTEXITCODE -ne 0) { throw 'Could not build resource tool' }
   Copy-Item -LiteralPath "$target\release\mousefeat.exe" -Destination "$dist\MouseFeat.exe" -Force
@@ -99,7 +107,8 @@ if (!$ChecksOnly) {
   if ($LASTEXITCODE -ne 0) { throw 'Native resource copy failed' }
   New-Item -ItemType Directory -Path "$dist\templates" -Force | Out-Null
   Copy-Item -LiteralPath 'templates\creator.html' -Destination "$dist\templates\creator.html" -Force
-  Get-Item "$dist\MouseFeat.exe","$dist\MouseFeat.Studio.exe" | Select-Object FullName,Length
+  $runtime = @('MouseFeat.exe','MouseFeat.2D.exe','MouseFeat.3D.exe','MouseFeat.Studio.exe','mousefeat_preview.dll')
+  $runtime | ForEach-Object { Get-Item -LiteralPath (Join-Path $dist $_) } | Select-Object FullName,Length
   if ($Package) {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -108,9 +117,9 @@ if (!$ChecksOnly) {
     try {
       $zip = [System.IO.Compression.ZipArchive]::new($file,[System.IO.Compression.ZipArchiveMode]::Create)
       try {
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.exe'),'MouseFeat.exe')
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'MouseFeat.Studio.exe'),'MouseFeat.Studio.exe')
-        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist 'mousefeat_preview.dll'),'mousefeat_preview.dll')
+        foreach ($name in $runtime) {
+          [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $dist $name),$name)
+        }
         $items = @(Get-Item -LiteralPath README.md,LICENSE,THIRD_PARTY_NOTICES.txt) + @(Get-ChildItem -LiteralPath docs,templates,examples,pets -File -Recurse | Where-Object { $_.Extension -notin '.pyc','.blend1','.blend2' -and $_.FullName -notlike "$PSScriptRoot\docs\site\*" -and $_.Name -ne 'index.html' })
         foreach($item in $items) {
           $name = $item.FullName.Substring($PSScriptRoot.Length+1).Replace('\','/')

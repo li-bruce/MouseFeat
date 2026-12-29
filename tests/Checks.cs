@@ -18,6 +18,7 @@ namespace MouseFeat
             try
             {
                 PackChecks.Run();
+                CasePreferencesChecks.Run();
                 ChasePackChecks();
                 AssetChecks.Run();
                 Console.WriteLine("PASS packs, PNG, ZIP and preferences");

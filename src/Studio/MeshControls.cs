@@ -29,10 +29,7 @@ namespace MouseFeat
         void InitializeMesh()
         {
             meshPanel=LoadPanel("MeshPanel.xaml");
-            Btn("OpenGlb").Click+=(s,e)=>Try(ChooseGlb);
-            Btn("SampleDog").Click+=(s,e)=>Try(LoadDog);
             Btn("SaveGlb").Click+=(s,e)=>Try(()=>SaveModel(pet));
-            Btn("MeshBack").Click+=(s,e)=>{Page(false);Tab(false);};
             Btn("MeshSave").Click+=(s,e)=>Try(()=>SaveModelProject(false));
             Btn("MeshUse").Click+=(s,e)=>Try(()=>SaveModelProject(true));
             Btn("MeshExport").Click+=(s,e)=>Try(Export);
@@ -89,46 +86,17 @@ namespace MouseFeat
             }
         }
 
-        void ChooseGlb()
-        {
-            var dialog=new OpenFileDialog{Title="从 Blender 导入自包含的 glTF 2.0 模型",Filter="三维模型 (*.glb)|*.glb"};
-            if(dialog.ShowDialog(win)==true && CanReplaceMesh())Open(dialog.FileName);
-        }
-
-        // Card selection and example imports should never silently drop a
-        // hand-authored binding. Returning to an editor keeps the same draft.
-        bool CanReplaceMesh()
-        {
-            KeepMeshSettings();
-            if(!pet.IsMesh || (!dirty && !imported && Same(pet.Name,baseline.Name)))return true;
-            return MessageBox.Show(win,"「"+pet.Name+"」尚未保存。切换后会丢失当前草稿。要放弃草稿并继续吗？",
-                "更换模型",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
-        }
-
-        void KeepMeshSettings()
-        {
-            if(toolPage!=ToolPage.Templates || samplePet!=pet || !pet.IsMesh || sampleOptions==null)return;
-            string name=Get<TextBox>("ProjectName").Text.Trim();
-            bool changed=options.ChasePlay!=sampleOptions.ChasePlay || options.ScenePointer!=sampleOptions.ScenePointer;
-            options=sampleOptions.Copy();
-            if(changed || name!=initialProjectName){
-                Get<TextBox>("NameBox").Text=name;
-                dirty=true;
-                initialProjectName=name;
-            }
-        }
-
         void LoadDog()
         {
-            if(!CanReplaceMesh())return;
-            var value=MeshAsset.Import(Import.Resource("kit/examples/dog/dog.glb"),Unique("麦芽"));
+            var value=MeshAsset.Import(Import.Resource("kit/examples/dog/dog.glb"),Unique("麦芽 · 示例"));
             var demo=new Options{ChasePlay=true,ScenePointer="wand"};
-            Page(false);Choose(ProjectProfile.Snapshot(value,demo,value.Name),true);
+            Choose(ProjectProfile.Snapshot(value,demo,value.Name),true,0,null,true);
             ShowMesh();
         }
 
         void ShowMesh()
         {
+            if(meshPanel==null)InitializeMesh();
             ShowTool(ToolPage.Mesh);
             bindings=MeshAsset.Bindings.Read(pet.Mapping);
             options.Cat3D=false;
@@ -136,7 +104,7 @@ namespace MouseFeat
             Label("PetType").Text="GLB  ·  3D";
             DisplayBindings();
             SelectGroup(0);
-            Note("点击动作名看原片，点「场景试播」查看触发效果。「模板与创作」可配置指针。");
+            Note("点击动作名看原片，点「场景试播」查看触发效果。「动作与道具」可配置指针。");
         }
 
         void DisplayBindings()
@@ -194,7 +162,7 @@ namespace MouseFeat
             stage.ClipSeconds=0;
             Play(slot);
             Label("DemoLabel").Text=slot==15?"随机休息":ClipTitles[slot]+"  ·  场景试播";
-            if(slot==9 || slot==10)Note("使用追赶规则中的提速和传送参数。若已禁用，可在「桌宠工坊 → 追赶规则」开启。");
+            if(slot==9 || slot==10)Note("使用追赶规则中的提速和传送参数。若已禁用，可在「追赶规则」开启。");
         }
 
         void SaveModel(Pet value)

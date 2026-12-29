@@ -11,25 +11,17 @@ namespace MouseFeat
 {
     internal sealed partial class Studio
     {
-        const string FrameExample="kit/examples/ink-cat-2d.zip";
         static readonly string[] ClipTitles=Clips.Titles.Concat(new[]{"追赶","提速","传送"}).Concat(Clips.FreeTitles).ToArray();
         static readonly string[] TemplateProps={"","laser","bait","wand","none"};
         readonly Button[] clipButtons=new Button[Motions.Length];
         readonly string[] descriptions=new string[Motions.Length];
         Pet samplePet;
         Options sampleOptions;
-        int sampleIndex;
         string initialProjectName;
         bool fillingSample;
 
         void CreateTemplateControls()
         {
-            Btn("DemoDog").Click+=(s,e)=>Try(LoadDog);
-            Btn("Guide").Click+=(s,e)=>Try(Guide);
-            Btn("Kit").Click+=(s,e)=>Try(ExportKit);
-            Btn("Demo2D").Click+=(s,e)=>Try(()=>SelectExample(1));
-            Btn("Demo3D").Click+=(s,e)=>Try(()=>SelectExample(2));
-            Btn("DemoCurrent").Click+=(s,e)=>Try(()=>SelectExample(0));
             Btn("StoreProject").Click+=(s,e)=>Try(StoreProject);
             Btn("UseProject").Click+=(s,e)=>Try(()=>{StoreProject(); Apply();});
             Btn("DownloadDemo").Click+=(s,e)=>Try(DownloadAsset);
@@ -42,7 +34,7 @@ namespace MouseFeat
             var pointer=Get<ComboBox>("TemplatePointer");
             var active=Get<CheckBox>("ProjectInteractive");
             active.Click+=(s,e)=>{if(sampleOptions!=null)sampleOptions.ChasePlay=active.IsChecked==true;};
-            pointer.ItemsSource=new[]{"沿用交互配置","激光点","鱼饵","逗猫棒","仅系统指针"};
+            pointer.ItemsSource=new[]{"沿用全局设置","激光点","鱼饵","逗猫棒","仅系统指针"};
             pointer.SelectionChanged+=(s,e)=>{
                 if(fillingSample || sampleOptions==null || pointer.SelectedIndex<0)return;
                 sampleOptions.ScenePointer=TemplateProps[pointer.SelectedIndex];
@@ -74,48 +66,40 @@ namespace MouseFeat
             Panel("ClipRows").Children.Add(row);
         }
 
+        void OpenExample()
+        {
+            var opt=new Options {ChasePlay=true,ScenePointer="laser"};
+            Choose(workspace.Example(this,opt),true,0,null,true);
+            OpenTemplates();
+        }
+        // Keep edits across tool pages. A suggested copy name alone is not
+        // an edit and must never rename a project just by opening this page.
+        void KeepProjectSettings()
+        {
+            if(toolPage!=ToolPage.Templates || samplePet!=pet || sampleOptions==null)return;
+            string name=Get<TextBox>("ProjectName").Text.Trim();
+            bool changed=options.ChasePlay!=sampleOptions.ChasePlay || options.ScenePointer!=sampleOptions.ScenePointer;
+            options=sampleOptions.Copy();
+            if(name!=initialProjectName || (pet.IsMesh && changed))
+                Get<TextBox>("NameBox").Text=name;
+        }
         void OpenTemplates()
         {
+            if(scene!=0 || toolPage==ToolPage.Templates)return;
             ShowTool(ToolPage.Templates);
-            try{
-                // Start with a working demo on a fresh install. An imported
-                // work-in-progress always stays a single click away.
-                SelectExample(scene!=0 || (!imported && !dirty && pet.Name==originals[0].Name &&
-                    !options.Cat3D && pet.Name==baseline.Name)?1:0);
-            }catch{CloseTools();throw;}
-        }
-
-        void SelectExample(int index)
-        {
-            KeepMeshSettings();
-            bool sample=index!=0;
-            var next=index==1?Import.FromBytes(Import.Resource(FrameExample)):index==2?originals[0]:pet;
-            var settings=options.Copy();
-            if(sample){
-                settings.Scene=settings.SceneName="";
-                settings.ScenePointer="laser"; settings.ChasePlay=true;
-                settings.CatRig=""; settings.Cat3D=index==2;
-            }
-            if(index==2)settings.CatRig=Encoding.UTF8.GetString(Import.Resource("InkCatRig.json")).TrimStart('\uFEFF');
-            stage.Change(next);
-            samplePet=next;
-            sampleOptions=settings;
-            sampleIndex=index;
-            stage.Cat3DAllowed=settings.Cat3D;
-            Btn("DemoCurrent").IsEnabled=scene==0;
-            Pick(Btn("Demo2D"),index==1);Pick(Btn("Demo3D"),index==2);Pick(Btn("DemoCurrent"),index==0);
-            Label("PetName").Text=index==2?"墨团  ·  3D":next.Name;
+            var next=samplePet=pet;
+            var settings=sampleOptions=options.Copy();
             Label("PetType").Text=next.IsMesh?"GLB 模型":settings.Cat3D?"关节动画":Sprite(next)?"逐帧动画":"实时动画";
             Label("PetType").Visibility=Visibility.Visible;
             Label("TemplateIntro").Text=next.IsMesh?"点动作检查场景效果。用「动作映射」更换每种情境播放的 Blender 动画。":settings.Cat3D?
                 "可单独调节关节，也可导出模板用 Blender 编辑。缺少的动作沿用内置姿态。":
                 Sprite(next)?"仅待机必备。先做移动、冲刺和点击，再为互动、追赶和休息添加动作。":
-                "先选动作检查效果。点「墨团 2D」或「墨团 3D」查看可编辑的完整示例。";
-            initialProjectName=Unique(index==2?"墨团 · 立体":next.Name);
+                "选择动作试播，再搭配指针道具。可以另存为个人作品。";
+            initialProjectName=Unique(next.Name);
             Get<TextBox>("ProjectName").Text=initialProjectName;
             Btn("EditRig").Content=next.IsMesh?"动作映射":"编辑关节";
             Btn("EditRig").ToolTip=next.IsMesh?"分配 GLB 模型的动作":"编辑当前墨团的关节";
-            Btn("EditRig").IsEnabled=settings.Cat3D||next.IsMesh;
+            Btn("EditRig").Visibility=settings.Cat3D || next.IsMesh?Visibility.Visible:Visibility.Collapsed;
             fillingSample=true;
             Get<ComboBox>("TemplatePointer").SelectedIndex=Math.Max(0,Array.IndexOf(TemplateProps,settings.ScenePointer));
             fillingSample=false;
@@ -136,7 +120,7 @@ namespace MouseFeat
             }
             Label("CoverageLabel").Text=next.IsMesh?"绑定 "+supplied+" / 15":Sprite(next)||counts!=null?"自制 "+supplied+" / 15":"内置动作";
             TestClip(12);
-            Note("试播不影响桌面。导入 ZIP、Aseprite JSON 或 .rig.json，也可另存到个人库。");
+            Note("试播不影响桌面。另存后可以在当前工坊的个人库中找回。");
         }
 
         void TestClip(int index)
@@ -155,12 +139,6 @@ namespace MouseFeat
             if(samplePet.IsMesh){ShowMesh();return;}
             string data=sampleOptions.CatRig;
             int action=stage.Playing;
-            if(sampleIndex==2 && (dirty || imported || pet.Name!=baseline.Name))
-                throw new InvalidOperationException("请先回「桌宠工坊」保存手头的作品，再编辑 3D 示例。");
-            if(sampleIndex==2){
-                CloseTools();
-                Choose(originals[0],false);
-            }
             ShowRig();
             if(!String.IsNullOrWhiteSpace(data))Rig.Load(data);
             Play(action<Motions.Length?action:0);
@@ -194,8 +172,7 @@ namespace MouseFeat
             if(samplePet.IsMesh){SaveModel(samplePet);return;}
             bool rig=sampleOptions.Cat3D, frames=Sprite(samplePet);
             var dialog=new SaveFileDialog {
-                FileName=sampleIndex==2?"ink-cat.rig.json":sampleIndex==1?"ink-cat-2d.zip":
-                    samplePet.Name+(rig?".rig.json":frames?".zip":".pet.json"),
+                FileName=samplePet.Name+(rig?".rig.json":frames?".zip":".pet.json"),
                 Filter=rig?"关节配置|*.rig.json":frames?"动画素材|*.zip":"桌宠|*.pet.json"};
             if(dialog.ShowDialog(win)!=true)return;
             if(rig)File.WriteAllText(dialog.FileName,String.IsNullOrEmpty(sampleOptions.CatRig)?"{\"version\":1}":sampleOptions.CatRig,new UTF8Encoding(false));

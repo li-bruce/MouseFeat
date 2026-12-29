@@ -46,7 +46,8 @@ namespace MouseFeat
                 Reject(()=>MeshAsset.Validate(mutated),"image and GLB together");
 
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
-                    Hit(s,"RigTab");Hit(s,"DogDemo");
+                    s.OpenWorkspace(true);
+                    ((Button)s.Get<WrapPanel>("Cards").Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Checks.Require(s.Get<TextBlock>("MeshCount").Text.Contains("15 / 15"),"demo coverage");
                     s.TestFrame();capture(s,"dog-workshop");
                     int i=0;
@@ -97,9 +98,14 @@ namespace MouseFeat
                     Checks.Require(project.ScenePointer=="laser","template prop kept on return");
                 }
                 using(var restored=new Studio(pets,null,Packs.LoadOptions(),(p,o)=>{},()=>{})){
+                    Checks.Require(restored.Is3D,"a GLB project opens the 3D library");
+                    Hit(restored,"Mine");
+                    var card=restored.Get<WrapPanel>("Cards").Children.Cast<Button>().Single(
+                        b=>System.Windows.Automation.AutomationProperties.GetName(b)=="试作麦芽");
+                    card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Hit(restored,"RigTab");
                     Checks.Require(restored.Get<Slider>("Yaw").Value==25,"restored GLB from the library");
-                    Hit(restored,"MeshBack"); Hit(restored,"ActivityTab"); Hit(restored,"PreviewRandom");
+                    Hit(restored,"FollowTab"); Hit(restored,"ActivityTab"); Hit(restored,"PreviewRandom");
                 }
                 Console.WriteLine("PASS GLB import, 15 skinned actions, mapping, fallback, native preview, export, personal library and restore");
             }finally{Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",previous);}

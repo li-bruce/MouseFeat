@@ -19,7 +19,7 @@ namespace MouseFeat
         [DllImport("user32.dll",CharSet=CharSet.Unicode)]
         static extern bool PostMessage(IntPtr h,int msg,IntPtr wp,IntPtr lp);
 
-        internal static void Run(IntPtr resident)
+        internal static void Run(IntPtr resident,bool? workspace)
         {
             int pid;
             var name=new StringBuilder(128);
@@ -29,7 +29,8 @@ namespace MouseFeat
             IntPtr handle=IntPtr.Zero;
             Action<int> send=code=>PostMessage(resident,Request,new IntPtr(code),handle);
             using(var parent=Process.GetProcessById(pid))
-            using(var studio=new Studio(Program.Originals(),null,Packs.LoadOptions(),(pet,opt)=>send(4),()=>send(5)))
+            using(var studio=new Studio(Program.Originals(),null,Packs.LoadOptions(),
+                (pet,opt)=>send(4),()=>send(5),workspace))
             {
                 var win=studio.Window;
                 studio.Notify=send;
@@ -38,6 +39,14 @@ namespace MouseFeat
                     if(exiting)return;
                     exiting=true;
                     app.Dispatcher.BeginInvoke(new Action(()=>app.Shutdown()));
+                };
+                // A plain tray or hotkey request only raises the current
+                // editor. Explicit entry points navigate through Studio so
+                // switching workspaces observes the same draft safeguards.
+                Action<bool?> open=target=>{
+                    if(exiting)return;
+                    if(target.HasValue)studio.OpenWorkspace(target.Value);
+                    studio.Show();
                 };
                 parent.Exited+=(s,e)=>app.Dispatcher.BeginInvoke(stop);
                 parent.EnableRaisingEvents=true;
@@ -49,7 +58,11 @@ namespace MouseFeat
                         switch(wp.ToInt64())
                         {
                             case 0: case 1: studio.Status(wp!=IntPtr.Zero);break;
-                            case 2: if(!exiting)studio.Show();break;
+                            case 2:
+                                long mode=lp.ToInt64();
+                                if(mode==0 || mode==2 || mode==3)
+                                    app.Dispatcher.BeginInvoke(new Action(()=>open(mode==0?(bool?)null:mode==3)));
+                                break;
                             case 3: stop();break;
                         }
                         return IntPtr.Zero;
@@ -59,6 +72,7 @@ namespace MouseFeat
                 win.MouseEnter+=(s,e)=>send(2);
                 win.MouseLeave+=(s,e)=>send(3);
                 win.IsVisibleChanged+=(s,e)=>{if(!win.IsVisible)stop();};
+                // The constructor already created just the requested shelf.
                 studio.Show();
                 app.Run();
             }
