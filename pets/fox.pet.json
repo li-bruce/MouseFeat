@@ -1,0 +1,13 @@
+{
+  "Version": 1,
+  "Name": "枫糖",
+  "Body": "#E57738",
+  "Belly": "#FFF1CF",
+  "Inner": "#693D39",
+  "Iris": "#FFC252",
+  "Ears": "point",
+  "Tail": "brush",
+  "Mark": "blaze",
+  "Bulk": 0.92,
+  "TailLength": 1.13
+}

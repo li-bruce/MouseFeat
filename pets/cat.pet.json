@@ -1,0 +1,13 @@
+{
+  "Version": 1,
+  "Name": "墨团",
+  "Body": "#242431",
+  "Belly": "#FFF3DE",
+  "Inner": "#EF8E9B",
+  "Iris": "#C2EB83",
+  "Ears": "point",
+  "Tail": "curve",
+  "Mark": "solid",
+  "Bulk": 1.0,
+  "TailLength": 1.0
+}

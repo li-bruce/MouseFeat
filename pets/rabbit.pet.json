@@ -1,0 +1,13 @@
+{
+  "Version": 1,
+  "Name": "雪绒",
+  "Body": "#FFF6ED",
+  "Belly": "#C79984",
+  "Inner": "#F2A0AC",
+  "Iris": "#93636F",
+  "Ears": "long",
+  "Tail": "puff",
+  "Mark": "spots",
+  "Bulk": 1.1,
+  "TailLength": 0.75
+}

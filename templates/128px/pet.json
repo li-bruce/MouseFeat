@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "新朋友",
+  "cell": 128,
+  "size": 58,
+  "anchor": [0.5, 0.5],
+  "facing": "right",
+  "fps": 12,
+  "actions": {
+    "idle": {"fps": 8},
+    "walk": {"fps": 16},
+    "run": {"fps": 20},
+    "click": {"fps": 20},
+    "drag": {"fps": 12},
+    "roll": {"fps": 24},
+    "dizzy": {"fps": 10},
+    "sleep": {"fps": 6}
+  }
+}
