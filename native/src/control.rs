@@ -252,8 +252,9 @@ struct Buttons {
     held: bool,
     chase: ChaseClicks,
 }
+pub(crate) const HOLD_SLOP: u32 = 6;
 fn far(edge: Edge, x: i32, y: i32) -> bool {
-    edge.x.abs_diff(x) > 6 || edge.y.abs_diff(y) > 6
+    edge.x.abs_diff(x) > HOLD_SLOP || edge.y.abs_diff(y) > HOLD_SLOP
 }
 impl Buttons {
     fn cancel_series(&mut self) {

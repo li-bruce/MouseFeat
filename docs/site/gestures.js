@@ -71,8 +71,12 @@ export function gestures(api) {
   }, passive);
 
   window.addEventListener("pointermove", e => {
-    if (!e.isPrimary || !api.enabled() || (api.pinned() && !api.orbiting()) || ui(e)) return;
+    if (!e.isPrimary || !api.enabled() || (api.pinned() && !api.orbiting())) return;
     if (press && press.id !== e.pointerId) return;
+    // A release outside the window is not always delivered. Reconcile
+    // before another move, even if the pointer re-enters over the dock.
+    if (press && !(e.buttons & 1)) cancel();
+    if (!press && ui(e)) return;
     if (api.orbiting()) {
       if (press?.orbit) {
         api.turn(e.clientX - press.x);
@@ -80,7 +84,8 @@ export function gestures(api) {
       }
       return;
     }
-    if (press && !press.drag && Math.hypot(press.x - e.clientX, press.y - e.clientY) > press.gap) {
+    if (press && !press.drag) {
+      if (Math.hypot(press.x - e.clientX, press.y - e.clientY) <= press.gap) return;
       clearTimeout(hold);
       clearTaps();
       press.drag = true;

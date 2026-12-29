@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=roam1";
-import { showcase } from "./showcase.js?v=roam1";
-import { gestures } from "./gestures.js?v=roam1";
-import { reader } from "./reading.js?v=roam1";
+import { connect } from "./channel.js?v=drag1";
+import { showcase } from "./showcase.js?v=drag1";
+import { gestures } from "./gestures.js?v=drag1";
+import { reader } from "./reading.js?v=drag1";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -30,7 +30,7 @@ let px, py, tx, ty, vx = 0, vy = 0;
 let send, disconnect, pending = false, redraw = false, raf = 0, timer = 0;
 let lastFrame = 0, lastTick = 0, interval = 1000/60, quality = 3, cost = 0, samples = 0;
 let lastLeisure, idleTimer, tipTimer, scrollTimer, lastInput = 0;
-let overLink = false, selecting = false, readingLock = 0, pressed = false;
+let overLink = false, selecting = false, readingLock = 0, pressed = false, frameTime = 0;
 // A pointer is a sample, never a queue. Only button/command edges need
 // ordering, e.g. a very short drag must always leave the grab state.
 const edges = [];
@@ -140,7 +140,7 @@ function frame(now) {
   pivot = ease(pivot, Number(orbiting), 9, dt);
   yaw = ease(yaw, angle, 17, dt);
   advanceToy(dt);
-  const read = avoid && !expanded && !dragging && !pinned && !sleeping && now >= readingLock;
+  const read = avoid && !expanded && !pressed && !dragging && !pinned && !sleeping && now >= readingLock;
   advice = read && pose ? reading.frame(now, {
     x:pose.x * unit, y:pose.y * unit, px:tx, py:ty, w, h, unit
   }) : null;
@@ -150,9 +150,11 @@ function frame(now) {
   const x = (advice?.x ?? tx) / unit;
   const y = (advice?.y ?? ty - 9 * unit) / unit;
   redraw = false;
+  frameTime = dt;
   pending = true;
   send({dt, x, y, command, coat, yaw, resolution:quality,
-    gestures:!orbiting && !advice && !pinned && (!selecting || dragging),
+    gestures:!orbiting && !advice && !pinned && (!pressed || dragging),
+    selecting:selecting && !dragging && !orbiting && !pinned,
     lift:advice?.lift, tilt:advice?.tilt});
 }
 
@@ -172,10 +174,12 @@ function showPose(next) {
   // Dim just the small sprite, never the document. A link, a text
   // selection or crossing the head should leave the destination readable.
   const distance = Math.hypot(x - px, y - py) / z;
-  const opacity = orbiting || pinned ? 1 : Math.min(advice?.fade ?? 1,
-    selecting ? .14 : overLink && distance < 65 ? .33 : 1,
-    1 - .64 * pose.pass, clamp((distance - 4) / 13, .22, 1));
-  alpha = ease(alpha, opacity, 24, .016);
+  // Keep a continuous drag at one visibility, even as the pointer
+  // repeatedly crosses the head, a link or a selection boundary.
+  const opacity = orbiting || pinned ? 1 : selecting ? .14 : dragging ? .78 :
+    Math.min(advice?.fade ?? 1, overLink && distance < 65 ? .33 : 1,
+      1 - .64 * pose.pass, clamp((distance - 4) / 13, .22, 1));
+  alpha = ease(alpha, opacity, 20, frameTime);
   canvas.style.opacity = alpha.toFixed(3);
   canvas.style.width = size + "px";
   canvas.style.transform = "translate3d(" + (x - size / 2) + "px," + (y - size / 2) + "px,0)";
@@ -271,9 +275,9 @@ function move(x, y, element, link = false) {
   if (pinned || !active()) return;
   px = clamp(x, 6, w - 6);
   py = clamp(y, 6, h - 6);
-  overLink = link;
-  room.classList.toggle("is-link", link || selecting);
-  if (avoid && !expanded) reading.point(element, px, py);
+  overLink = link && !dragging;
+  room.classList.toggle("is-link", overLink || selecting);
+  if (avoid && !expanded && !pressed && !dragging) reading.point(element, px, py);
   if (sleeping) action(8, false);
   room.classList.remove("with-ball");
   appear();
@@ -288,6 +292,9 @@ const cancel = gestures({
   },
   drag(down) {
     dragging = down;
+    // Command 17 already wakes the actor. An additional wake edge would
+    // immediately release the new grip after a stationary long press.
+    if (down && sleeping) showSleep(false);
     reading.clear();
     edges.push(down ? 17 : 19);
     ask(true);
@@ -298,10 +305,10 @@ const cancel = gestures({
 // Scroll moves the document under the pointer, never the pet. Re-measure
 // only the element underneath once the page has actually settled.
 function refreshPoint() {
-  if (!active() || !playing || expanded || pinned || sleeping || !avoid) return;
+  if (!active() || !playing || expanded || pinned || sleeping || pressed || dragging) return;
   const element = document.elementFromPoint(px, py);
   reading.clear();
-  reading.point(element, px, py);
+  if (avoid) reading.point(element, px, py);
   overLink = !!element?.closest("a,button,summary,input,select,textarea");
   room.classList.toggle("is-link", overLink || selecting);
   ask(true);
@@ -317,16 +324,24 @@ window.addEventListener("scroll", scroll, {passive:true});
 // Multi-click can leave a native selection in the document. Only fade
 // during the actual drag, never while a saved selection simply exists.
 function updateSelection() {
-  const value = pressed && !document.getSelection()?.isCollapsed;
+  const value = pressed && (selecting || !document.getSelection()?.isCollapsed);
   if (selecting === value) return;
   selecting = value;
   room.classList.toggle("is-link", overLink || selecting);
   ask(true);
 }
 document.addEventListener("selectionchange", updateSelection);
-function releaseSelection() { pressed = false; updateSelection(); }
+function releaseSelection() {
+  const wasPressed = pressed;
+  pressed = false;
+  updateSelection();
+  if (wasPressed) refreshPoint();
+}
 window.addEventListener("pointerup", releaseSelection, true);
 window.addEventListener("pointercancel", releaseSelection, true);
+window.addEventListener("pointermove", e => {
+  if (pressed && e.isPrimary && !(e.buttons & 1)) releaseSelection();
+}, {passive:true, capture:true});
 window.addEventListener("blur", releaseSelection);
 
 function menu(open) {

@@ -177,6 +177,24 @@ pub(super) fn audition(p: &mut Pose, id: i32, phase: Option<f64>) {
     action.apply(p, u, 1.);
 }
 
+/// Apply only to the render copy. The unmodified grip still drives hit
+/// protection and input handling. A dragged toy is chased on foot, not
+/// carried by all four paws. As the stride settles, reach with one paw.
+pub(super) fn follow_drag(p: &mut Pose, chasing: bool) {
+    if p.grip <= 0. || p.cue == Some("drag") || p.rig_phase >= 1. {
+        return;
+    }
+    let planted = (1. - ease((p.speed - 12.) / 76.)) * (1. - ease(p.run / 0.8));
+    let reach = p.grip * planted * (1. - p.nap) * (1. - p.lift);
+    p.grip = 0.;
+    if p.state == "drag" && planted < 0.5 {
+        p.state = crate::chase::state(p, chasing);
+    }
+    p.hit = p.hit.max(0.73 * reach);
+    p.cat.probe = p.cat.probe.max(0.66 * reach as f32);
+    p.cat.back = p.cat.back.max(0.42 * reach as f32);
+}
+
 // Four immutable paths, transformed in place by the rasterizer. The ball
 // belongs to the actor layer so the normal pointer safety mask still applies.
 pub(super) fn draw_ball(s: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32) {

@@ -249,6 +249,18 @@ def page_gestures(browser):
     seen(17)
     seen(19)
     wait("track.max.grip>.6 && track.last.grip<.05")
+    # A long hold can become a drag without an intervening release.
+    start = p.evaluate("track.codes.length")
+    mouse.down()
+    wait("document.querySelector('#playground.resting')")
+    for y in range(720, 460, -24):
+        mouse.move(1404, y)
+        p.wait_for_timeout(30)
+    wait("track.last.grip>.75")
+    assert not p.locator("#playground.resting").count()
+    mouse.up()
+    wait("track.last.grip<.05")
+    assert p.evaluate("n=>track.codes.slice(n)", start) == [7, 17, 19]
     mouse.click(1404, 720, button="middle", click_count=2)
     seen(15)
     p.wait_for_timeout(250)

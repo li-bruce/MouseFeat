@@ -4,9 +4,13 @@
 
 Windows x64 鼠标桌宠。黑猫“墨团”会在光标旁小跑、探爪、追着尾巴转圈，累了就蜷成一团。程序保留系统指针，跟随窗口不接收点击、不抢焦点。支持独立的逐帧动画包，角色的体态、动作和节奏可以完全不同。
 
-**[Windows x64 · v0.11.0](https://github.com/li-bruce/MouseFeat/releases/tag/v0.11.0)**　完整解压后启动 `MouseFeat.exe`，或直接打开下面的 2D、3D 工坊。升级前先保存编辑，从托盘退出旧版，解压到新目录即可沿用个人库和配置。
+**[Windows x64 · v0.11.1](https://github.com/li-bruce/MouseFeat/releases/tag/v0.11.1)**　完整解压后启动 `MouseFeat.exe`，或直接打开下面的 2D、3D 工坊。升级前先保存编辑，从托盘退出旧版，解压到新目录即可沿用个人库和配置。
 
 本版尚未进行代码签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从[官方发布页](https://github.com/li-bruce/MouseFeat/releases)下载，运行前核对对应版本的 SHA-256 校验值。
+
+## v0.11.1 · 修复按住鼠标拖动时墨团的抖动
+
+在 Windows 桌面或[网页试玩](https://liblog.vip/MouseFeat/)的空白处按住左键，把鼠标拖远再慢慢停下。墨团会一路跑过来，靠近后才轻轻伸爪。小幅来回拖动时，它也不会反复转身。
 
 ## v0.11.0 · 跃过段落，在旁边等你
 

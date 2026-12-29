@@ -5,7 +5,7 @@ mod vault;
 use crate::{
     art::Art,
     chase::{self, Effects},
-    control::{Action, ChaseEvent, Controls, Mode},
+    control::{Action, ChaseEvent, Controls, Mode, HOLD_SLOP},
     leisure::{self, Rules, Schedule},
     media::Media,
     model::{Bounds, Options, Pet, Pose},
@@ -573,6 +573,8 @@ struct Interaction {
     pounce: Option<(f64, f64)>,
 }
 impl Interaction {
+    const SLEEP_SPAN: f64 = 2.3;
+
     fn animate(&mut self, p: &mut Pose, dt: f64, duration: Option<f64>) {
         if self.action == Action::None {
             return;
@@ -582,7 +584,7 @@ impl Interaction {
             Action::Roll => 0.48,
             Action::Jump => 0.34,
             Action::Dizzy => 1.2,
-            Action::Sleep => 2.3,
+            Action::Sleep => Self::SLEEP_SPAN,
             _ => 0.92,
         });
         let u = (self.age / span).clamp(0., 1.);
@@ -1109,6 +1111,13 @@ impl Scene {
             Appearance::Frames(m) => a.action.cue().and_then(|cue| m.duration(cue)),
             _ => None,
         };
+        // Mirror the sleep envelope on early movement, or leave the
+        // plateau via its last quarter second. Even a just-started nap
+        // must never jump to a fully curled pose on the first drag frame.
+        if cat && a.action == Action::Sleep && self.motion.moved_while_held(HOLD_SLOP.into()) {
+            let span = Interaction::SLEEP_SPAN;
+            a.age = a.age.max(span - a.age.min(0.25));
+        }
         a.animate(&mut p, dt, duration);
         p.state = chase::state(
             &p,
@@ -1203,6 +1212,9 @@ impl Scene {
         }
         let mut actor = *p;
         actor.scale *= 1. - p.portal as f32;
+        if actor.grip > 0. && self.skin.is_cat() {
+            feline::follow_drag(&mut actor, self.motion.chasing());
+        }
         let p = &actor;
         match &mut self.skin {
             Appearance::Mesh(v) => v.draw(s, p, x, y, self.opt.outline),

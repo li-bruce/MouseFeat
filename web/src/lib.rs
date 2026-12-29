@@ -73,6 +73,7 @@ struct Player {
     effects: chase::Effects,
     pinned: Option<(f64, f64)>,
     gestures: bool,
+    selecting: bool,
     passing: f64,
     vault: (f64, f64),
     down: bool,
@@ -108,6 +109,7 @@ impl Player {
             effects: Default::default(),
             pinned: None,
             gestures: true,
+            selecting: false,
             passing: 0.,
             vault: (0., 0.),
             down: false,
@@ -259,7 +261,7 @@ impl Player {
             &self.options,
             0,
             0,
-            self.down,
+            self.down || self.selecting,
             self.sleeping,
         );
         pose.boost = boost;
@@ -337,6 +339,7 @@ impl Player {
         self.pixels.fill(0);
         let mut dst = PixmapMut::from_bytes(&mut self.pixels, w, h).unwrap();
         let mut p = self.pose;
+        feline::follow_drag(&mut p, self.motion.chasing());
         p.scale = scale;
         // A gallery turntable rotates only the rendered copy. The pointer,
         // gesture clock, limb phase and follow trajectory remain in world space.
@@ -392,11 +395,14 @@ pub extern "C" fn orbit(radians: f64) {
     });
 }
 
-/// Camera moves and promotional playback use synthetic targets. Ignore
-/// automatic drag, shake and near-miss detection in those modes.
+/// 1 enables gestures, 0 disables them for synthetic camera targets.
+/// -1 follows a native selection like a drag, without grabbing a toy.
 #[no_mangle]
-pub extern "C" fn gestures(on: i32) {
-    PLAYER.with_borrow_mut(|p| p.gestures = on != 0);
+pub extern "C" fn gestures(mode: i32) {
+    PLAYER.with_borrow_mut(|p| {
+        p.gestures = mode > 0;
+        p.selecting = mode < 0;
+    });
 }
 
 /// Visual offset for the page's text jump. The DOM moves the canvas up,

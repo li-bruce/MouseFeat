@@ -17,7 +17,7 @@ using System.Windows.Threading;
 #else
 [assembly: AssemblyDescription("桌宠工坊")]
 #endif
-[assembly: AssemblyVersion("0.11.0.0")]
+[assembly: AssemblyVersion("0.11.1.0")]
 
 namespace MouseFeat
 {

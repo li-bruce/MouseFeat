@@ -207,6 +207,29 @@ function roam() {
     assert.equal(dodge > .9, !!enabled);
     assert.equal(shake > .9, !!enabled);
   }
+  // A held pointer can cross the cat many times during one selection.
+  // Measure total body rotation, including turns that cancel each other.
+  for (const hz of [30, 60, 144, 240]) {
+    frame(-1);
+    let previous = cat.spine(), turn = 0;
+    for (let i = 0; i < 3 * hz; i++) {
+      frame(i ? 0 : 17, 48 * Math.sin(4 * Math.PI * i / hz), 0, hz);
+      const delta = cat.spine() - previous;
+      if (i > hz / 4) turn += Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+      previous = cat.spine();
+      assert.equal(cat.dizzy() + cat.pass(), 0);
+    }
+    assert.ok(turn < 1, `${hz} Hz: dragged body rotated ${turn} radians`);
+    assert.ok(cat.grip() > .95);
+    frame(19);
+  }
+  cat.gestures(-1);
+  frame(-1);
+  for (let i = 0; i < 90; i++) {
+    frame(0, 90 * Math.cos(i * Math.PI / 8));
+    assert.equal(cat.grip() + cat.dizzy() + cat.pass(), 0);
+  }
+  cat.gestures(1);
   frame(-1);
   for (let i = 0; i < 20; i++) frame(i ? 0 : 17, i * 4);
   assert.ok(cat.grip() > .95);

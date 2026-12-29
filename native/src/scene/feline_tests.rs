@@ -33,6 +33,69 @@ fn settled(model: bool, mapped: bool) -> (Scene, Controls, Input) {
 }
 
 #[test]
+fn dragging_wakes_the_cat_and_leaves_its_stride_free_until_it_stops() {
+    let dt = 1. / 60.;
+    for model in [false, true] {
+        let (mut s, mut c, mut f) = settled(model, false);
+        f.down = true;
+        c.action = Action::Sleep;
+        s.control(&mut c, true);
+        for _ in 0..30 {
+            s.pose(f, dt);
+        }
+        assert!(s.pose(f, dt).nap > 0.9);
+        f.x = 920;
+        for _ in 0..55 {
+            s.pose(f, dt);
+        }
+        let moving = s.pose(f, dt);
+        assert!(moving.grip > 0.95 && moving.speed > 150. && moving.nap < 0.01);
+        let mut drawn = moving;
+        feline::follow_drag(&mut drawn, s.motion.chasing());
+        assert_eq!((drawn.grip, drawn.hit, drawn.cat.probe), (0., 0., 0.));
+        assert_eq!(drawn.state, "chase");
+        assert_eq!((drawn.step, drawn.run), (moving.step, moving.run));
+
+        for _ in 0..240 {
+            s.pose(f, dt);
+        }
+        let mut stopped = s.pose(f, dt);
+        assert!(stopped.grip > 0.95 && stopped.speed < 1.);
+        feline::follow_drag(&mut stopped, s.motion.chasing());
+        assert_eq!(stopped.grip, 0.);
+        assert!(stopped.hit > 0.65 && stopped.cat.probe > 0.6);
+        f.down = false;
+        for _ in 0..20 {
+            s.pose(f, dt);
+        }
+        let mut released = s.pose(f, dt);
+        feline::follow_drag(&mut released, s.motion.chasing());
+        assert!(released.hit < 0.01 && released.cat.probe < 0.01);
+    }
+}
+
+#[test]
+fn dragging_just_after_a_hold_does_not_flash_a_fully_curled_pose() {
+    let (mut s, mut c, mut f) = settled(true, true);
+    let dt = 1. / 60.;
+    f.down = true;
+    s.pose(f, dt);
+    c.action = Action::Sleep;
+    s.control(&mut c, true);
+    f.x += 5;
+    s.pose(f, dt);
+    let entering = s.pose(f, dt).nap;
+    assert!(entering > 0. && entering < 0.1);
+    f.x += 8;
+    let exiting = s.pose(f, dt).nap;
+    assert!((entering - exiting).abs() < 0.1);
+    for _ in 0..4 {
+        s.pose(f, dt);
+    }
+    assert_eq!(s.pose(f, dt).nap, 0.);
+}
+
+#[test]
 fn wheel_is_a_grounded_signed_lap_and_cannot_drag_the_anchor() {
     for (model, mapped) in [(false, false), (true, true), (true, false), (false, true)] {
         for sign in [1, -1] {

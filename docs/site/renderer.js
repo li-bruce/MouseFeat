@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=roam1", import.meta.url);
+  const url = new URL("ink.wasm?v=drag1", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());
@@ -16,12 +16,12 @@ export async function renderer(canvas) {
   const context = canvas.getContext("2d", { alpha:true });
   if (!context) throw new Error("No canvas context");
   let data;
-  return ({dt, x, y, resolution, command, coat, yaw, gestures=false, lift=0, tilt=0}) => {
+  return ({dt, x, y, resolution, command, coat, yaw, gestures=false, selecting=false, lift=0, tilt=0}) => {
     const start = performance.now();
     const side = Math.round(172 * resolution);
     if (canvas.width !== side) canvas.width = canvas.height = side;
     model.orbit(yaw);
-    model.gestures(Number(gestures));
+    model.gestures(selecting ? -1 : Number(gestures));
     model.vault(lift, tilt);
     const ptr = model.draw(dt, x, y, resolution, side, side, command, coat);
     if (!ptr) throw new Error("Invalid stage");

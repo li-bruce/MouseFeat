@@ -179,6 +179,7 @@ pub struct Motion {
     drift: f64,
     aim_vx: f64,
     aim_vy: f64,
+    drag_target: (f64, f64),
     gait_vx: f64,
     gait_vy: f64,
     reversals: u8,
@@ -198,6 +199,12 @@ impl Motion {
     }
     pub fn chasing(&self) -> bool {
         self.pursuit.active || self.resuming
+    }
+
+    pub fn moved_while_held(&self, slop: f64) -> bool {
+        self.held
+            && ((self.old_x - self.press_x).abs() > slop
+                || (self.old_y - self.press_y).abs() > slop)
     }
 
     /// The hidden simulation may have kept following the cursor while parked.
@@ -292,7 +299,7 @@ impl Motion {
         self.pose.cue = Some(name);
     }
 
-    fn shake(&mut self, dx: f64, dy: f64, travel: f64, dt: f64, gestures: bool) {
+    fn shake(&mut self, dx: f64, dy: f64, travel: f64, dt: f64) {
         if self.pose.time - self.last_turn > 0.39 {
             self.reversals = 0;
         }
@@ -306,7 +313,7 @@ impl Motion {
             if self.drift > 30.0 * scale && self.pose.time - self.last_turn > 0.052 {
                 self.last_turn = self.pose.time;
                 self.reversals = self.reversals.saturating_add(1);
-                if self.reversals >= 4 && self.dizzy_age > 1.65 && gestures {
+                if self.reversals >= 4 && self.dizzy_age > 1.65 {
                     self.reversals = 0;
                     self.dizzy_age = 0.0;
                     self.cue("dizzy");
@@ -372,7 +379,13 @@ impl Motion {
         let dx = x - self.old_x;
         let dy = y - self.old_y;
         let travel = length(dx, dy);
-        if opt.gestures && !down && wheel == 0 && clicks == 0 && self.spin_age > ROLL_DURATION {
+        if opt.gestures
+            && !down
+            && !self.held
+            && wheel == 0
+            && clicks == 0
+            && self.spin_age > ROLL_DURATION
+        {
             self.detect_pass(dx, dy, travel, dt, gap, bounds);
         }
         // Coming out of an idle wait, do not skip the take-off frames.
@@ -386,7 +399,16 @@ impl Motion {
         } else {
             self.idle + elapsed
         };
-        self.shake(dx, dy, travel, dt, opt.gestures);
+        // A drag can contain many reversals, especially while selecting
+        // text. Don't bank them for a shake on the first free sample.
+        if down || self.held || !opt.gestures {
+            self.reversals = 0;
+            self.drift = 0.;
+            self.last_dx = 0.;
+            self.last_dy = 0.;
+        } else {
+            self.shake(dx, dy, travel, dt);
+        }
         self.old_x = x;
         self.old_y = y;
 
@@ -398,7 +420,8 @@ impl Motion {
             self.hit_age = 0.0;
             self.cue("click");
         }
-        if down && !self.held {
+        let just_pressed = down && !self.held;
+        if just_pressed {
             self.press_x = x;
             self.press_y = y;
         }
@@ -437,6 +460,22 @@ impl Motion {
         p.nap = ease(self.nap_phase);
         p.blink = p.nap.max(1.0 - (p.time % 4.71 - 2.16).abs() / 0.095);
 
+        // Filter only the cat's pursuit target. The real cursor, the
+        // safety mask and all button thresholds use the raw coordinates.
+        // Consecutive short pulls cancel without restarting the gait.
+        let (x, y, dx, dy) = if down {
+            let (a, b) = if just_pressed {
+                (x - dx, y - dy)
+            } else {
+                self.drag_target
+            };
+            let gain = 1. - (-5.4 * dt).exp();
+            let (u, v) = ((x - a) * gain, (y - b) * gain);
+            self.drag_target = (a + u, b + v);
+            (a + u, b + v, u, v)
+        } else {
+            (x, y, dx, dy)
+        };
         let vx = x - p.x;
         let vy = y - p.y;
         let dist = length(vx, vy);
@@ -446,7 +485,14 @@ impl Motion {
         let edge_y =
             ease((y - bounds.bottom + margin) / margin) - ease((bounds.top + margin - y) / margin);
         let edge = length(edge_x, edge_y).min(1.0);
-        let mut target = if dist > 2.0 * scale {
+        // While held, the toy can pass directly under the chin. An
+        // instantaneous bearing there is ill-defined and flips by pi on
+        // each crossing. Keep the planted heading, then turn progressively
+        // as the target clears the paws. No lag is added to the cursor.
+        let mut target = if down {
+            let weight = ease((dist / gap - 0.76) / 0.62);
+            p.face + weight * wrap(vy.atan2(vx) - p.face)
+        } else if dist > 2.0 * scale {
             vy.atan2(vx)
         } else {
             p.face
@@ -454,8 +500,14 @@ impl Motion {
         // Blend pointer direction over several samples. A single pixel of
         // alternating input can otherwise flip the head at high refresh rates.
         let blend = 1.0 - (-32.0 * dt).exp();
-        self.aim_vx += (dx / dt - self.aim_vx) * blend;
-        self.aim_vy += (dy / dt - self.aim_vy) * blend;
+        if down {
+            // The tangent of a back-and-forth drag is not a gaze target.
+            self.aim_vx = 0.;
+            self.aim_vy = 0.;
+        } else {
+            self.aim_vx += (dx / dt - self.aim_vx) * blend;
+            self.aim_vy += (dy / dt - self.aim_vy) * blend;
+        }
         let aim = ease((length(self.aim_vx, self.aim_vy) / scale - 65.0) / 70.0)
             * ease((1.55 - dist / gap) / 0.2);
         if aim > 0.0 {
@@ -500,7 +552,7 @@ impl Motion {
                     || p.y < bounds.top + pad
                     || p.y > bounds.bottom - pad
                     || (resumed && error > 5.)
-                    || (travel > 2. * scale && travel / dt > 740. * scale))
+                    || (!down && travel > 2. * scale && travel / dt > 740. * scale))
             {
                 self.pursuit.start(scale);
             }
@@ -981,6 +1033,35 @@ mod tests {
                     "{hz} {height} {top} {landing}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn dragging_back_and_forth_is_not_a_shake_but_a_sustained_pull_turns() {
+        let opt = Options {
+            distance: -13,
+            ..Options::default()
+        };
+        for hz in [30, 60, 144, 240] {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            let mut turn = 0.;
+            for i in 0..3 * hz {
+                let x = -720. + 48. * (i as f64 * dt * 2. * TAU).sin();
+                let last = m.pose.spine;
+                let p = m.advance(x, 450., SCREEN, dt, 1., &opt, 0, 0, true, false);
+                assert_eq!((p.dizzy, p.lift), (0., 0.));
+                if i > hz / 4 {
+                    turn += wrap(p.spine - last).abs();
+                }
+            }
+            assert!(turn < 1., "{hz} Hz: {turn} radians");
+            for _ in 0..hz {
+                m.advance(-1200., 450., SCREEN, dt, 1., &opt, 0, 0, true, false);
+            }
+            assert!(m.pose.spine.cos() < -0.9 && m.pose.x < -820.);
+            let released = m.advance(-600., 450., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            assert_eq!((released.dizzy, released.lift), (0., 0.));
         }
     }
 
