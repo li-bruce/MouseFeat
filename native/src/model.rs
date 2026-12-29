@@ -2,6 +2,12 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
+    pub state: &'static str,
+    pub boost: f64,
+    pub portal: f64,
+    pub gate: f64,
+    // Positive only when freezing a key in the workshop (1 + fraction).
+    pub rig_phase: f64,
     pub x: f64,
     pub y: f64,
     pub face: f64,
@@ -44,6 +50,10 @@ pub struct Options {
     pub selected: String,
     #[serde(rename = "Cat3D")]
     pub cat_3d: bool,
+    pub cat_rig: String,
+    pub chase_play: bool,
+    pub boost_percent: i32,
+    pub portal_clicks: i32,
     pub scene: String,
     // Studio owns the display name. Runtime behavior depends only on scene.
     #[allow(dead_code)]
@@ -64,6 +74,10 @@ impl Default for Options {
         Self {
             selected: "墨团".into(),
             cat_3d: false,
+            cat_rig: String::new(),
+            chase_play: false,
+            boost_percent: 35,
+            portal_clicks: 4,
             scene: String::new(),
             scene_name: String::new(),
             scene_pointer: String::new(),

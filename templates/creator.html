@@ -42,6 +42,8 @@ main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:25px;
 .preview,.editor{min-width:0}
 .actions{gap:6px;margin:0 0 13px;display:grid;grid-template-columns:repeat(8,1fr)}
 .actions button{padding:8px 3px}
+.chaseToggle{display:flex;align-items:center;gap:7px;cursor:pointer;color:var(--teal);white-space:nowrap}
+.chaseToggle input{width:17px;height:17px;margin:0;accent-color:var(--green)}
 .stage{position:relative;background:radial-gradient(#85b6a349 1.25px,transparent 1.4px) center/22px 22px,var(--mint);border-radius:20px;height:288px;overflow:hidden;display:grid;place-items:center}
 .stageTitle,.guideToggle,.stageHint,.index{position:absolute}
 .stageTitle{left:20px;top:15px}
@@ -154,6 +156,8 @@ h1{padding-left:10px}
 #prompt{min-height:217px}
 }
 @media(max-width:510px){
+.nav>.row{flex-basis:100%;flex-wrap:wrap}
+.chaseToggle{font-size:13px}
 .nav .row:last-child:not(.brand .row){justify-content:stretch}
 .nav>.row button{flex:1}
 .actions{grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:10px}
@@ -200,7 +204,7 @@ td code{overflow-wrap:anywhere}
 <div class="container">
 <header class="nav">
   <div class="brand"><div class="row"><svg aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="13" fill="#175f52"/><g fill="#fffef3"><ellipse cx="10.5" cy="17.6" rx="2.7" ry="3.6"/><ellipse cx="16.7" cy="12.4" rx="2.7" ry="3.6"/><ellipse cx="23.8" cy="12.4" rx="2.7" ry="3.6"/><ellipse cx="29.8" cy="17.6" rx="2.7" ry="3.6"/><path d="M12 26Q20 11 28 26Q31 33 20 30Q9 33 12 26"/></g></svg><strong>MouseFeat</strong></div><h1>动画制作指南</h1></div>
-  <div class="row"><button id="sample">下载可用示例</button><button class="btn-primary" id="kit"><svg><use href="#down"/></svg>导出制作模板</button></div>
+  <div class="row"><label class="chaseToggle" title="在示例和模板中加入追赶、提速和传送"><input type="checkbox" id="chaseExtras" autocomplete="off" aria-controls="actions timings">追赶扩展</label><button id="sample">下载可用示例</button><button class="btn-primary" id="kit"><svg><use href="#down"/></svg>导出制作模板</button></div>
 </header>
 <main>
   <section class="preview" aria-label="动作预览">
@@ -272,7 +276,8 @@ td code{overflow-wrap:anywhere}
   <h2>从画稿到桌宠</h2>
   <ol>
     <li>试用现成动画时，点「下载可用示例」，直接把 ZIP 拖进 MouseFeat。示例按当前运动方式和动画帧规划生成。</li>
-    <li>自己绘制时，点「导出制作模板」并解压。先画 <code>idle</code>，接着做 <code>walk</code>、<code>click</code>。只有 <code>idle</code> 必需，缺少冲刺或拖动会优先沿用移动，其他动作沿用待机。</li>
+    <li>自己绘制时，点「导出制作模板」并解压。先画 <code>idle</code>，接着做 <code>walk</code>、<code>click</code>。只有 <code>idle</code> 必需，缺少冲刺或拖动会优先沿用移动。</li>
+    <li>勾选「追赶扩展」可增加 <code>chase</code>、<code>boost</code>、<code>portal</code>，任意一项均可省略。将示例导入工坊后，在「追赶规则」选「完整」。追赶时在同一空白处双击提速，默认四连击触发传送门。门环与缩放由程序绘制。</li>
     <li>每格 128 × 128，中心锚点 (64, 64)，四周留 8 像素。使用洋葱皮叠看前后帧，检查尺寸、眼距和受力点。AI 出图后手动校正画布、透明背景和锚点。不要让软件自动裁边。</li>
     <li>将画好的单帧按清单放进 <code>project/idle/0001.png</code> 等位置，或将填好的横条存为 <code>project/idle.png</code>。同一动作只选一种来源，空白帧条和参考线请留在项目外。把 <code>project</code> 文件夹拖进工坊即可试播。</li>
     <li>素材 FPS 控制换画速度，屏幕刷新率决定每秒能显示多少次。移动的「基础」12 帧 / 16 FPS 和「标准」24 帧 / 32 FPS 都是 0.75 秒一轮。补画中间帧后再按比例提高 FPS。鼠标侧跳由桌宠程序控制。</li>
@@ -286,7 +291,7 @@ td code{overflow-wrap:anywhere}
 
 const $=id=>document.getElementById(id), all=s=>Array.from(document.querySelectorAll(s));
 const TAU=Math.PI*2, pad=(n,l=2)=>String(n).padStart(l,'0'), round=n=>Math.round(n*10)/10;
-const actions=[
+const catalogue=[
  ['idle','待机','短暂停留',8,8,'用胸腹或主体的微小起伏表现呼吸。四肢保持支撑，首尾两张相邻。'],
  ['walk','移动','移动鼠标',12,16,'在原地画完一轮动作。位置交给桌宠程序控制，身体的重心只做小幅起伏。'],
  ['run','冲刺','快速移动',8,20,'压低身体，突出推进和缓冲。画出最大伸展前后的中间姿态，避免突然跳远。'],
@@ -294,8 +299,14 @@ const actions=[
  ['drag','拖动','按住并移动',6,12,'固定抓取位置，其他部位轻轻回弹。持续按住时要能平顺循环。'],
  ['roll','滚轮','滚动滚轮',12,24,'绕中央锚点匀速转一圈。把附肢收进安全框内，最后一拍接回正面，不补重复的 360°。'],
  ['dizzy','摇晃','快速来回摇动',10,10,'从小幅失衡到左右摇摆，逐步减小幅度。最后一帧恢复平衡。'],
- ['sleep','睡眠','长时间静止',8,6,'保持闭眼和休息姿态，只画极轻的呼吸。不要将从站立到入睡的过程放进循环。']
-].map(([key,title,trigger,n,fps,tip])=>({key,title,trigger,n,fps,tip,loop:!['click','roll','dizzy'].includes(key)}));
+ ['sleep','睡眠','长时间静止',8,6,'保持闭眼和休息姿态，只画极轻的呼吸。不要将从站立到入睡的过程放进循环。'],
+ ['chase','追赶','目标拉开距离',16,40,'视线锁住前方，保持推进循环。与移动和冲刺对齐发力点，留给程序随时转向。'],
+ ['boost','提速','追赶时双击空白处',16,52,'加快推进节奏，保持追赶的首帧姿态和重心。只画角色，速度线由程序绘制。'],
+ ['portal','传送','追赶时连续点击空白处',12,24,'先收拢再展开。建议总长 0.5 秒。只画原地姿态，不画门、位移或整体缩小。']
+].map(([key,title,trigger,n,fps,tip])=>({key,title,trigger,n,fps,tip,loop:!['click','roll','dizzy','portal'].includes(key)}));
+const baseCount=8;
+let actions=catalogue.slice(0,baseCount);
+const running=k=>['run','chase','boost'].includes(actions[k].key), moving=k=>k===1||running(k);
 const bodies={
  cat:['墨团习作','墨黑小猫，圆脑袋和粉色尖耳，浅绿色大眼睛，黑爪和上翘的黑尾巴，薄荷绿项圈下有金色铃铛。','胸口','四爪','前爪','尾尖','缩起四爪、尾巴卷向身体'],
  bird:['晴空','天蓝色圆滚滚的小鸟，白色腹羽，深蓝翼尖，橙色短喙和一小撮头羽。','胸口','翼根','短喙','翼尖','收拢双翼、尾羽贴紧'],
@@ -309,6 +320,8 @@ const presets=[
  actions.map(a=>['walk','run'].includes(a.key)?[a.n*2,a.fps*2]:[a.n,a.fps]),
  actions.map(a=>[a.n*2,a.fps*2])
 ];
+// Keep the three optional tracks at their authored rates under all presets.
+for(const preset of presets)for(const a of catalogue.slice(baseCount))preset.push([a.n,a.fps]);
 let timing=presets[2].map(a=>a.slice()),idx=1,pos=0,kind='cat',mode='frame',timer=0,toast=0;
 const act=()=>actions[idx], count=()=>timing[idx][0], rate=()=>timing[idx][1], pet=()=>bodies[kind];
 const filePath=(k,i)=>actions[k].key+'/'+pad(i+1,4)+'.png';
@@ -339,11 +352,15 @@ function stepCat(t,run,near,fore){
 }
 function describe(k,i){
  const a=actions[k],[n]=timing[k], t=i/n, u=n===1?0:i/(n-1);
- const [, , center,support,hand,lag,curl]=pet(), phase=t*TAU;
+ const [, , center,support,hand,lag,curl]=pet(), phase=(a.key==='portal'?u:t)*TAU;
  const pick=arr=>arr[Math.min(arr.length-1,Math.floor(t*arr.length))];
  const pulse=.5-.5*Math.cos(phase);
- let name='',text='', y=0, tilt=0, hit=0, stretch=0,roll=0;
- if(a.key==='idle'||a.key==='sleep'){
+ let name='',text='', y=0, tilt=0, hit=0, stretch=0,roll=0,tuck=0;
+ if(a.key==='portal'){
+   tuck=pulse;
+   name=u===0?'准备入门':u===1?'恢复平衡':u<.4?'收拢':u<.6?'蜷紧':'舒展';
+   text=curl+'，收拢程度 '+round(tuck*100)+'%。保持锚点和角色尺寸，门环、缩放与换位交给程序。';
+ } else if(a.key==='idle'||a.key==='sleep'){
    const sleep=a.key==='sleep';
    y=-(sleep?1:2)*pulse;
    name=pick(['呼气末','吸气','吸气','接近峰值','吸气最高点','呼气','呼气','回到起点']);
@@ -371,7 +388,7 @@ function describe(k,i){
    name=pick(['抓稳','发力','绷紧','牵拉','回弹','抓稳']);
    text=hand+'保持在右侧相同接触点，主体向后仰 '+round(-tilt)+'°。'+lag+'随拉力轻摆。';
  } else {
-   const run=a.key==='run',stride=run?12:8;
+   const run=running(k),stride=run?12:8;
    const lead=Math.cos(phase)*stride;
    const cycle=kind==='cat'||kind==='bot'?phase*2:phase;
    y=(kind==='cat'||kind==='bot'?Math.sin(cycle):Math.sin(phase))*(run?3:1.8);
@@ -397,9 +414,11 @@ function describe(k,i){
      text='车轮顺时针转至 '+round(360*t)+'°，轮心不动，机身'+(y>=0?'下沉 ':'上移 ')+round(Math.abs(y))+' px，天线稍后跟上。';
    }
    if(run) text+=kind==='cat'?' 压低头部，延长身体。':' 冲刺时主体前倾约 7°。';
+   if(a.key==='chase')text+=' 视线保持朝前，'+lag+'随身体转动，原地完成这一轮追赶。';
+   if(a.key==='boost')text+=' '+{cat:'后腿更快蹬伸，前爪轻落，尾巴放低。',bird:'加快下拍，收翼后迅速上提。',fish:'加密尾鳍摆动，鱼头保持稳定。',jelly:'伞盖更快收缩回弹，触手顺势后掠。',bot:'轮子加快转动，天线略向后弯。'}[kind]+' 不画速度线。';
  }
  if(n===1){name='单帧姿态';text+=' 只有一个姿态，画面不会连续变化。';}
- return {name,text,phase,y,tilt,hit,stretch,roll,pulse,run:k===2,move:k===1||k===2,sleep:k===7,drag:k===4,dizzy:k===6};
+ return {name,text,phase,y,tilt,hit,stretch,roll,pulse,tuck,run:running(k),move:moving(k),sleep:k===7,drag:k===4,dizzy:k===6};
 }
 function guidelines(g,n,k=idx,first=pos){
  g.save();g.font='bold 10px Segoe UI, sans-serif';g.lineWidth=1;
@@ -408,8 +427,8 @@ function guidelines(g,n,k=idx,first=pos){
    g.strokeStyle='#23574e75';g.strokeRect(0,0,127,127);
    g.setLineDash([3,3]);g.strokeStyle='#15695399';g.strokeRect(8,8,111,111);
    if(kind==='cat'||kind==='bot'){g.strokeStyle='#d97c20';g.beginPath();g.moveTo(0,106);g.lineTo(127,106);g.stroke()}
-   if(kind==='cat'&&(k===1||k===2)){
-     const run=k===2;
+   if(kind==='cat'&&moving(k)){
+     const run=running(k);
      g.beginPath();
      for(let j=0;j<=42;j++){const paw=stepCat(TAU*j/42,run,true,true);g.lineTo(paw.x,paw.y)}
      g.strokeStyle='#EB7C25';g.stroke();
@@ -424,7 +443,8 @@ function guidelines(g,n,k=idx,first=pos){
 }
 // The 128 px drawing space is shared by the live timeline and exported samples.
 function draw(g,k,i){
- const p=describe(k,i),{phase:t,move,run,sleep,drag,hit,y,dizzy}=p;
+ const p=describe(k,i),{phase:t,move,run,sleep,drag,hit,y,dizzy,tuck}=p;
+ const boost=actions[k].key==='boost'?1:0;
  const c=Math.cos(t),s=Math.sin(t),dark='#243044',milk='#fff8e7',pink='#ff929f';
  const path=(d,fill,outline=dark,w=2.3)=>{
    const q=new Path2D(d);
@@ -449,17 +469,17 @@ function draw(g,k,i){
  if(k===5)g.scale(.8,.8);
  if(sleep)g.scale(.98,.92);
  g.translate(-64,-64);
- const reach=drag?10:hit, lag=Math.sin(t-.58);
+ const reach=drag?10:hit-14*tuck, lag=Math.sin(t-.58);
  if(kind==='cat'){
    const ink='#171724',fur='#30303e',shade='#20202d',rim='#fffef8';
    const tucked=sleep||k===5;
-   const bodyY=69+y+(sleep?10:0);
+   const bodyY=69+y+(sleep?10:0)+5*tuck;
    const bound=run?Math.cos(t):0;
    const hipX=41-4*bound,hipY=move?69+Math.sin(2*t-.9)*(run?3:1.6):bodyY;
    const shoulderX=73+2*bound,shoulderY=bodyY;
    const arch=(hipY+shoulderY)/2-22+bound*4;
    const facialY=move?55+(run?1.5:0)+(run?2.3:1.2)*Math.sin(t*2-.36):bodyY-14+(sleep?12:0);
-   const headX=move?(run?2:1)*Math.cos(t-.22):0;
+   const headX=move?(run?2:1)*Math.cos(t-.22):-5*tuck;
    const coat=(top,bottom)=>{
      const gradient=g.createLinearGradient(0,top,0,bottom);
      gradient.addColorStop(0,'#474653');gradient.addColorStop(1,'#242431');return gradient;
@@ -468,8 +488,8 @@ function draw(g,k,i){
    const tuckTail=Math.max(0,-p.tilt)*.45+(run?2.5:0);
    const tailPhase=k===3||dizzy?TAU*i/Math.max(1,timing[k][0]-1):t;
    const tailLag=Math.sin(tailPhase-.58);
-   const tailTip=30+Math.sin(tailPhase-1.12)*(move?7:4)+y*.4+(run?11:0);
-   const tailX=33+tailLag*6+tuckTail-(run?3:0);
+   const tailTip=30+Math.sin(tailPhase-1.12)*(move?7:4)+y*.4+(run?11:0)+boost*9+tuck*58;
+   const tailX=33+tailLag*6+tuckTail-(run?3:0)+tuck*2;
    const tail=tucked?'M40 77C15 61 9 92 28 95Q35 98 48 94':
      `M${hipX} ${hipY+3} C${12+tuckTail} ${hipY-2+3*Math.sin(tailPhase)} ${13+tuckTail} ${tailTip+10+6*tailLag} ${tailX} ${tailTip}`;
    const trunk=`M${hipX-15} ${hipY}
@@ -483,6 +503,7 @@ function draw(g,k,i){
      const amount=batting?Math.min(1,Math.max(0,reach/10)):0;
      if(batting){paw.x+=reach+15*amount;paw.y-=amount*21}
      if(tucked){paw.x+=fore?-4:3;paw.y=95}
+     if(tuck){paw.x+=(fore?-10:12)*tuck;paw.y-=tuck*8;}
      const x=paw.x,y=paw.y;
      const rootX=(fore?shoulderX:hipX)+(near?0:4)+(move?Math.cos(paw.phase)*2:0);
      const rootY=fore?shoulderY:hipY;
@@ -560,22 +581,24 @@ function draw(g,k,i){
    path('M94 57Q108 60 '+(106+reach)+' 66L94 72Z','#ffa835',ink);
    eye(84,54,7,'#b2e7ff');
    g.save();g.translate(56,65);
-   g.rotate(move?-(run?48:38)*c*Math.PI/180:-.13+.09*s);
+   g.rotate(move?-(run?48:38)*c*Math.PI/180:-.13+.09*s-.52*tuck);
    path('M0 0Q-6 -10 -33 -8Q-32 0 -26 5Q-30 17 -21 14Q-19 22 -9 15Q-2 11 0 0Z','#2488d3',ink);
    line('M-26 -3Q-18 -5 -12 -2','#8cd6ff',2.4);g.restore();
  } else if(kind==='fish'){
    g.translate(0,y);
    const off=move?-c*(run?16:11):lag*4;
+   g.save();g.translate(44,64);g.rotate(-tuck*.75);g.translate(-44,-64);
    path('M44 64L19 '+(44+off)+'Q13 '+(64+off)+' 19 '+(84+off)+'Z','#ed6e4b','#863b29');
+   g.restore();
    path('M50 49Q58 20 82 42ZM57 82Q63 108 82 86Z','#ed6e4b','#863b29');
    oval(70,64,34,25,'#ff9c53','#863b29');oval(74,75,25,10,milk,null);
    path('M63 62Q41 '+(60-off*.4)+' 49 74Q57 76 63 62Z','#e86c48','#863b29',1.6);
    for(let j=0;j<3;j++)oval(52+j*8,55-j*2,2.3,2.3,'#ffe393',null);
    eye(86,59,7,'#aff5d7');oval(102+reach*.85,67,3.8,2.3,'#f36143','#863b29',1.6);
  } else if(kind==='jelly'){
-   const strength=move?p.pulse:0;
+   const strength=move?p.pulse:tuck;
    for(let j=0;j<3;j++){
-     const xx=44+j*19,ww=Math.sin(t-.55*j)*(move?9:4);
+     const xx=44+j*19+(1-j)*tuck*12,ww=Math.sin(t-.55*j)*(move?9:4);
      const d='M'+xx+' 69q'+ww+' 11 '+(ww-5)+' 19t'+(ww+(j===2?reach:0))+' '+(10+j%2*6);
      line(d,'#23786f',10);line(d,'#5ad7bd',6.5);
    }
@@ -590,7 +613,8 @@ function draw(g,k,i){
      g.save();g.translate(x,93);g.rotate(move?t:0);line('M0 0L5 -3',dark,2.6);g.restore();
    }
    g.translate(0,y);
-   line('M63 43L'+(64+lag*6)+' 24',dark,4);oval(64+lag*6,24,6,6,'#ffc13c');
+   const tipX=64+lag*6-boost*7-tuck*13,tipY=24+9*tuck;
+   line('M63 43L'+tipX+' '+tipY,dark,4);oval(tipX,tipY,6,6,'#ffc13c');
    path('M34 74Q21 36 48 34L82 34Q111 34 100 75Q99 90 68 90Q36 90 34 74Z','#fff8e4');
    path('M48 62Q43 43 60 43L87 43Q99 43 96 62Q94 72 77 72L60 72Q48 72 48 62Z','#255054');
    if(sleep||dizzy)line('M59 58h9M79 58h9','#70e8c0',3);
@@ -608,8 +632,8 @@ function prompt(type,k=idx,i=pos){
  const a=actions[k], [n,fps]=timing[k];
  const model='原创桌宠「'+presetName()+'」。'+desc()+'\n';
  const layout='固定朝右的侧视机位，坐标原点在画布左上，静止时'+pet()[2]+'对齐 (64,64)，四边至少留 8 px。透明 RGBA PNG，单帧 128 × 128，左上柔光，深色清晰轮廓。不要背景、地面、投影、棋盘格、网格、文字、水印或残影。';
- const contour=kind==='cat'&&(k===1||k===2)?'肩胛与髋部交错起伏，顺着背线画到腿根，再收细到爪腕。近侧腿和身体连成完整剪影，远侧腿压暗。爪底落地时压平，离地时沿弧线带回。':'';
- const handoff=(k===1||k===2)?'移动和冲刺以同一个动作阶段为首帧。在两段动作的四分之一、二分之一和四分之三处对齐发力与回收时机。由程序控制追赶路线、加速和转向，画面中不画鼠标或目标。':'';
+ const contour=kind==='cat'&&moving(k)?'肩胛与髋部交错起伏，顺着背线画到腿根，再收细到爪腕。近侧腿和身体连成完整剪影，远侧腿压暗。爪底落地时压平，离地时沿弧线带回。':'';
+ const handoff=moving(k)?'移动和冲刺以同一个动作阶段为首帧。在两段动作的四分之一、二分之一和四分之三处对齐发力与回收时机。由程序控制追赶路线、加速和转向，画面中不画鼠标或目标。':'';
  const consistency='严格参照附上的角色定稿与上一关键帧，保持主体大小、眼距、肢体数量、线宽、色值和光源。原地表演，保留整张画布，物体整体不横移。'+contour+handoff;
  const link=a.loop?'末帧自然接回首帧，末尾不重复首帧。':'单次反应，结束时便于衔接待机或移动。';
  const role='绘制一张原始姿态定稿，放松、睁眼、所有关键部位清晰可见，缩小到 48 px 仍能辨认。只画同一个完整角色。';
@@ -683,7 +707,7 @@ function syncAction(){
    row.insertCell().append(jump);
  }
  $('listTitle').textContent=a.title+' · '+n+' 帧姿态表';
- const allFrames=timing.reduce((s,[c])=>s+c,0);
+ const allFrames=actions.reduce((s,_,k)=>s+timing[k][0],0);
  $('estimate').textContent='共 '+allFrames+' 帧　·　128 × 128 px　·　全量 RGBA 像素约 '+(allFrames/16).toFixed(2)+' MiB';
  $('timingTip').innerHTML='<b>'+a.title+'　'+a.key+'.png　'+(128*n)+' × 128</b>　'+a.tip+(n===1?' 当前只有 1 帧，动作会静止。':n<Math.ceil(a.n/2)?' 当前帧数较少。补画中间姿态并按比例提高 FPS，可改善连续性。':'');
  $('blank').lastChild.nodeValue=a.title+' · 空白帧条';
@@ -728,8 +752,11 @@ function syncTiming(){
    line.querySelectorAll('input').forEach((field,j)=>field.value=timing[k][j]);
    line.querySelector('output').textContent=(timing[k][0]/timing[k][1]).toFixed(2)+' s';
  });
- all('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(JSON.stringify(presets[Number(b.dataset.preset)])===JSON.stringify(timing))));
+ all('[data-preset]').forEach(b=>b.setAttribute('aria-pressed',String(actions.every((_,k)=>timing[k].every((v,j)=>v===presets[Number(b.dataset.preset)][k][j])))));
 }
+function buildActions(){
+$('actions').replaceChildren();
+$('timings').replaceChildren();
 actions.forEach((a,k)=>{
  const b=document.createElement('button');b.textContent=a.title;
  b.title=a.trigger+' · '+a.key;b.onclick=()=>choose(k);$('actions').append(b);
@@ -744,6 +771,13 @@ actions.forEach((a,k)=>{
  });
  $('timings').append(row);
 });
+}
+$('chaseExtras').onchange=()=>{
+ const expanded=$('chaseExtras').checked;
+ actions=expanded?catalogue:catalogue.slice(0,baseCount);
+ buildActions();syncTiming();choose(expanded?baseCount:idx<baseCount?idx:1);
+ notice(expanded?'已加入追赶、提速和传送。可按需绘制并导出。':'已恢复 8 组基础动作。');
+};
 $('track').oninput=e=>seek(Number(e.target.value)-1);
 $('lines').onchange=syncFrame;
 $('ghost').onchange=syncFrame;
@@ -811,8 +845,8 @@ function storyboard(){
    label(round(i*1000/rate())+' ms',x+97,y+22,13);
    g.save();g.translate(x+11,y+19);g.scale(1.2,1.2);
    draw(g,idx,i);
-   if(kind==='cat'&&(idx===1||idx===2)){
-     const paw=stepCat(i*TAU/n,idx===2,true,true);
+   if(kind==='cat'&&moving(idx)){
+     const paw=stepCat(i*TAU/n,running(idx),true,true);
      g.strokeStyle='#dc9b4f';g.lineWidth=1;g.setLineDash([3,3]);g.beginPath();g.moveTo(7,106);g.lineTo(121,106);g.stroke();
      g.beginPath();g.fillStyle='#ffab36';g.arc(paw.x,paw.y,2.3,0,TAU);g.fill();
    }
@@ -820,7 +854,7 @@ function storyboard(){
    label(describe(idx,i).name,x+12,y+181,16,'#264e42',true);
  }
  label('128 × 128   /   '+(act().loop?'循环':'单次'),26,c.height-13,13);
- if(n>1&&kind==='cat'&&(idx===1||idx===2))label('橙点标出近侧前爪中心',215,c.height-13,13);
+ if(n>1&&kind==='cat'&&moving(idx))label('橙点标出近侧前爪中心',215,c.height-13,13);
  return new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('无法保存分镜图')),'image/png'));
 }
 function sheet(k,type){
@@ -897,7 +931,7 @@ output('painted',()=>act().key+'.png',()=>sheet(idx,'sample'),'将帧条与 pet.
 output('blank',()=>act().key+'.png',()=>sheet(idx,'blank'),'已生成全透明横条，画好后再导入。');
 output('kit',()=>presetName()+'-制作模板.zip',()=>bundle(false),'解压后在 project 里放入画好的 PNG，再拖入工坊。');
 output('sample',()=>presetName()+'-示例.zip',()=>bundle(true),'把示例 ZIP 直接拖进 MouseFeat 即可试用。');
-syncTiming();setKind(true);
+buildActions();syncTiming();setKind(true);
 </script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod art;
+mod chase;
 mod control;
 mod desktop;
 mod media;
@@ -7,6 +8,7 @@ mod model;
 mod motion;
 mod play;
 mod reading;
+mod rig;
 mod scene;
 mod volume;
 

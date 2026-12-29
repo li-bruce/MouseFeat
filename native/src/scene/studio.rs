@@ -1,12 +1,14 @@
 //! WPF owns the Pbgra32 buffer and calls us on its UI thread. There is no
 //! background timer, screen capture, file access or global input in this path.
 use super::*;
+use crate::control::ChaseClicks;
 use std::f64::consts::{PI, TAU};
 
 #[repr(C)]
 pub struct Frame {
     time: f64,
     delta: f64,
+    rig_phase: f64,
     x: i32,
     y: i32,
     live: i32,
@@ -22,6 +24,9 @@ pub struct Frame {
     down: i32,
     prop: i32,
     cat_3d: i32,
+    boost_percent: i32,
+    portal_clicks: i32,
+    releases: i32,
 }
 
 pub struct Preview {
@@ -30,6 +35,9 @@ pub struct Preview {
     pursuit: bool,
     transition: Handoff,
     flat: Option<Appearance>,
+    taps: ChaseClicks,
+    last_action: i32,
+    last_time: f64,
 }
 
 // Only for taking over from the automatic preview. Decay the initial offset
@@ -91,7 +99,7 @@ impl Handoff {
 #[no_mangle]
 pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) -> *mut Preview {
     let empty = std::ptr::null_mut();
-    if json.is_null() || !(1..=8192).contains(&len) || !(0..=2).contains(&mode) {
+    if json.is_null() || !(1..=17 * 1024 * 1024).contains(&len) || !(0..=2).contains(&mode) {
         return empty;
     }
     let bytes = std::slice::from_raw_parts(json, len as usize);
@@ -99,7 +107,9 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         let Ok(pet) = serde_json::from_slice::<Pet>(bytes) else {
             return empty;
         };
-        let Some(art @ Appearance::Vector(_)) = Appearance::from_pet(bytes, &pet.name) else {
+        let name = pet.name.clone();
+        drop(pet);
+        let Some(art) = Appearance::from_pet(bytes, &name) else {
             return empty;
         };
         art
@@ -118,7 +128,37 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         pursuit: false,
         transition: Handoff::default(),
         flat: None,
+        last_action: -1,
+        last_time: 0.,
+        taps: ChaseClicks::default(),
     }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_rig_v1(ptr: *mut Preview, bytes: *const u8, size: i32) -> i32 {
+    let Some(view) = ptr.as_mut() else {
+        return 0;
+    };
+    if !(0..=32768).contains(&size) || (size > 0 && bytes.is_null()) {
+        return 0;
+    }
+    let data = if size == 0 {
+        ""
+    } else {
+        let Ok(json) = std::str::from_utf8(std::slice::from_raw_parts(bytes, size as usize)) else {
+            return 0;
+        };
+        json
+    };
+    if let Appearance::Model(model) = &mut view.scene.skin {
+        if !model.set_rig(data) {
+            return 0;
+        }
+    } else if !data.is_empty() && !crate::volume::Volume::default().set_rig(data) {
+        return 0;
+    }
+    view.scene.opt.cat_rig = data.to_owned();
+    1
 }
 
 #[no_mangle]
@@ -132,6 +172,10 @@ fn sample(action: i32, t: f64, scale: f32, w: f64, h: f64) -> Pose {
     let sleeping = action == 7;
     let mut p = Pose {
         time: t,
+        state: chase::STATES
+            .get(action as usize)
+            .copied()
+            .unwrap_or("idle"),
         scale,
         face: 0.55,
         spine: 0.24,
@@ -226,13 +270,24 @@ impl Preview {
         let dt = args.delta.clamp(0.0001, 0.1);
         let live = args.live != 0;
         let demo = scene.play.mode != Mode::Off;
-        let pursuit = !demo && args.action == PURSUIT;
+        let scripted = matches!(args.action, 9 | 10);
+        let pursuit = (!demo && args.action == PURSUIT) || scripted;
+        let reset = self.last_action != args.action || t < self.last_time || (self.live != live);
+        let before = if reset { 0. } else { self.last_time };
+        self.last_time = t;
+        self.last_action = args.action;
+        if reset {
+            self.taps.clear();
+            if !live && (!pursuit || !self.pursuit || scripted) {
+                scene.play.effects = Effects::default();
+            }
+        }
         let fish = scene.play.mode == Mode::Fish;
         let model = args.cat_3d != 0 && !fish;
         if model && self.flat.is_none() {
             self.flat = Some(std::mem::replace(
                 &mut scene.skin,
-                Appearance::Model(Box::default()),
+                Appearance::model(&scene.opt.cat_rig),
             ));
         } else if !model {
             if let Some(vector) = self.flat.take() {
@@ -242,6 +297,8 @@ impl Preview {
         let size = args.size.clamp(60, 200);
         let opt = &mut scene.opt;
         opt.size = size;
+        opt.boost_percent = args.boost_percent;
+        opt.portal_clicks = args.portal_clicks;
         opt.distance = args.distance.clamp(0, 80);
         opt.response = args.response.clamp(0, 100);
         opt.sleep = args.sleep.clamp(3, 120);
@@ -290,6 +347,24 @@ impl Preview {
         } else {
             5.4 * zoom
         };
+        if model && (1.0..2.0).contains(&args.rig_phase) {
+            let phase = args.rig_phase - 1.;
+            let base = match args.action {
+                8 | 9 => 2,
+                10 => 0,
+                action => action,
+            };
+            let mut p = sample(base, phase * 0.78, 4.3 * zoom.min(1.14), w, h);
+            p.step = phase * TAU;
+            p.rig_phase = args.rig_phase;
+            p.state = chase::STATES
+                .get(args.action as usize)
+                .copied()
+                .unwrap_or("idle");
+            p.boost = if args.action == 9 { 1. } else { 0. };
+            scene.draw_actor(dst, Input::default(), &p, dt, 0, 0);
+            return 255;
+        }
         if args.action == -1 {
             let k = if fish {
                 1.34
@@ -335,7 +410,7 @@ impl Preview {
         let (x, y) = if live {
             (args.x, args.y)
         } else if pursuit {
-            chase_target(t, w, h)
+            chase_target(if scripted { t % 3.8 + 0.85 } else { t }, w, h)
         } else {
             let u = if fish {
                 (t + 0.32) * TAU / 4.6
@@ -379,6 +454,43 @@ impl Preview {
                 scene.play.age = 0.;
             }
         }
+        let mut event = ChaseEvent::None;
+        if live && (pursuit || demo) && !scene.play.effects.crossing() {
+            if let Some(rules) = chase::rules(&scene.opt) {
+                if scene.motion.chasing() || scene.play.last.is_some_and(|p| p.speed > 120.) {
+                    for _ in 0..args.releases.clamp(0, 6) {
+                        let signal = self.taps.click((t * 1000.) as u32, f.x, f.y, rules);
+                        if signal != ChaseEvent::None {
+                            event = signal;
+                        }
+                    }
+                } else {
+                    self.taps.clear();
+                }
+            }
+        } else if !live && scripted {
+            // Preview a chosen clip even when its desktop trigger is disabled.
+            let trigger = if args.action == 9 { 0.31 } else { 0.46 };
+            if t % 3.8 >= trigger
+                && (before % 3.8 < trigger || (before / 3.8).floor() != (t / 3.8).floor())
+            {
+                event = if args.action == 9 {
+                    ChaseEvent::Boost
+                } else {
+                    ChaseEvent::Portal
+                };
+            }
+            if args.action == 9 && scene.opt.boost_percent == 0 {
+                scene.opt.boost_percent = 35;
+            }
+        }
+        if event != ChaseEvent::None {
+            let a = &mut scene.play;
+            a.effects.start(event, a.last);
+            a.action = Action::None;
+            a.pounce = None;
+            a.chase = 0.;
+        }
         let mut pose = scene.pose(f, dt);
         self.transition.apply(&mut pose, changed, dt);
         if !live && (demo || pursuit) {
@@ -403,7 +515,7 @@ impl Preview {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mf_preview_frame_v2(
+pub unsafe extern "C" fn mf_preview_frame_v3(
     ptr: *mut Preview,
     pixels: *mut u8,
     w: i32,

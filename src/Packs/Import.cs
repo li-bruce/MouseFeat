@@ -118,7 +118,7 @@ namespace MouseFeat
                 using(var archive=new ZipArchive(stream,ZipArchiveMode.Create,true))
                 {
                     Add(archive,"pet.json",config);
-                    foreach(string key in Clips.States)
+                    foreach(string key in Clips.AllStates)
                     {
                         string folder=Path.Combine(dir,key), sheet=folder+".png";
                         bool frames=Directory.Exists(folder);

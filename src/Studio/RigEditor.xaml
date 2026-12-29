@@ -1,0 +1,46 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="4,0">
+  <Grid.RowDefinitions>
+    <RowDefinition Height="*"/>
+    <RowDefinition Height="Auto"/>
+    <RowDefinition Height="44"/>
+  </Grid.RowDefinitions>
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="0,0,2,0">
+      <UniformGrid Rows="1" Columns="3" Height="32" Margin="0,0,0,12">
+        <Button Name="Example" Content="载入示例" ToolTip="试用墨团的关节动画，点击应用后才会保存" Background="#E0F1E9" Foreground="#13695A" BorderThickness="0" Padding="4,3"/>
+        <Button Name="ImportRig" Content="导入" Margin="6,0" Padding="4,3" ToolTip="从 .rig.json 读取比例与关节动画"/>
+        <Button Name="ExportRig" Content="导出" Padding="4,3" ToolTip="导出为 .rig.json，可以在另一台电脑继续编辑"/>
+      </UniformGrid>
+      <DockPanel Margin="0,0,0,4">
+        <TextBlock Text="75% – 125%" DockPanel.Dock="Right" Foreground="#60736E" FontSize="12" VerticalAlignment="Center"/>
+        <TextBlock Text="骨架比例" FontWeight="SemiBold"/>
+      </DockPanel>
+      <StackPanel Name="Shape"/>
+      <Border Height="1" Background="#E5ECE8" Margin="0,9"/>
+      <DockPanel Margin="0,0,0,7">
+        <TextBlock Name="Coverage" DockPanel.Dock="Right" Foreground="#13695A" FontSize="12" VerticalAlignment="Center"/>
+        <TextBlock Text="关节动画" FontWeight="SemiBold"/>
+      </DockPanel>
+      <DockPanel Height="31">
+        <Button Name="ClearClip" DockPanel.Dock="Right" Content="还原动作" FontSize="12" Padding="9,3" Margin="6,0,0,0" ToolTip="移除这个动作的自制关键帧，保留其他动作"/>
+        <ComboBox Name="Motion" AutomationProperties.Name="选择要编辑的关节动画" VerticalContentAlignment="Center"/>
+      </DockPanel>
+      <DockPanel Margin="0,7,0,0" Height="30">
+        <Button Name="AddFrame" Content="＋ 加帧" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="8,2" FontSize="12" ToolTip="在当前帧后插入副本，最多 16 帧"/>
+        <Button Name="RemoveFrame" Content="删帧" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="8,2" FontSize="12" ToolTip="移除选中帧。删除最后一帧时还原动作"/>
+        <ComboBox Name="Keyframe" AutomationProperties.Name="选择要编辑的关键帧" VerticalContentAlignment="Center"/>
+      </DockPanel>
+      <UniformGrid Name="Timeline" Rows="1" Height="19" Margin="0,4,0,3"/>
+      <StackPanel Name="Angles"/>
+      <TextBlock Name="Hint" Foreground="#506F67" Margin="0,6,0,0" FontSize="12" LineHeight="18" TextWrapping="Wrap"/>
+    </StackPanel>
+  </ScrollViewer>
+  <TextBlock Name="Feedback" Grid.Row="1" Foreground="#13695A" FontSize="12"
+             TextTrimming="CharacterEllipsis" Margin="0,7,0,9"/>
+  <DockPanel Grid.Row="2" Margin="0,0,0,3">
+    <Button Name="ResetRig" Content="全部重置" Padding="10,4" Margin="0,0,9,0" ToolTip="恢复墨团的全部默认比例和动作"/>
+    <Button Name="ApplyRig" Content="应用到桌面" FontWeight="SemiBold" FontSize="15"
+            Background="#13695A" BorderBrush="#13695A" Foreground="White"/>
+  </DockPanel>
+</Grid>

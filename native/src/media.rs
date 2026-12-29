@@ -1,5 +1,6 @@
 //! Bounded, in-memory import of the Studio v1 PNG and action ZIP formats.
 //! Only the active pet's trimmed, premultiplied frames survive loading.
+use crate::chase::STATES as ACTIONS;
 use crate::model::Pose;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -9,9 +10,6 @@ use zip::ZipArchive;
 
 const MIB: usize = 1024 * 1024;
 const MAX_SIDE: usize = 192;
-const ACTIONS: [&str; 8] = [
-    "idle", "walk", "run", "click", "drag", "roll", "dizzy", "sleep",
-];
 const IDLE: usize = 0;
 const WALK: usize = 1;
 const RUN: usize = 2;
@@ -20,6 +18,9 @@ const DRAG: usize = 4;
 const ROLL: usize = 5;
 const DIZZY: usize = 6;
 const SLEEP: usize = 7;
+const CHASE: usize = 8;
+const BOOST: usize = 9;
+const PORTAL: usize = 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,7 +78,7 @@ struct Track {
     fps: u32,
 }
 pub struct Media {
-    tracks: [Option<Track>; 8],
+    tracks: [Option<Track>; ACTIONS.len()],
     pixel_scale: f32,
     sticker: bool,
     facing: i8,
@@ -226,8 +227,9 @@ fn directory_entries(bytes: &[u8]) -> Result<usize, String> {
         })
         .ok_or("ZIP 目录不完整")?;
     let count = u16::from_le_bytes([end[10], end[11]]) as usize;
-    if count > 12 || end[8..10] != end[10..12] {
-        return Err("动画包需要单卷 ZIP，最多 12 个条目".into());
+    // One strip per state, pet.json, and an optional directory entry.
+    if count > ACTIONS.len() + 2 || end[8..10] != end[10..12] {
+        return Err("动画包需要单卷 ZIP，最多 13 个条目".into());
     }
     Ok(count)
 }
@@ -465,7 +467,10 @@ impl Media {
         } else {
             IDLE
         };
-        if let Some(key) = p.cue {
+        if p.state == "portal" && self.tracks[PORTAL].is_some() {
+            // The frozen entry pose can still carry the click that opened the gate.
+            next = PORTAL;
+        } else if let Some(key) = p.cue {
             next = ACTIONS.iter().position(|&s| s == key).unwrap_or(IDLE);
         } else if !restart
             && matches!(self.current, CLICK | ROLL | DIZZY)
@@ -476,6 +481,14 @@ impl Media {
             if (p.time - self.start) * clip.fps as f64 + 1e-7 < clip.frames.len() as f64 {
                 next = self.current;
             }
+        }
+        if p.cue.is_none() && matches!(next, IDLE | WALK | RUN) {
+            // Missing optional strips preserve the ordinary speed thresholds.
+            next = match p.state {
+                "boost" if self.tracks[BOOST].is_some() => BOOST,
+                "chase" | "boost" if self.tracks[CHASE].is_some() => CHASE,
+                _ => next,
+            };
         }
         if self.tracks[next].is_none() {
             next = if matches!(next, RUN | DRAG) && self.tracks[WALK].is_some() {
@@ -490,7 +503,8 @@ impl Media {
             let mut offset = 0.;
             if !restart
                 && p.cue.is_none()
-                && matches!((self.current, next), (WALK, RUN) | (RUN, WALK))
+                && matches!(self.current, WALK | RUN | CHASE | BOOST)
+                && matches!(next, WALK | RUN | CHASE | BOOST)
             {
                 let old = self.track();
                 let phase =
@@ -508,7 +522,13 @@ impl Media {
             self.last_sign = dx.signum() as i8;
         }
         let clip = self.track();
-        (((p.time - self.start).max(0.0) * clip.fps as f64 + 1e-7) as usize) % clip.frames.len()
+        let index = ((p.time - self.start).max(0.0) * clip.fps as f64 + 1e-7) as usize;
+        if self.current == PORTAL {
+            // A short one-shot must not loop back to its entry pose at the exit.
+            index.min(clip.frames.len() - 1)
+        } else {
+            index % clip.frames.len()
+        }
     }
 
     pub fn draw(&mut self, surface: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32) {
@@ -563,6 +583,16 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn offline_creator_chase_extensions_decode() {
+        let pet = Media::clips(include_bytes!("../../examples/cat-chase.zip")).unwrap();
+        assert!(pet.tracks.iter().all(Option::is_some));
+        for (action, frames, rate) in [(CHASE, 16, 40), (BOOST, 16, 52), (PORTAL, 12, 24)] {
+            let track = pet.tracks[action].as_ref().unwrap();
+            assert_eq!((track.frames.len(), track.fps), (frames, rate));
+        }
+    }
+
+    #[test]
     fn offline_creator_cat_has_all_eight_clips() {
         let pet = Media::clips(include_bytes!("../../examples/cat-walk.zip")).unwrap();
         for (i, (count, fps)) in [
@@ -599,10 +629,100 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         for &(name, data) in files {
+            if name.ends_with('/') {
+                z.add_directory(name, options).unwrap();
+                continue;
+            }
             z.start_file(name, options).unwrap();
             z.write_all(data).unwrap();
         }
         z.finish().unwrap().into_inner()
+    }
+
+    fn dot_strip(count: usize) -> Vec<u8> {
+        let width = 32 * count;
+        let mut pixels = vec![0; width * 32 * 4];
+        for i in 0..count {
+            let pos = (width * 16 + 32 * i + 16) * 4;
+            pixels[pos..pos + 4].copy_from_slice(&[i as u8, 160, 32, 255]);
+        }
+        rgba(width as u32, 32, &pixels)
+    }
+
+    #[test]
+    fn full_chase_pack_shares_gait_phase_and_plays_portal_once() {
+        let json = br#"{"version":1,"cell":32,"size":32,"name":"dots","fps":8,
+            "actions":{"chase":{"fps":12},"boost":{"fps":16},"portal":{"fps":8}}}"#;
+        let two = dot_strip(2);
+        let four = dot_strip(4);
+        let mut m = Media::clips(&archive(&[
+            ("pet/", &[]),
+            ("pet/pet.json", json),
+            ("pet/idle.png", &two),
+            ("pet/walk.png", &four),
+            ("pet/run.png", &two),
+            ("pet/click.png", &two),
+            ("pet/drag.png", &two),
+            ("pet/roll.png", &two),
+            ("pet/dizzy.png", &two),
+            ("pet/sleep.png", &two),
+            ("pet/chase.png", &two),
+            ("pet/boost.png", &four),
+            ("pet/portal.png", &two),
+        ]))
+        .unwrap();
+        let mut p = Pose {
+            scale: 1.,
+            run: 1.,
+            speed: 120.,
+            ..Default::default()
+        };
+        m.advance(&p);
+        p.time = 0.25;
+        for (state, track, index) in [("walk", WALK, 2), ("chase", CHASE, 1), ("boost", BOOST, 2)] {
+            p.state = state;
+            assert_eq!(m.advance(&p), index);
+            assert_eq!(m.current, track);
+        }
+        p.time += 1. / 16.;
+        assert_eq!(m.advance(&p), 3);
+        p.cue = Some("click");
+        m.advance(&p);
+        assert_eq!(m.current, CLICK);
+        p.state = "portal";
+        assert_eq!(m.advance(&p), 0);
+        assert_eq!(m.current, PORTAL);
+        p.time += 0.30;
+        p.cue = None;
+        let mut surface = Pixmap::new(64, 64).unwrap();
+        m.draw(&mut surface.as_mut(), &p, 32., 32.);
+        assert_eq!(surface.pixel(32, 32).unwrap().red(), 1);
+    }
+
+    #[test]
+    fn missing_boost_uses_authored_chase_or_legacy_gait() {
+        let json = br#"{"version":1,"cell":32,"name":"dots"}"#;
+        let strip = dot_strip(2);
+        let files = [
+            ("pet.json", json.as_slice()),
+            ("idle.png", strip.as_slice()),
+            ("run.png", strip.as_slice()),
+            ("chase.png", strip.as_slice()),
+        ];
+        for (count, expected) in [(2, IDLE), (3, RUN), (4, CHASE)] {
+            let mut m = Media::clips(&archive(&files[..count])).unwrap();
+            let mut p = Pose {
+                speed: 255.,
+                state: "boost",
+                ..Default::default()
+            };
+            m.advance(&p);
+            assert_eq!(m.current, expected);
+            p.state = "portal";
+            p.speed = 0.;
+            m.advance(&p);
+            assert_eq!(m.current, IDLE);
+        }
     }
 
     #[test]

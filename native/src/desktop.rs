@@ -1,3 +1,4 @@
+mod blank;
 mod caret;
 use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
@@ -989,8 +990,20 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if win.ctl.mode != Mode::Off {
                 let old = win.ctl.parked;
                 let old_pointer = win.ctl.pointer_revision;
-                win.ctl
-                    .update(&edges[..edge_count], GetTickCount(), f.x, f.y, f.wheel);
+                let rules = if probe || win.ctl.parked {
+                    None
+                } else {
+                    scene.chase_rules()
+                };
+                win.ctl.update_with_chase(
+                    &edges[..edge_count],
+                    GetTickCount(),
+                    f.x,
+                    f.y,
+                    f.wheel,
+                    rules,
+                    |edge| blank::at(edge, &f),
+                );
                 if win.ctl.parked != old || old_pointer != win.ctl.pointer_revision {
                     win.status();
                     command = true;

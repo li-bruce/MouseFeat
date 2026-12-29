@@ -167,6 +167,77 @@ namespace MouseFeat
                 bool rejected=false;
                 try { Import.Load(project); } catch(InvalidDataException) { rejected=true; }
                 Checks.Require(rejected,"conflicting frame sources");
+                using(var trial=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
+                    Click(trial.Get<Button>("RuleTab"));
+                    Click(trial.Get<Button>("BasicRules"));
+                    Checks.Require(!trial.Get<Button>("TestBoost").IsEnabled && !trial.Get<Button>("TestPortal").IsEnabled,"basic profile");
+                    Click(trial.Get<Button>("FullRules"));
+                    trial.TestFrame();
+                    Checks.Require(trial.Get<Slider>("BoostSlider").Value==35 && trial.Get<ComboBox>("PortalCount").SelectedIndex==1,"full preset defaults");
+                    if(render)Capture(trial,"chase-rules");
+                    Click(trial.Get<Button>("TestPortal"));
+                    trial.TestFrame();
+                    var canvas=(WriteableBitmap)trial.Get<Image>("Preview").Source;
+                    using(var preview=new NativePreview(pets[0],0)) {
+                        for(int i=0;i<=38;i++)
+                            preview.Draw(canvas,new NativePreview.Frame{Action=10,Size=100,Time=i/60.0,Delta=1.0/60,
+                                Distance=12,Response=70,Sleep=12,Outline=1,PortalClicks=4,BoostPercent=35});
+                        if(render)Capture(trial,"portal-preview");
+                    }
+                    Click(trial.Get<Button>("BasicRules"));
+                    Checks.Require(trial.Get<TextBlock>("Tip").Text.Contains("变向"),"disabled demo returns to normal pursuit");
+                    Click(trial.Get<Button>("FullRules"));
+                    trial.Get<Slider>("BoostSlider").Value=45;
+                    trial.Get<ComboBox>("PortalCount").SelectedIndex=2;
+                    Click(trial.Get<Button>("RigTab"));
+                    Click((Button)trial.Rig.Root.FindName("Example"));
+                    ((ComboBox)trial.Rig.Root.FindName("Motion")).SelectedIndex=9;
+                    trial.TestFrame();
+                    Checks.Require(trial.Get<Border>("RigPanel").IsVisible || trial.Get<Border>("RigPanel").Visibility==Visibility.Visible,"3D page");
+                    Click(trial.Get<Button>("FrameLock"));
+                    int[] before=new int[canvas.PixelWidth*canvas.PixelHeight];
+                    int[] after=new int[before.Length];
+                    canvas.CopyPixels(before,canvas.PixelWidth*4,0);
+                    ((Slider)trial.Rig.Root.FindName("Rig_head")).Value=17;
+                    canvas.CopyPixels(after,canvas.PixelWidth*4,0);
+                    Checks.Require(!before.SequenceEqual(after),"joint changes affect the frozen 3D pose");
+                    trial.TestFrame();canvas.CopyPixels(before,canvas.PixelWidth*4,0);
+                    Checks.Require(before.SequenceEqual(after),"freeze selected key");
+                    if(render)Capture(trial,"rig-editor");
+                    Click(trial.Get<Button>("FrameLock"));
+                    trial.Apply();
+                    var chosen=Packs.LoadOptions();
+                    Checks.Require(chosen.Cat3D && chosen.CatRig.Contains("boost") && chosen.ChasePlay &&
+                        chosen.BoostPercent==45 && chosen.PortalClicks==5,"persist rig and conditions");
+                    Click((Button)trial.Get<WrapPanel>("Cards").Children[4]);
+                    Click(trial.Get<Button>("SkinTab"));
+                    trial.Get<TextBox>("SceneName").Text="测试五击";
+                    Click(trial.Get<Button>("SaveScene"));
+                    var saved=LocalScenes.All().Single();
+                    Checks.Require(saved.CatRig==chosen.CatRig && saved.PortalClicks==5 && saved.BoostPercent==45,"scene rig and rules");
+                    trial.RemovePersonal();
+                    trial.Open(Path.Combine(kit,"examples/ink-cat.rig.json"));
+                    trial.TestFrame();
+                    Checks.Require(trial.Rig!=null,"open standalone rig file");
+                    trial.Open(Path.Combine(kit,"蓝羽.zip"));
+                    Click(trial.Get<Button>("RuleTab"));
+                    trial.TestFrame();
+                    Click(trial.Get<Button>("TestBoost"));
+                    trial.TestFrame();
+                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("8 / 11"),"preview authored clips");
+                    trial.Open(Path.GetFullPath("examples/cat-chase.zip"));
+                    Click(trial.Get<Button>("RuleTab"));
+                    trial.TestFrame();
+                    Checks.Require(trial.Get<TextBlock>("RuleCoverage").Text.Contains("11 / 11"),"creator chase expansion, complete pack");
+                    Click(trial.Get<Button>("TestPortal"));
+                    trial.TestFrame();
+                    Click(trial.Get<Button>("Reset"));
+                    Checks.Require(trial.Get<Slider>("BoostSlider").Value==35 && !trial.Get<CheckBox>("ChasePlay").IsChecked.Value,"reset only chase configuration");
+                    Checks.Require(trial.Get<TextBlock>("RulePreset").Text=="互动未开启","prompt for chase activation");
+                    if(render)Capture(trial,"chase-pack");
+                }
+                Packs.SaveOptions(new Options());
+                Console.WriteLine("PASS 3D workshop, rules, .rig.json, local scene and frame pack preview");
                 string active=null;
                 using(var studio=new Studio(pets,new Pet[0],new Options(),(p,o)=>active=p.Name,()=>{}))
                 {

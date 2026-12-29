@@ -104,6 +104,72 @@ pub struct Edge {
     pub x: i32,
     pub y: i32,
 }
+
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ChaseEvent {
+    #[default]
+    None,
+    Boost,
+    Portal,
+}
+
+/// Shared by the workshop canvas and desktop. Only completed, undragged
+/// left clicks on a verified blank surface are passed to this counter.
+#[derive(Default)]
+pub struct ChaseClicks {
+    // Keep the original point, but advance its timestamp. A stream of clicks
+    // that slowly drifts across the screen must not become one large combo.
+    anchor: Option<Edge>,
+    rules: (bool, u8),
+    count: u8,
+}
+
+impl ChaseClicks {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    fn claimed(&self) -> bool {
+        (self.rules.0 && self.count >= 2) || (self.rules.1 > 0 && self.count >= 3)
+    }
+    fn done(&self) -> bool {
+        self.claimed() && (self.rules.1 == 0 || self.count >= self.rules.1)
+    }
+    pub fn click(&mut self, time: u32, x: i32, y: i32, rules: (bool, u8)) -> ChaseEvent {
+        let (boost, threshold) = rules;
+        let portal = (3..=6).contains(&threshold);
+        if !boost && !portal {
+            self.clear();
+            return ChaseEvent::None;
+        }
+        let rules = (boost, if portal { threshold } else { 0 });
+        if self.rules != rules
+            || self
+                .anchor
+                .is_none_or(|e| time.wrapping_sub(e.time) >= 300 || far(e, x, y))
+        {
+            self.count = 0;
+            self.rules = rules;
+            self.anchor = Some(Edge {
+                x,
+                y,
+                time,
+                flags: UP,
+            });
+        }
+        if let Some(anchor) = &mut self.anchor {
+            anchor.time = time;
+        }
+        self.count = self.count.saturating_add(1);
+        if boost && self.count == 2 {
+            ChaseEvent::Boost
+        } else if portal && self.count == threshold {
+            ChaseEvent::Portal
+        } else {
+            ChaseEvent::None
+        }
+    }
+}
+
 #[derive(Default)]
 struct Buttons {
     press: Option<Edge>,
@@ -111,26 +177,32 @@ struct Buttons {
     count: u8,
     moved: bool,
     held: bool,
+    chase: ChaseClicks,
 }
 fn far(edge: Edge, x: i32, y: i32) -> bool {
     edge.x.abs_diff(x) > 6 || edge.y.abs_diff(y) > 6
 }
 impl Buttons {
+    fn cancel_series(&mut self) {
+        self.count = 0;
+        self.last = None;
+        self.chase.clear();
+    }
     fn tick(&mut self, t: u32, x: i32, y: i32, c: &Config) -> Action {
         if let Some(e) = self.press {
             self.moved |= far(e, x, y);
             if !self.moved && !self.held && t.wrapping_sub(e.time) >= 500 {
                 self.held = true;
-                self.count = 0;
-                self.last = None;
+                self.cancel_series();
                 return c.hold;
             }
         } else if self
             .last
             .is_some_and(|e| t.wrapping_sub(e.time) >= 300 || far(e, x, y))
         {
-            self.last = None;
-            return match std::mem::take(&mut self.count) {
+            let count = self.count;
+            self.cancel_series();
+            return match count {
                 1 => c.single,
                 2 => c.double,
                 _ => Action::None,
@@ -138,7 +210,16 @@ impl Buttons {
         }
         Action::None
     }
-    fn edge(&mut self, e: Edge, c: &Config) -> Action {
+    fn edge(
+        &mut self,
+        e: Edge,
+        c: &Config,
+        rules: Option<(bool, u8)>,
+        blank: &mut impl FnMut(Edge) -> bool,
+    ) -> (Action, ChaseEvent) {
+        if e.flags & (RIGHT | MIDDLE) != 0 && self.chase.count > 0 {
+            self.cancel_series();
+        }
         if e.flags & LEFT != 0 {
             self.press = Some(e);
             self.moved = false;
@@ -147,20 +228,41 @@ impl Buttons {
         if e.flags & UP != 0 {
             if let Some(down) = self.press.take() {
                 if self.moved || self.held || far(down, e.x, e.y) {
-                    self.count = 0;
-                    self.last = None;
-                    return Action::None;
+                    self.cancel_series();
+                    return (Action::None, ChaseEvent::None);
+                }
+                // Once a chase gesture has won, absorb its trailing clicks
+                // until the normal timeout. In particular a teleport may
+                // already have ended the chase before the next release.
+                if self.chase.claimed() && (self.chase.done() || rules.is_none()) {
+                    self.last = Some(e);
+                    return (Action::None, ChaseEvent::None);
+                }
+                if let Some(rules) = rules.filter(|_| self.count == 0 || self.chase.count > 0) {
+                    if blank(e) {
+                        let event = self.chase.click(e.time, e.x, e.y, rules);
+                        if self.chase.claimed() {
+                            self.count = 0;
+                            self.last = self.chase.anchor;
+                            return (Action::None, event);
+                        }
+                    } else {
+                        self.chase.clear();
+                    }
+                } else {
+                    self.chase.clear();
                 }
                 self.count += 1;
                 self.last = Some(e);
                 if self.count == 3 {
-                    self.count = 0;
-                    self.last = None;
-                    return c.triple;
+                    self.cancel_series();
+                    return (c.triple, ChaseEvent::None);
                 }
             }
         }
-        if e.flags & LEFT != 0 {
+        let action = if e.flags & LEFT != 0
+            && (self.chase.count == 0 || (rules.is_none() && !self.chase.claimed()))
+        {
             c.press
         } else if e.flags & MIDDLE != 0 {
             c.middle
@@ -168,7 +270,8 @@ impl Buttons {
             c.right
         } else {
             Action::None
-        }
+        };
+        (action, ChaseEvent::None)
     }
 }
 
@@ -182,6 +285,7 @@ pub struct Controls {
     buttons: Buttons,
     pub pointer: String,
     pub action: Action,
+    pub chase_event: ChaseEvent,
     pub sign: f64,
 }
 impl Controls {
@@ -197,6 +301,7 @@ impl Controls {
     pub fn clear_events(&mut self) {
         self.buttons = Buttons::default();
         self.action = Action::None;
+        self.chase_event = ChaseEvent::None;
         self.sign = 1.;
     }
     pub fn switch(&mut self, new: Mode) {
@@ -236,19 +341,42 @@ impl Controls {
             }
         }
     }
-    pub fn update(&mut self, edges: &[Edge], now: u32, x: i32, y: i32, wheel: i32) {
+    #[cfg(test)]
+    fn update(&mut self, edges: &[Edge], now: u32, x: i32, y: i32, wheel: i32) {
+        self.update_with_chase(edges, now, x, y, wheel, None, |_| false);
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_chase(
+        &mut self,
+        edges: &[Edge],
+        now: u32,
+        x: i32,
+        y: i32,
+        wheel: i32,
+        rules: Option<(bool, u8)>,
+        mut blank: impl FnMut(Edge) -> bool,
+    ) {
         if self.mode == Mode::Off {
             return;
         }
+        let rules = rules.filter(|&(boost, n)| boost || (3..=6).contains(&n));
         for &e in edges {
             let act = self.buttons.tick(e.time, e.x, e.y, &self.config);
             self.fire(act, 1.);
-            let act = self.buttons.edge(e, &self.config);
+            let enabled = if self.parked { None } else { rules };
+            let (act, event) = self.buttons.edge(e, &self.config, enabled, &mut blank);
             self.fire(act, 1.);
+            if event != ChaseEvent::None {
+                self.chase_event = event;
+                self.action = Action::None;
+            }
         }
         let a = self.buttons.tick(now, x, y, &self.config);
         self.fire(a, 1.);
         if wheel != 0 {
+            if self.buttons.chase.count > 0 {
+                self.buttons.cancel_series();
+            }
             self.fire(
                 if wheel > 0 {
                     self.config.wheel_up
@@ -264,6 +392,147 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn tap(c: &mut Controls, t: u32, blank: bool, rules: Option<(bool, u8)>) -> ChaseEvent {
+        let down = Edge {
+            flags: LEFT,
+            x: 200,
+            y: -30,
+            time: t,
+        };
+        let up = Edge {
+            flags: UP,
+            time: t.wrapping_add(18),
+            ..down
+        };
+        c.update_with_chase(&[down, up], up.time, up.x, up.y, 0, rules, |_| blank);
+        std::mem::take(&mut c.chase_event)
+    }
+
+    #[test]
+    fn blank_series_boosts_once_and_teleports_once_without_parking() {
+        for mode in [Mode::Pet, Mode::Laser, Mode::Fish] {
+            for threshold in 3u8..=6 {
+                let mut c = Controls::default();
+                c.switch(mode);
+                for n in 1..=10 {
+                    let event = tap(&mut c, n as u32 * 115, true, Some((true, threshold)));
+                    let expected = if n == 2 {
+                        ChaseEvent::Boost
+                    } else if n == threshold {
+                        ChaseEvent::Portal
+                    } else {
+                        ChaseEvent::None
+                    };
+                    assert_eq!(event, expected);
+                    assert!(!c.parked);
+                    if n >= 2 {
+                        assert_eq!(c.action, Action::None);
+                    }
+                }
+                // The last clicks can arrive when the portal has closed.
+                for t in [1240, 1340, 1440] {
+                    assert_eq!(tap(&mut c, t, true, None), ChaseEvent::None);
+                }
+                assert!(!c.parked);
+                c.update(&[], 1800, 200, -30, 0);
+                assert_eq!(c.action, Action::None);
+                for t in [1900, 2010, 2120] {
+                    tap(&mut c, t, true, None);
+                }
+                assert!(c.parked);
+            }
+        }
+    }
+
+    #[test]
+    fn optional_chase_rules_preserve_single_and_nonblank_bindings() {
+        let mut c = Controls::default();
+        c.config.single = Action::Walk;
+        c.switch(Mode::Pet);
+        tap(&mut c, 100, true, Some((true, 4)));
+        c.update(&[], 420, 200, -30, 0);
+        assert_eq!(c.action, Action::Walk);
+        for t in [500, 600] {
+            tap(&mut c, t, false, Some((true, 4)));
+        }
+        c.update(&[], 940, 200, -30, 0);
+        assert_eq!(c.action, Action::Jump);
+        let portal = Some((false, 4));
+        for t in [1000, 1100] {
+            assert_eq!(tap(&mut c, t, true, portal), ChaseEvent::None);
+        }
+        c.update(&[], 1450, 200, -30, 0);
+        assert_eq!(c.action, Action::Jump);
+        for t in [1600, 1700, 1800] {
+            assert_eq!(tap(&mut c, t, true, portal), ChaseEvent::None);
+        }
+        assert_eq!(tap(&mut c, 1900, true, portal), ChaseEvent::Portal);
+        assert!(!c.parked);
+        let boost = Some((true, 0));
+        tap(&mut c, 2400, true, boost);
+        assert_eq!(tap(&mut c, 2500, true, boost), ChaseEvent::Boost);
+        for t in [2600, 2700, 2800] {
+            assert_eq!(tap(&mut c, t, true, boost), ChaseEvent::None);
+        }
+        assert!(!c.parked);
+    }
+
+    #[test]
+    fn skip_sampling_outside_chase_and_cancel_on_drag_hold_or_mode_change() {
+        let rules = Some((true, 4));
+        let mut c = Controls::default();
+        let down = Edge {
+            flags: LEFT,
+            x: 200,
+            y: -30,
+            time: 40,
+        };
+        let up = Edge {
+            flags: UP,
+            time: 70,
+            ..down
+        };
+        for (mode, parked, enabled) in [
+            (Mode::Off, false, rules),
+            (Mode::Pet, true, rules),
+            (Mode::Pet, false, None),
+            (Mode::Laser, false, Some((false, 0))),
+        ] {
+            c.switch(mode);
+            c.parked = parked;
+            c.update_with_chase(&[down, up], 70, 200, -30, 0, enabled, |_| panic!("sampled"));
+        }
+        c.switch(Mode::Laser);
+        let drag = Edge { x: 208, ..up };
+        c.update_with_chase(&[down, drag], 70, 208, -30, 0, rules, |_| panic!("drag"));
+        assert_eq!(tap(&mut c, 145, true, rules), ChaseEvent::None);
+        c.clear_events();
+        assert_eq!(tap(&mut c, 215, true, rules), ChaseEvent::None);
+        c.switch(Mode::Pet);
+        assert_eq!(tap(&mut c, 320, true, rules), ChaseEvent::None);
+        let down = Edge { time: 430, ..down };
+        let up = Edge { time: 950, ..up };
+        c.update_with_chase(&[down, up], 950, 200, -30, 0, rules, |_| panic!("hold"));
+        assert_eq!(c.action, Action::Sleep);
+        assert_eq!(tap(&mut c, 1020, true, rules), ChaseEvent::None);
+    }
+
+    #[test]
+    fn chase_clock_wrap_anchor_tolerance_and_expiry() {
+        let mut clicks = ChaseClicks::default();
+        let rules = (true, 4);
+        assert_eq!(
+            clicks.click(u32::MAX - 100, -1280, 32, rules),
+            ChaseEvent::None
+        );
+        assert_eq!(clicks.click(10, -1275, 32, rules), ChaseEvent::Boost);
+        assert_eq!(clicks.click(80, -1270, 32, rules), ChaseEvent::None);
+        assert_eq!(clicks.click(140, -1270, 32, rules), ChaseEvent::Boost);
+        assert_eq!(clicks.click(440, -1270, 32, rules), ChaseEvent::None);
+        clicks.clear();
+        assert_eq!(clicks.click(480, -1270, 32, rules), ChaseEvent::None);
+    }
+
     fn mouse(c: &mut Controls, flags: u32, time: u32) {
         c.update(
             &[Edge {

@@ -4,6 +4,7 @@ using System.Drawing.Imaging;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 
@@ -17,11 +18,13 @@ namespace MouseFeat
             try
             {
                 PackChecks.Run();
+                ChasePackChecks();
                 Console.WriteLine("PASS packs, PNG, ZIP and preferences");
                 SleepChecks.Run(args.Contains("--soak"));
                 MotionChecks();
                 TimelineChecks.Run();
                 PassChecks.Run();
+                RigChecks.Run();
                 StudioChecks.Run(args.Contains("--demo"));
                 Bench();
                 if(args.Contains("--demo")) Contact();
@@ -37,6 +40,57 @@ namespace MouseFeat
                 return 0;
             }
             catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        }
+        static void ChasePackChecks()
+        {
+            var dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"MouseFeat-clips-"+Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                const string json="{\"version\":1,\"name\":\"追逐\",\"cell\":32,\"actions\":{\"boost\":{\"fps\":24},\"portal\":{\"fps\":20}}}";
+                string manifest=Path.Combine(dir,"pet.json");
+                File.WriteAllText(manifest,json);
+                string idle=Path.Combine(dir,"idle.png");
+                using(var cell=new Bitmap(32,32)) {
+                    cell.SetPixel(16,16,Color.Orange);
+                    cell.Save(idle,ImageFormat.Png);
+                }
+                File.Copy(idle,Path.Combine(dir,"chase.png"));
+                using(var clips=new Clips(Convert.FromBase64String(Import.Load(dir).Animation))) {
+                    Require(clips.Actions.SequenceEqual(new[]{"idle","chase"}) && clips.Describe("boost")=="沿用 chase",
+                        "optional chase with no other sheets");
+                }
+                foreach(string key in Clips.States.Skip(1)) File.Copy(idle,Path.Combine(dir,key+".png"));
+                File.Copy(idle,Path.Combine(dir,"portal.png"));
+                string boost=Directory.CreateDirectory(Path.Combine(dir,"boost")).FullName;
+                File.Copy(idle,Path.Combine(boost,"01.png"));
+                File.Copy(idle,Path.Combine(boost,"02.png"));
+                var pet=Import.Load(dir);
+                pet.Name="追逐二号";
+                byte[] renamed=Import.RenamedZip(pet);
+                // A normal ZIP tool may also include the parent folder entry.
+                using(var stream=new MemoryStream()) {
+                    using(var src=new ZipArchive(new MemoryStream(renamed),ZipArchiveMode.Read))
+                    using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true)) {
+                        zip.CreateEntry("pet/");
+                        foreach(var item in src.Entries)
+                            using(var input=item.Open())
+                            using(var output=zip.CreateEntry("pet/"+item.Name).Open()) input.CopyTo(output);
+                    }
+                    using(var clips=new Clips(stream.ToArray())) {
+                        Require(clips.Name==pet.Name && clips.Actions.Length==11 && clips.Actions.SequenceEqual(Clips.AllStates),
+                            "full chase pack rename and re-import");
+                        Require(clips.Rate(9)==24 && clips.Frames(9)==2 && clips.Rate(10)==20,"extra clip timing");
+                    }
+                }
+                foreach(string bad in new[]{json.Replace("24","61"),json.Replace("boost","unknown")}) {
+                    File.WriteAllText(manifest,bad);
+                    bool rejected=false;
+                    try { Import.Load(dir); } catch(InvalidDataException) { rejected=true; }
+                    Require(rejected,"invalid extra action or rate");
+                }
+            }
+            finally { Directory.Delete(dir,true); }
+            Console.WriteLine("PASS optional chase clips, 11-sheet round trip and validation");
         }
         static double Pct(List<double> values,double quantile)
         {

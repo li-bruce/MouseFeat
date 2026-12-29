@@ -25,6 +25,9 @@ namespace MouseFeat
         public int SceneResponse = -1, SceneDistance = -1;
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
         public bool Outline = true, Gestures = true, Economy = true, Cat3D = false;
+        public bool ChasePlay = false;
+        public int BoostPercent = 35, PortalClicks = 4;
+        public string CatRig = "";
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }
@@ -150,7 +153,7 @@ namespace MouseFeat
             try
             {
                 if (!File.Exists(OptionsPath)) return new Options();
-                var map = ObjectMap(ReadText(OptionsPath, 4096), typeof(Options));
+                var map = ObjectMap(ReadText(OptionsPath, 128*1024), typeof(Options));
                 var value = new Options();
                 if (map.ContainsKey("Selected")) value.Selected = Field<string>(map, "Selected");
                 if (map.ContainsKey("Scene")) {
@@ -169,6 +172,8 @@ namespace MouseFeat
                 if (map.ContainsKey("Gestures")) value.Gestures = Field<bool>(map, "Gestures");
                 if (map.ContainsKey("Economy")) value.Economy = Field<bool>(map, "Economy");
                 if (map.ContainsKey("Cat3D")) value.Cat3D = Field<bool>(map, "Cat3D");
+                if (map.ContainsKey("ChasePlay")) value.ChasePlay = Field<bool>(map, "ChasePlay");
+                ReadChase(value,map);
                 Validate(value);
                 return value;
             }
@@ -192,8 +197,18 @@ namespace MouseFeat
                 throw new InvalidDataException("桌宠设置超出了可选范围，请检查距离和速度。");
         }
 
+        internal static void ReadChase(Options value, IDictionary<string,object> map)
+        {
+            if(map.ContainsKey("CatRig"))value.CatRig=Field<string>(map,"CatRig");
+            if(map.ContainsKey("BoostPercent"))value.BoostPercent=Field<int>(map,"BoostPercent");
+            if(map.ContainsKey("PortalClicks"))value.PortalClicks=Field<int>(map,"PortalClicks");
+        }
         internal static void ValidateSceneSettings(Options value)
         {
+            RigEditor.Validate(value.CatRig);
+            if (value.BoostPercent<0 || value.BoostPercent>70 ||
+                (value.PortalClicks!=0 && (value.PortalClicks<3 || value.PortalClicks>6)))
+                throw new InvalidDataException("提速幅度为 0–70%，传送需 3–6 次点击。填 0 关闭对应指令。");
             if (value.SceneName != "") ValidateName(value.SceneName);
             if (value.Scene != "" && value.Scene != "laser" && value.Scene != "fish")
                 throw new InvalidDataException("未知追逐场景。");

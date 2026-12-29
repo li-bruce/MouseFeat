@@ -14,7 +14,11 @@ namespace MouseFeat
     // One sheet per action, no code or filesystem references. Never extract an imported archive.
     internal sealed class Clips : IDisposable
     {
+        // The timeline keeps eight fixed buttons. Chase scenes can supply three
+        // extra sheets without shifting any of the original action indices.
         public static readonly string[] States = { "idle","walk","run","click","drag","roll","dizzy","sleep" };
+        public static readonly string[] ChaseStates = { "chase","boost","portal" };
+        public static readonly string[] AllStates = States.Concat(ChaseStates).ToArray();
         internal static readonly int[] Rates = { 8,16,20,20,12,24,10,6 };
         internal static readonly int[] Counts = { 8,12,8,6,6,12,10,8 };
         internal static readonly string[] Titles = { "待机","移动","冲刺","点击","拖动","滚轮","摇晃","睡觉" };
@@ -28,16 +32,19 @@ namespace MouseFeat
         double ax,ay, start, lastTime;
         string current;
         public string Name { get; private set; }
-        public int Rate(int i) { return map[Resolve(States[i])].Rate; }
-        public int Frames(int i) { return map[Resolve(States[i])].Count; }
+        public int Rate(int i) { return map[Resolve(AllStates[i])].Rate; }
+        public int Frames(int i) { return map[Resolve(AllStates[i])].Count; }
         public int FrameIndex { get; private set; }
         public string Playing { get {return current;} }
         public int CurrentRate { get {return map[current].Rate;} }
-        public string[] Actions { get { return States.Where(map.ContainsKey).ToArray(); } }
+        public string[] Actions { get { return AllStates.Where(map.ContainsKey).ToArray(); } }
         public string Describe(string name)
         {
             Track t;
-            return map.TryGetValue(name,out t) ? t.Count+" 帧   ·   "+t.Rate+" fps" : "沿用 "+Resolve(name);
+            if(map.TryGetValue(name,out t)) return t.Count+" 帧   ·   "+t.Rate+" fps";
+            if(name=="portal") return "沿用当前动作";
+            if(name=="chase" || name=="boost" && !map.ContainsKey("chase")) return "沿用常规步态";
+            return "沿用 "+Resolve(name);
         }
         static InvalidDataException Bad(string text) { return new InvalidDataException(text); }
         static IDictionary<string,object> Fields(object value, params string[] allowed)
@@ -92,7 +99,8 @@ namespace MouseFeat
             if(data.Length > 12*1024*1024) throw Bad("ZIP 包上限为 12 MiB。");
             using(var zip=new ZipArchive(new MemoryStream(data,false),ZipArchiveMode.Read))
             {
-                if(zip.Entries.Count>12) throw Bad("ZIP 内只需放入 pet.json 和各动作 PNG。");
+                // Manifest, up to eleven sheets and an optional directory entry.
+                if(zip.Entries.Count>AllStates.Length+2) throw Bad("ZIP 内只需放入 pet.json 和各动作 PNG。");
                 var files=new Dictionary<string,ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
                 var manifest=zip.Entries.FirstOrDefault(e=>e.Name=="pet.json");
                 if(manifest==null) throw Bad("缺少 pet.json，请从制作模板开始。");
@@ -102,7 +110,7 @@ namespace MouseFeat
                 {
                     if(e.FullName==root && e.Name=="") continue;
                     if(e.FullName!=root+e.Name || files.ContainsKey(e.Name) ||
-                        (e.Name!="pet.json" && !States.Any(k=>e.Name==k+".png")))
+                        (e.Name!="pet.json" && !AllStates.Any(k=>e.Name==k+".png")))
                         throw Bad("请仅压缩 pet.json 和同一目录下的动作帧条。无法识别 " + e.Name);
                     files.Add(e.Name,e);
                 }
@@ -125,9 +133,9 @@ namespace MouseFeat
                     ax=Coord(a[0]); ay=Coord(a[1]);
                 }
                 int fps=Integer(m,"fps",1,60,12);
-                var acts=m.ContainsKey("actions") ? Fields(m["actions"],States) : new Dictionary<string,object>();
+                var acts=m.ContainsKey("actions") ? Fields(m["actions"],AllStates) : new Dictionary<string,object>();
                 long total=0;
-                foreach(string state in States)
+                foreach(string state in AllStates)
                 {
                     var def=acts.ContainsKey(state)?Fields(acts[state],"fps"):new Dictionary<string,object>();
                     int rate=Integer(def,"fps",1,60,fps);
@@ -184,6 +192,8 @@ namespace MouseFeat
         string Resolve(string key)
         {
             if(map.ContainsKey(key)) return key;
+            if(key=="boost" && map.ContainsKey("chase")) return "chase";
+            if(key=="boost" || key=="chase") return Resolve("run");
             if((key=="run" || key=="drag") && map.ContainsKey("walk")) return "walk";
             return "idle";
         }
@@ -220,7 +230,8 @@ namespace MouseFeat
             lastEvent=p.Event;
             var clip=map[current];
             double elapsed=p.Override==null ? p.Time-start : p.Time;
-            int index=FrameIndex=(int)(Math.Max(0,elapsed)*clip.Rate+1e-7)%clip.Count;
+            int frame=(int)(Math.Max(0,elapsed)*clip.Rate+1e-7);
+            int index=FrameIndex=current=="portal"?Math.Min(frame,clip.Count-1):frame%clip.Count;
             double dx=Math.Cos(p.Face);
             if(Math.Abs(dx)>.14) lastSign=Math.Sign(dx);
             if(facing!=0 && facing!=lastSign) g.ScaleTransform(-1,1);

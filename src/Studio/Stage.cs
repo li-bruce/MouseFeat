@@ -25,15 +25,19 @@ namespace MouseFeat
         Motion motion=new Motion();
         CursorGuard guard=new CursorGuard();
         double last, begin, animateUntil;
-        int clicked, wheel, action;
+        int clicked, wheel, action, releases;
+        System.Windows.Point? pressPoint;
+        int pressTime;
         bool live, redraw=true, lastOutline, lastCat3D;
         public bool Cat3DAllowed { get; set; }
+        double rigPhase;
+        public double RigPhase { get { return rigPhase; } set { if(value!=rigPhase) {rigPhase=value;redraw=true;} } }
         int lastSize;
         public bool Frozen { get; private set; }
         int frameNumber;
         public string Counter
         {
-            get { return art==null || art.Player==null ? "" : (frameNumber+1)+" / "+art.Player.Frames(action); }
+            get { return art==null || art.Player==null ? "" : action>=8?"追赶预览":(frameNumber+1)+" / "+art.Player.Frames(action); }
         }
         Artwork art;
         Pet pet;
@@ -43,8 +47,16 @@ namespace MouseFeat
         {
             host=image; host.Source=target;
             host.MouseMove+=(s,e)=>live=true;
-            host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;live=false; motion=new Motion();guard=new CursorGuard();};
-            host.MouseDown+=(s,e)=>{live=true; clicked++;};
+            host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;live=false; pressPoint=null; releases=0; motion=new Motion();guard=new CursorGuard();};
+            host.MouseDown+=(s,e)=>{
+                live=true; clicked++;
+                if(e.ChangedButton==MouseButton.Left) {pressPoint=e.GetPosition(host);pressTime=e.Timestamp;}
+            };
+            host.MouseLeftButtonUp+=(s,e)=>{
+                if(pressPoint.HasValue && unchecked((uint)(e.Timestamp-pressTime))<500 &&
+                   (e.GetPosition(host)-pressPoint.Value).Length<=6) releases++;
+                pressPoint=null;
+            };
             host.MouseWheel+=(s,e)=>{live=true; wheel=Math.Sign(e.Delta);};
         }
         static bool Vector(Pet value) { return String.IsNullOrEmpty(value.Image) && String.IsNullOrEmpty(value.Animation); }
@@ -59,16 +71,22 @@ namespace MouseFeat
                 g=Graphics.FromImage(frame);
             }
             demo=mode; pet=value; art=fresh;
-            redraw=true; live=false; clicked=wheel=0;
+            redraw=true; live=false; clicked=wheel=releases=0; pressPoint=null;
             motion=new Motion(); guard=new CursorGuard();
         }
+        public int Playing {get{return action;}}
         public void Play(int index)
         {
+            if(art!=null) {
+                if(index>=8 && nativeView==null) nativeView=new NativePreview(pet,0);
+                if(index<8 && nativeView!=null){nativeView.Dispose();nativeView=null;}
+            }
             begin=clock.Elapsed.TotalSeconds;
-            action=index; live=false; Frozen=false;frameNumber=0; redraw=true;
+            action=index; live=false; releases=0;pressPoint=null; Frozen=false;frameNumber=0; redraw=true;
         }
         public void Seek(int step)
         {
+            if(action>=8)Play(0);
             redraw=true;
             live=false;
             if(step==0 && Frozen)
@@ -85,14 +103,15 @@ namespace MouseFeat
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
             bool cat3D=Cat3DAllowed && opt.Cat3D;
             if(!force && !redraw && opt.Size==lastSize && opt.Outline==lastOutline && cat3D==lastCat3D &&
-                (Frozen || elapsed<(moving ? .004 : .030))) return;
+                  (Frozen || RigPhase>0 || elapsed<(moving ? .004 : .030))) return;
             redraw=false; lastSize=opt.Size; lastOutline=opt.Outline; lastCat3D=cat3D;
             last=now;
             double time=now-begin;
             if(nativeView!=null){
+                nativeView.Rig(cat3D?opt.CatRig:"");
                 var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
                 var state=new NativePreview.Frame {
-                    Time=time,Delta=elapsed,Action=action,Live=live?1:0,
+                    Time=time,Delta=elapsed,RigPhase=RigPhase,Action=action,Live=live?1:0,
                     X=(int)Math.Round(cursor.X*target.PixelWidth/Math.Max(1,host.ActualWidth)),
                     Y=(int)Math.Round(cursor.Y*target.PixelHeight/Math.Max(1,host.ActualHeight)),
                     Size=opt.Size,Sleep=opt.Sleep,
@@ -100,9 +119,10 @@ namespace MouseFeat
                     Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:0,
                     Outline=opt.Outline?1:0,Gestures=opt.Gestures?1:0,
                     Clicks=clicked,Wheel=wheel,Cat3D=cat3D?1:0,
+                    BoostPercent=opt.BoostPercent,PortalClicks=opt.PortalClicks,Releases=releases,
                     Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
                 };
-                clicked=wheel=0;
+                clicked=wheel=releases=0;
                 host.Opacity=nativeView.Draw(target,state);
                 return;
             }

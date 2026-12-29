@@ -44,6 +44,7 @@ fn turn(a: f64, b: f64, rate: f64, dt: f64) -> f64 {
 // state. "active" adds anticipation and landing, never a position shortcut.
 #[derive(Default)]
 struct Pursuit {
+    boost: f64,
     active: bool,
     vx: f64,
     vy: f64,
@@ -85,9 +86,9 @@ impl Pursuit {
     ) {
         let scale = p.scale as f64;
         let response = response.clamp(0., 1.);
-        let cruise = (226. + 158. * response) * scale;
-        let thrust = (760. + 580. * response) * scale;
-        let braking = (960. + 680. * response) * scale;
+        let cruise = (226. + 158. * response) * scale * (1. + self.boost);
+        let thrust = (760. + 580. * response) * scale * (1. + self.boost);
+        let braking = (960. + 680. * response) * scale * (1. + self.boost * 1.6);
         let approach = 5.6 + 1.6 * response;
         let steps = (dt * 240.).ceil() as u32;
         let h = dt / steps as f64;
@@ -188,6 +189,9 @@ pub struct Motion {
 }
 
 impl Motion {
+    pub fn set_boost(&mut self, extra: f64) {
+        self.pursuit.boost = extra.clamp(0., 0.70);
+    }
     pub fn wake(&mut self) {
         self.idle = 0.;
     }

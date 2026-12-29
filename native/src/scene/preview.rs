@@ -1,6 +1,7 @@
 //! Offline previews of the production renderer, using only synthetic pointer traces.
 use super::*;
 use crate::art::raster::{line, oval};
+use crate::control::ChaseClicks;
 use std::f64::consts::TAU;
 use tiny_skia::{Color, Pixmap, PixmapPaint};
 
@@ -10,6 +11,15 @@ const H: u32 = 400;
 const CHASE_FRAMES: i32 = 500;
 const PIN: i32 = 145;
 const RESUME: i32 = 215;
+// The pointer is stationary for both sequences of completed clicks.
+const TAPS: [&[i32]; 2] = [&[30, 37], &[190, 196, 202, 208]];
+
+#[derive(PartialEq, Eq)]
+enum View {
+    Standard,
+    Solid,
+    Portal,
+}
 
 fn background(mode: Mode) -> Pixmap {
     let mut out = Pixmap::new(W, H).unwrap();
@@ -74,20 +84,38 @@ fn background(mode: Mode) -> Pixmap {
     out
 }
 
-fn input(mode: Mode, frame: f64, period: f64) -> Input {
+fn input(mode: Mode, frame: f64, period: f64, portal: bool) -> Input {
     let (x, y) = if mode == Mode::Pet {
-        // A fast flick, then an upward turn while the cat is still running.
-        // Hold for braking, move away while pinned, and wait for the return.
-        // A final out-and-back tests a reversal without resetting momentum.
         // Only the pointer is scripted. Scene produces all of the cat's poses.
-        let (mut x, mut y) = (128., 226.);
-        for (start, end, tx, ty, bend) in [
-            (20., 32., 600., 239., 76.),
-            (46., 60., 504., 85., -9.),
-            (160., 185., 126., 182., 51.),
-            (312., 330., 608., 152., -99.),
-            (368., 389., 128., 226., 91.),
-        ] {
+        let (mut x, mut y, segments) = if portal {
+            // Sprint to the right, open the gate on the return, then follow
+            // the last two arcs normally with no further clicks.
+            (
+                118.,
+                224.,
+                [
+                    (19., 29., 620., 176., 79.),
+                    (89., 112., 591., 143., -34.),
+                    (178., 189., 96., 223., -79.),
+                    (281., 317., 506., 119., 99.4),
+                    (355., 382., 118., 224., 76.),
+                ],
+            )
+        } else {
+            // Redirect mid-run, hold for braking and pin, then reverse.
+            (
+                128.,
+                226.,
+                [
+                    (20., 32., 600., 239., 76.),
+                    (46., 60., 504., 85., -9.),
+                    (160., 185., 126., 182., 51.),
+                    (312., 330., 608., 152., -99.),
+                    (368., 389., 128., 226., 91.),
+                ],
+            )
+        };
+        for (start, end, tx, ty, bend) in segments {
             let u = ((frame - start) / (end - start)).clamp(0., 1.);
             let a = u * u * (3. - 2. * u);
             x += (tx - x) * a;
@@ -182,7 +210,44 @@ fn cue(out: &mut Pixmap, f: Input, p: &Pose, pinned: bool) {
     dst.fill_path(&cursor, &paint, FillRule::Winding, t, None);
 }
 
-fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
+// Mark only the synthetic clicks. Trails, gate and cat are drawn by Scene.
+fn tap_cue(out: &mut Pixmap, f: Input, frame: i32) {
+    for taps in TAPS {
+        let count = taps.partition_point(|&n| n <= frame);
+        if count == 0 {
+            continue;
+        }
+        let age = frame - taps[count - 1];
+        if age >= 43 {
+            continue;
+        }
+        let mut dst = out.as_mut();
+        let tr = Transform::from_translate(f.x as f32, f.y as f32);
+        let a = (255 * (43 - age).min(12) / 12) as u8;
+        let r = (taps.len() - 1) as f32 * 7.;
+        line(&mut dst, tr, [19, 78, 70, a], 23., [-r, 55., r, 55.]);
+        for n in 0..taps.len() {
+            let color = if n < count {
+                [255, 210, 99, a]
+            } else {
+                [98, 151, 140, a]
+            };
+            oval(&mut dst, tr, color, n as f32 * 14. - r, 55., 4.5, 4.5);
+        }
+        if age < 12 {
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(9, 126, 113, (230 - 18 * age) as u8);
+            let ring = PathBuilder::from_circle(0., 0., 9. + 2.3 * age as f32).unwrap();
+            let stroke = tiny_skia::Stroke {
+                width: 3.,
+                ..Default::default()
+            };
+            dst.stroke_path(&ring, &paint, &stroke, tr, None);
+        }
+    }
+}
+
+fn replay(dir: &Path, mode: Mode, frames: i32, view: View) {
     std::fs::create_dir_all(dir).unwrap();
     let mut scene = Scene {
         skin: Appearance::from_pet(CAT, "墨团").unwrap(),
@@ -197,8 +262,13 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
             alpha: 1.,
         },
     };
-    if model {
-        scene.skin = Appearance::Model(Box::default());
+    let portal = view == View::Portal;
+    if portal {
+        scene.opt.chase_play = true;
+        scene.opt.cat_rig = include_str!("../../../examples/ink-cat.rig.json").into();
+    }
+    if view != View::Standard {
+        scene.skin = Appearance::model(&scene.opt.cat_rig);
         scene.opt.cat_3d = true;
     }
     let mut ctl = Controls::default();
@@ -228,11 +298,29 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
     let mut first = Pose::default();
     let mut pinned_at = None;
     let mut before_turn = Pose::default();
+    let mut clicks = ChaseClicks::default();
+    let mut peak_boost = 0_f64;
     for i in -warmup..2 * frames {
-        let frame = i.rem_euclid(frames * 2) as f64 / 2.;
-        let f = input(mode, frame, frames as f64);
+        let tick = i.rem_euclid(frames * 2);
+        let frame = tick as f64 / 2.;
+        let f = input(mode, frame, frames as f64, portal);
         if chase {
-            ctl.parked = (PIN as f64..RESUME as f64).contains(&frame);
+            ctl.parked = !portal && (PIN as f64..RESUME as f64).contains(&frame);
+            if portal && tick % 2 == 0 {
+                for taps in TAPS {
+                    if let Some(index) = taps.iter().position(|&n| n == tick / 2) {
+                        let rules = scene.chase_rules().expect("tap outside a chase");
+                        let ms = (i + warmup) as u32 * 10;
+                        ctl.chase_event = clicks.click(ms, f.x, f.y, rules);
+                        let expected = match index + 1 {
+                            2 => ChaseEvent::Boost,
+                            4 => ChaseEvent::Portal,
+                            _ => ChaseEvent::None,
+                        };
+                        assert_eq!(ctl.chase_event, expected, "tap at frame {frame}");
+                    }
+                }
+            }
             scene.control(&mut ctl, true);
         }
         let p = scene.pose(f, dt);
@@ -255,8 +343,46 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
         }
         let mut out = bg.clone();
         overlay(&mut out, &body, x, y, alpha);
+        if portal {
+            tap_cue(&mut out, f, i / 2);
+        }
         if chase {
             cue(&mut out, f, &p, ctl.parked);
+        } else {
+            overlay(&mut out, &target, u, v, tip);
+        }
+        if portal {
+            let distance = (p.x - f.x as f64).hypot(p.y - f.y as f64);
+            match i / 2 {
+                0 => first = p,
+                38..=85 if p.boost > 0.75 => peak_boost = peak_boost.max(p.speed),
+                155 => {
+                    assert!(peak_boost > 340., "sprint speed {peak_boost}");
+                    assert_eq!((p.gate, p.boost), (0., 0.));
+                }
+                207 => {
+                    assert!(
+                        p.boost > 0.5 && distance > 180.,
+                        "insufficient lead {distance}"
+                    );
+                    before_turn = p;
+                }
+                220 => assert!(p.gate > 0. && p.portal > 0.96, "visible during transfer"),
+                255 => {
+                    assert_eq!((p.gate, p.boost, p.portal), (0., 0., 0.));
+                    assert!((60. ..108.).contains(&distance), "exit distance {distance}");
+                    assert!((before_turn.x - p.x).hypot(before_turn.y - p.y) > 85.);
+                }
+                350 => {
+                    assert_eq!((p.gate, p.boost), (0., 0.));
+                    assert!(p.x > 350. && distance < 105., "missed ordinary follow");
+                }
+                n if n == frames - 1 => {
+                    assert!(p.speed < 10. && (first.x - p.x).hypot(first.y - p.y) < 3.);
+                }
+                _ => (),
+            }
+        } else if chase {
             let distance = (p.x - f.x as f64).hypot(p.y - f.y as f64);
             if ctl.parked {
                 assert_eq!(*pinned_at.get_or_insert((p.x, p.y)), (p.x, p.y));
@@ -284,8 +410,6 @@ fn replay(dir: &Path, mode: Mode, frames: i32, model: bool) {
                 }
                 _ => (),
             }
-        } else {
-            overlay(&mut out, &target, u, v, tip);
         }
         let border = (0..H).any(|j| {
             [0, W - 1]
@@ -324,8 +448,11 @@ fn make_previews() {
         return;
     };
     let base = PathBuf::from(path);
-    replay(&base.join("chase"), Mode::Pet, CHASE_FRAMES, false);
-    replay(&base.join("chase-3d"), Mode::Pet, CHASE_FRAMES, true);
-    replay(&base.join("laser"), Mode::Laser, 280, false);
-    replay(&base.join("fish"), Mode::Fish, 120, false);
+    replay(&base.join("portal"), Mode::Pet, CHASE_FRAMES, View::Portal);
+    if std::env::var_os("MOUSEFEAT_PREVIEW_PORTAL_ONLY").is_none() {
+        replay(&base.join("chase"), Mode::Pet, CHASE_FRAMES, View::Standard);
+        replay(&base.join("chase-3d"), Mode::Pet, CHASE_FRAMES, View::Solid);
+        replay(&base.join("laser"), Mode::Laser, 280, View::Standard);
+        replay(&base.join("fish"), Mode::Fish, 120, View::Standard);
+    }
 }

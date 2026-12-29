@@ -13,6 +13,8 @@ namespace MouseFeat
             public string Scene, SceneName, ScenePointer;
             public int SceneResponse, SceneDistance, Size, Sleep;
             public bool Outline, Economy, Cat3D;
+            public int BoostPercent, PortalClicks;
+            public string CatRig;
         }
 
         private static string Folder { get { return Path.Combine(Packs.Root, "Scenes"); } }
@@ -41,7 +43,7 @@ namespace MouseFeat
             {
                 try
                 {
-                    var map = Packs.ObjectMap(Packs.ReadText(file, 4096), typeof(SceneRecord));
+                    var map = Packs.ObjectMap(Packs.ReadText(file, 128*1024), typeof(SceneRecord));
                     var opt = new Options {
                         Scene = Packs.Field<string>(map, "Scene"),
                         SceneName = Packs.Field<string>(map, "SceneName"),
@@ -54,7 +56,8 @@ namespace MouseFeat
                         Economy = Packs.Field<bool>(map, "Economy"),
                         Cat3D = map.ContainsKey("Cat3D") && Packs.Field<bool>(map, "Cat3D")
                     };
-                    if (opt.Scene != "laser") opt.Cat3D = false;
+                    Packs.ReadChase(opt,map);
+                    if (opt.Scene != "laser") {opt.Cat3D = false;opt.CatRig="";}
                     if (string.Equals(file, Validate(opt), StringComparison.OrdinalIgnoreCase))
                         scenes[opt.SceneName] = opt;
                 }
@@ -76,7 +79,9 @@ namespace MouseFeat
                 Scene = opt.Scene, SceneName = opt.SceneName, ScenePointer = opt.ScenePointer,
                 SceneResponse = opt.SceneResponse, SceneDistance = opt.SceneDistance,
                 Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy,
-                Cat3D = opt.Scene == "laser" && opt.Cat3D
+                Cat3D = opt.Scene == "laser" && opt.Cat3D,
+                CatRig = opt.Scene=="laser"?opt.CatRig:"",
+                PortalClicks=opt.PortalClicks,BoostPercent=opt.BoostPercent
             }, false);
         }
 

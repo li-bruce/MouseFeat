@@ -1,6 +1,7 @@
 use crate::{
     art::Art,
-    control::{Action, Controls, Mode},
+    chase::{self, Effects},
+    control::{Action, ChaseEvent, Controls, Mode},
     media::Media,
     model::{Bounds, Options, Pet, Pose},
     motion::Motion,
@@ -56,9 +57,16 @@ enum Appearance {
     Frames(Media),
 }
 impl Appearance {
+    fn model(data: &str) -> Self {
+        let mut model = Box::<crate::volume::Volume>::default();
+        if !data.is_empty() {
+            model.set_rig(data);
+        }
+        Self::Model(model)
+    }
     fn selected(base: &Path, opt: &Options) -> Self {
         if opt.cat_3d && opt.selected == "墨团" {
-            Self::Model(Box::default())
+            Self::model(&opt.cat_rig)
         } else {
             Self::load(base, &opt.selected)
                 .unwrap_or_else(|| Self::from_pet(CAT, "墨团").expect("embedded cat"))
@@ -458,6 +466,7 @@ impl Rest {
 #[derive(Default)]
 struct Interaction {
     tuned: Option<Options>,
+    effects: Effects,
     display: Play,
     mode: Mode,
     pointer: String,
@@ -569,7 +578,7 @@ pub struct Scene {
 impl Scene {
     pub fn load(c: &mut Controls, probe: bool) -> Self {
         let base = data_root();
-        let mut opt: Options = limited(&base.join("options.json"), 4096)
+        let mut opt: Options = limited(&base.join("options.json"), 128 * 1024)
             .and_then(|v| {
                 serde_json::from_slice(v.strip_prefix(&[239, 187, 191]).unwrap_or(&v)).ok()
             })
@@ -584,6 +593,7 @@ impl Scene {
         c.switch(match opt.scene.as_str() {
             "laser" if !probe => Mode::Laser,
             "fish" if !probe => Mode::Fish,
+            "" if opt.chase_play && !probe => Mode::Pet,
             _ => Mode::Off,
         });
         // Seed once. Cycling props while playing must survive subsequent frames.
@@ -592,7 +602,7 @@ impl Scene {
         }
         // A saved chase starts directly in its own skin. Defer decoding a
         // potentially large imported pet until the user returns to it.
-        let skin = if c.mode == Mode::Off {
+        let skin = if matches!(c.mode, Mode::Off | Mode::Pet) {
             Appearance::selected(base, &opt)
         } else {
             Appearance::Shoal // Allocation-free until control selects the scene below.
@@ -620,7 +630,7 @@ impl Scene {
                 || matches!(self.play.mode, Mode::Laser | Mode::Fish)
             {
                 self.skin = match c.mode {
-                    Mode::Laser if self.opt.cat_3d => Appearance::Model(Box::default()),
+                    Mode::Laser if self.opt.cat_3d => Appearance::model(&self.opt.cat_rig),
                     Mode::Laser => Appearance::from_pet(CAT, "墨团").unwrap(),
                     Mode::Fish => Appearance::Shoal,
                     _ => Appearance::selected(&data_root(), &self.opt),
@@ -665,7 +675,18 @@ impl Scene {
             }
         }
         a.parked = c.parked;
-        if c.action != Action::None {
+        if c.parked {
+            a.effects = Effects::default();
+        }
+        let event = std::mem::take(&mut c.chase_event);
+        if event != ChaseEvent::None && !c.parked && c.mode != Mode::Off {
+            a.effects.start(event, a.last);
+            a.action = Action::None;
+            a.pounce = None;
+            a.chase = 0.;
+            c.action = Action::None;
+        }
+        if c.action != Action::None && !a.effects.crossing() {
             let next = std::mem::take(&mut c.action);
             if next != a.action || a.age >= 0.11 {
                 a.action = next;
@@ -675,7 +696,20 @@ impl Scene {
             }
         }
     }
+    pub fn chase_rules(&self) -> Option<(bool, u8)> {
+        let a = &self.play;
+        if a.mode == Mode::Off
+            || a.parked
+            || a.rest.target.is_some()
+            || a.effects.crossing()
+            || !(self.motion.chasing() || a.last.is_some_and(|p| p.speed > 120.))
+        {
+            return None;
+        }
+        chase::rules(&self.opt)
+    }
     pub fn resume(&mut self) {
+        self.play.effects = Effects::default();
         if !self.play.parked {
             if let Some(pose) = self.play.last {
                 self.motion.resume_from(pose);
@@ -763,6 +797,9 @@ impl Scene {
         if playing && (f.clicks != 0 || f.wheel != 0 || a.action != Action::None) {
             self.motion.wake();
         }
+        let boost = a.effects.speed(dt);
+        self.motion
+            .set_boost(boost * self.opt.boost_percent.clamp(0, 70) as f64 / 100.);
         let mut p = self.motion.advance(
             f.x as f64,
             f.y as f64,
@@ -775,6 +812,14 @@ impl Scene {
             f.down,
             false,
         );
+        p.boost = boost;
+        p.portal = 0.;
+        p.gate = 0.;
+        if a.effects.crossing() {
+            a.effects.warp(&mut p, f, opt, dt, &mut self.motion);
+            a.last = Some(p);
+            return p;
+        }
         if a.reading || a.rest.target.is_some() || a.rest.animating() {
             let enabled = a.reading && !a.parked && a.action == Action::None;
             if a.rest.apply(
@@ -859,6 +904,10 @@ impl Scene {
             _ => None,
         };
         a.animate(&mut p, dt, duration);
+        p.state = chase::state(
+            &p,
+            !a.parked && a.rest.target.is_none() && self.motion.chasing(),
+        );
         a.last = Some(p);
         p
     }
@@ -895,6 +944,13 @@ impl Scene {
     ) {
         s.data_mut().fill(0);
         let (x, y) = ((p.x - left as f64) as f32, (p.y - top as f64) as f32);
+        chase::draw(s, p, x, y);
+        if p.portal >= 0.96 {
+            return;
+        }
+        let mut actor = *p;
+        actor.scale *= 1. - p.portal as f32;
+        let p = &actor;
         match &mut self.skin {
             Appearance::Model(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
@@ -903,7 +959,7 @@ impl Scene {
         }
     }
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
-        if self.play.rest.animating() {
+        if self.play.rest.animating() || self.play.effects.busy() {
             return refresh;
         }
         let perched = self.play.rest.target.is_some() && !self.has_pointer();
@@ -941,6 +997,9 @@ impl Scene {
     }
 }
 
+#[cfg(test)]
+#[path = "scene/commands.rs"]
+mod commands;
 #[cfg(test)]
 #[path = "scene/preview.rs"]
 mod preview;

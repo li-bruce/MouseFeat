@@ -4,6 +4,7 @@
 //! Only the active 3D pet owns a depth buffer.
 use crate::art::cat::Stride;
 use crate::model::Pose;
+use crate::rig::Rig;
 use std::ops::{Add, Mul, Neg, Sub};
 use tiny_skia::PixmapMut;
 
@@ -58,6 +59,14 @@ impl V {
     }
     fn right(self) -> Self {
         Y.cross(self)
+    }
+    // Rotate a bone about its parent's local axis without changing its length.
+    fn rotate(self, axis: V, angle: f32) -> V {
+        if angle == 0. {
+            return self;
+        }
+        let (s, c) = angle.sin_cos();
+        self * c + axis.cross(self) * s + axis * (axis.dot(self) * (1. - c))
     }
 }
 
@@ -116,6 +125,7 @@ struct Pixel {
 
 #[derive(Default)]
 pub struct Volume {
+    rig: Option<Box<Rig>>,
     pixels: Vec<Pixel>,
     width: usize,
     height: usize,
@@ -125,6 +135,19 @@ pub struct Volume {
     bounds: [usize; 4],
 }
 impl Volume {
+    /// Swap only after successful validation. The default cat has no clip
+    /// allocations, and drawing never parses JSON or reads a file.
+    pub fn set_rig(&mut self, data: &str) -> bool {
+        if data.is_empty() {
+            self.rig = None;
+        } else if let Some(parsed) = Rig::parse(data) {
+            self.rig = Some(Box::new(parsed));
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn camera(&self, v: V) -> V {
         let y = v.1 * 0.78 + v.2 * 0.62578;
         let z = v.2 * 0.78 - v.1 * 0.62578;
@@ -265,12 +288,12 @@ impl Volume {
             m,
         );
     }
-    fn head(&mut self, at: V, p: &Pose, nap: f32, run: f32) {
+    fn head(&mut self, at: V, p: &Pose, nap: f32, run: f32, raise: f32) {
         let face = p.face as f32;
         let time = p.time as f32;
         let gaze = V::heading(face + 0.38 * face.cos());
         let side = gaze.right();
-        let pitch = 0.43 - 0.32 * nap + 0.03 * run * (p.step as f32).sin();
+        let pitch = 0.43 - 0.32 * nap + 0.03 * run * (p.step as f32).sin() + raise;
         let front = gaze * pitch.cos() - Y * pitch.sin();
         let down = front.cross(side);
         let (sn, cs) = (0.41 * gaze.0 + 0.10 * p.bank as f32 * run).sin_cos();
@@ -333,6 +356,13 @@ impl Volume {
         self.solid(at_local(0., 4.8, 14.), axes, V(1.8, 1.16, 1.1), PINK);
     }
     fn cat(&mut self, p: &Pose) {
+        let (body, legs, tail) = self.rig.as_deref().map_or((1., 1., 1.), Rig::proportions);
+        let joints = self
+            .rig
+            .as_deref_mut()
+            .map(|rig| rig.pose(p))
+            .unwrap_or_default();
+        let arch = joints.spine.to_radians();
         let (t, a) = (p.time as f32, p.step as f32);
         let rest = p.nap as f32;
         let tuck = (p.tuck as f32).max(p.lift as f32 * 0.68);
@@ -344,14 +374,29 @@ impl Volume {
         let right = f.right();
         let hind = V::heading(p.tail as f32);
         let stride = cycle.extension;
-        let y = 2. + cycle.bob + 4.8 * squash + 3.8 * rest - (p.lift as f32) * 4.;
+        // Raise the pelvis when legs grow, keeping the ground plane and
+        // the distance travelled by each planted paw independent of scale.
+        let y = 2. + cycle.bob + 4.8 * squash + 3.8 * rest
+            - (p.lift as f32) * 4.
+            - (legs - 1.) * 12.8 * (1. - rest);
         let head = Y * (y - 4. + 0.48 * (t * 3.).sin() * (1. - run))
             + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank);
         let shoulder = Y * (y + 2. + run * 1.1 * a.sin()) - f * 8. - right * (2.6 * cycle.bank);
-        let hips = (shoulder - f * (13. + run * 5.5 + stride * 4.9) - hind * 4.
+        let length = 13. + run * 5.5 + stride * 4.9;
+        let hips = (shoulder - f * (length * body) - hind * 4.
             + right * (2. * run * (a - 0.67).sin() + 3.7 * cycle.bank)
             - Y * (2.3 + 2.1 * run * (a - 0.65).sin()))
         .mix(shoulder - f * 5. - right * 8., (rest + tuck * 0.65).min(1.));
+        // Hip -> shoulder -> head. The front legs move with the shoulder,
+        // while the rear legs and tail remain attached to the hip.
+        let (head, shoulder) = if arch == 0. {
+            (head, shoulder)
+        } else {
+            (
+                hips + (head - hips).rotate(right, arch),
+                hips + (shoulder - hips).rotate(right, arch),
+            )
+        };
         let belly = (hips + shoulder) * 0.5 + Y * (2.76 * stride - 2.6 + 1.8 * rest);
         let torso = ((shoulder - hips).unit() + f * 0.3).unit();
         let rib = torso.cross(Y).unit();
@@ -373,16 +418,21 @@ impl Volume {
         // heel independent of the up/down and fore/aft motion of the torso.
         let ground = V(f.0, 0., f.2 / 0.62578);
         for rear in [false, true] {
+            let swing = (if rear { joints.back } else { joints.front }).to_radians();
             for s in [-1., 1.] {
                 let root = (if rear { hips } else { shoulder }) + right * (s * 6.4) + Y * 3.7;
                 // In camera coordinates the near side is -right when facing east.
                 let step = cycle.foot(rear, -s);
                 let lift = run * step.lift;
                 let stance = root + f * (if rear { -1.6 } else { 1.8 }) + Y * (20.5 - root.1);
-                let track = f * (if rear { -32. } else { -3.7 })
-                    + right * (s * 6.4 + 1.3 * cycle.bank)
-                    + ground * step.reach
-                    + Y * (20.5 - (7.6 + 3.4 * cycle.gallop) * step.lift - 3. * step.fold);
+                let track =
+                    f * (if rear {
+                        -32. - length * (body - 1.)
+                    } else {
+                        -3.7
+                    }) + right * (s * 6.4 + 1.3 * cycle.bank)
+                        + ground * step.reach
+                        + Y * (20.5 - (7.6 + 3.4 * cycle.gallop) * step.lift - 3. * step.fold);
                 let mut foot = stance.mix(track, run);
                 let reach = if !rear && (s > 0.) == (p.paw >= 0) {
                     p.hit as f32
@@ -395,14 +445,22 @@ impl Volume {
                 );
                 foot = foot.mix(root + f * 6. + Y * 5., tuck.max(rest));
                 foot = foot.mix(
-                    root + Y * 14. + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
+                    root + Y * (14. * legs) + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
                     grip,
                 );
                 let knee = root.mix(foot, 0.53)
                     + f * (if rear { 4.4 } else { -2.7 }) * (1. + lift * 0.7 + 0.74 * step.fold);
+                let (knee, foot) = if swing == 0. {
+                    (knee, foot)
+                } else {
+                    (
+                        root + (knee - root).rotate(right, swing),
+                        root + (foot - root).rotate(right, swing),
+                    )
+                };
                 self.sweep(root, knee, if rear { 6.55 } else { 4.84 }, 3.55, COAT);
                 self.sweep(knee, foot, 3.55, 3.29, COAT);
-                let (sn, cs) = (0.88 * step.fold * (1. - grip) * (1. - reach)).sin_cos();
+                let (sn, cs) = (0.88 * step.fold * (1. - grip) * (1. - reach) - swing).sin_cos();
                 let toe = f * cs + Y * sn;
                 self.solid(
                     foot + toe,
@@ -423,7 +481,7 @@ impl Volume {
                 - Y * (24. * (1. - curl.cos()) * 0.69 + 4.1 * wag * u)
                 + right * (u * u * (8. * wag + 5.8 * cycle.bank));
             let curled = f * (u * 24.) + right * (15. * (u * 2.4).sin()) + Y * (11. * u);
-            let b = root + h.mix(curled, rest);
+            let b = root + h.mix(curled, rest).rotate(-Y, joints.sway.to_radians() * u) * tail;
             self.sweep(prev, b, 4.0 - 1.64 * (u - 1. / 19.), 4.0 - 1.64 * u, COAT);
             prev = b;
         }
@@ -431,12 +489,16 @@ impl Volume {
         self.solid(collar, [f, right, Y], V(7.6, 12.85, 9.1), JADE);
         let bell = collar + Y * 9.4 + f * 5.1 + right * (run * 2.6 * (a - 0.5).sin());
         self.oval(bell, V(3.1, 3.1, 3.1), GOLD);
-        self.head(head, p, rest, run);
+        self.head(head, p, rest, run, arch + joints.head.to_radians());
     }
     pub fn draw(&mut self, dst: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32, outline: bool) {
         let scale = p.scale.clamp(0.1, 10.);
         let ss = if scale < 2.2 { 2usize } else { 1 };
-        let radius = (84. * scale).ceil() as i32;
+        let extra = self.rig.as_deref().map_or(0., |rig| {
+            let (body, _, tail) = rig.proportions();
+            ((body - 1.).max(0.) + (tail - 1.).max(0.)) * 36.
+        });
+        let radius = ((84. + extra) * scale).ceil() as i32;
         let left = (x.floor() as i32 - radius).max(0);
         let top = (y.floor() as i32 - radius).max(0);
         let w = (x.ceil() as i32 + radius).min(dst.width() as i32) - left;
@@ -537,6 +599,67 @@ impl Volume {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+    #[test]
+    fn imported_rig_changes_geometry_and_invalid_replacement_keeps_it() {
+        let mut v = Volume::default();
+        let p = Pose {
+            state: "idle",
+            time: 0.5,
+            face: 0.5,
+            scale: 1.5,
+            ..Default::default()
+        };
+        let render = |v: &mut Volume| {
+            let mut out = Pixmap::new(300, 300).unwrap();
+            v.draw(&mut out.as_mut(), &p, 150., 150., true);
+            out
+        };
+        let neutral = render(&mut v);
+        assert!(v.set_rig(r#"{"version":1}"#));
+        assert!(render(&mut v).data() == neutral.data());
+        for property in ["head", "spine", "front", "back", "sway"] {
+            let data = format!(r#"{{"version":1,"clips":{{"idle":[{{"{property}":19}}]}}}}"#);
+            assert!(v.set_rig(&data));
+            assert!(render(&mut v).data() != neutral.data(), "{property}");
+        }
+        assert!(v.set_rig(include_str!("../../examples/ink-cat.rig.json")));
+        let authored = render(&mut v);
+        assert!(authored.data() != neutral.data());
+        assert!(!v.set_rig(r#"{"version":1,"legs":99}"#));
+        assert!(render(&mut v).data() == authored.data());
+        assert!(v.set_rig(""));
+        assert!(render(&mut v).data() == neutral.data());
+    }
+    #[test]
+    fn long_body_and_extreme_joint_angles_fit_the_overlay() {
+        let mut v = Volume::default();
+        let mut dst = Pixmap::new(216, 216).unwrap();
+        assert!(v.set_rig(
+            r#"{"version":1,"body":1.25,"legs":1.25,"tail":1.25,
+             "clips":{"run":[{"head":30,"spine":20,"front":40,"back":-40,"sway":60},
+                              {"head":-30,"spine":-20,"front":-40,"back":40,"sway":-60}]}}"#
+        ));
+        for k in 0..48 {
+            let a = k as f64 * std::f64::consts::TAU / 48.;
+            let p = Pose {
+                state: "run",
+                scale: 1.,
+                run: 1.,
+                speed: 350.,
+                step: a * 5.,
+                spine: a,
+                face: a,
+                tail: a,
+                time: 1. + a,
+                roll: a * 3.,
+                ..Default::default()
+            };
+            v.draw(&mut dst.as_mut(), &p, 108., 108., true);
+            let [l, t, r, b] = v.bounds;
+            assert!(l > 1 && t > 1 && r + 1 < v.width && b + 1 < v.height);
+        }
+    }
+
     #[test]
     fn depth_test_is_draw_order_independent() {
         let mut renderer = Volume {

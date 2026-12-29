@@ -19,8 +19,8 @@ namespace MouseFeat
         [StructLayout(LayoutKind.Sequential)]
         internal struct Frame
         {
-            internal double Time, Delta;
-            internal int X,Y,Live,Action,Size,Distance,Response,Sleep,Outline,Gestures,Clicks,Wheel,Down,Prop,Cat3D;
+            internal double Time, Delta, RigPhase;
+            internal int X,Y,Live,Action,Size,Distance,Response,Sleep,Outline,Gestures,Clicks,Wheel,Down,Prop,Cat3D,BoostPercent,PortalClicks,Releases;
         }
 
         [DefaultDllImportSearchPaths(Location)]
@@ -31,11 +31,24 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v2(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
+        static extern int mf_preview_frame_v3(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
+
+        [DefaultDllImportSearchPaths(Location)]
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
+        static extern int mf_preview_rig_v1(NativePreview scene,byte[] json,int size);
+        string rig="";
+        internal void Rig(string json)
+        {
+            json=json??"";
+            if(json==rig)return;
+            byte[] data=Encoding.UTF8.GetBytes(json);
+            if(mf_preview_rig_v1(this,data,data.Length)!=1)throw new InvalidDataException("无法加载 3D 关键帧，请检查关节名称和角度范围。");
+            rig=json;
+        }
 
         internal NativePreview(Pet pet,int mode) : base(true)
         {
-            byte[] bytes=mode==0?Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(pet)):new byte[]{0};
+            byte[] bytes=mode==0?Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=17*1024*1024}.Serialize(pet)):new byte[]{0};
             try { SetHandle(mf_preview_new(bytes,bytes.Length,mode)); }
             catch(DllNotFoundException ex) {throw new IOException("找不到工坊绘图库。请将新版 ZIP 完整解压，保留两个程序和 mousefeat_preview.dll。",ex);}
             if(IsInvalid)throw new InvalidDataException("无法初始化动画预览。");
@@ -47,7 +60,7 @@ namespace MouseFeat
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
-                int alpha=mf_preview_frame_v2(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
+                int alpha=mf_preview_frame_v3(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
                 target.AddDirtyRect(new Int32Rect(0,0,w,h));
                 return alpha/255.0;

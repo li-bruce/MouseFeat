@@ -42,6 +42,8 @@ foreach ($item in (Get-ChildItem -LiteralPath 'pets' -File -Filter '*.pet.json')
 foreach ($item in (Get-ChildItem -LiteralPath 'src\Studio' -File -Filter '*.xaml')) { $refs += "/resource:$($item.FullName),$($item.Name)" }
 $bird = Get-Item -LiteralPath ('examples\' + [char]0x84DD + [char]0x7FBD + '.zip')
 $refs += "/resource:$($bird.FullName),Bird.zip"
+$refs += '/resource:examples\ink-cat.rig.json,InkCatRig.json'
+$refs += '/resource:examples\ink-cat.rig.json,kit/examples/ink-cat.rig.json'
 if (Test-Path 'templates') {
   $root = (Get-Item -LiteralPath 'templates').FullName
   foreach ($item in (Get-ChildItem -LiteralPath $root -File -Recurse)) {

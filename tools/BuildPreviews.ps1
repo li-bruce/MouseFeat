@@ -1,6 +1,6 @@
 # Regenerate the GIFs offline from the same Rust renderer as the resident.
 # The optional output flag skips rendering and re-encodes an existing capture.
-param([switch]$EncodeOnly)
+param([switch]$EncodeOnly, [switch]$PortalOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $repo 'build\play\capture'
@@ -9,6 +9,7 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
 $pathBefore = $env:PATH
 $cargoBefore = $env:CARGO_HOME
 $dirBefore = $env:MOUSEFEAT_PREVIEW_DIR
+$portalBefore = $env:MOUSEFEAT_PREVIEW_PORTAL_ONLY
 $flagsBefore = $env:CARGO_ENCODED_RUSTFLAGS
 try {
     if (!$EncodeOnly) {
@@ -23,15 +24,17 @@ try {
             $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$repo=.","--remap-path-prefix=$cache=/cargo") -join [char]31
         }
         $env:MOUSEFEAT_PREVIEW_DIR = $work
+        $env:MOUSEFEAT_PREVIEW_PORTAL_ONLY = if ($PortalOnly) { '1' } else { $null }
         & cargo test --bin mousefeat --release --locked --manifest-path "$repo\native\Cargo.toml" --target-dir "$repo\build\target" scene::preview::make_previews '--' --ignored --nocapture
         if ($LASTEXITCODE -ne 0) { throw 'Rust scene replay failed' }
     }
     & "$fx\csc.exe" /nologo /platform:x64 /optimize+ "/out:$work\EncodePreviews.exe" /r:System.Drawing.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "$PSScriptRoot\EncodePreviews.cs"
     if ($LASTEXITCODE -ne 0) { throw 'GIF encoder build failed' }
-    $counts = [ordered]@{ chase = 500; 'chase-3d' = 500; laser = 280; fish = 120 }
+    $counts = [ordered]@{ portal = 500; chase = 500; 'chase-3d' = 500; laser = 280; fish = 120 }
     foreach ($mode in $counts.Keys) {
+        if ($PortalOnly -and $mode -ne 'portal') { continue }
         $frames = $counts[$mode]
-        $delayCentiseconds = if ($mode -like 'chase*') { 2 } else { 3 }
+        $delayCentiseconds = if ($mode -like 'chase*' -or $mode -eq 'portal') { 2 } else { 3 }
         & "$work\EncodePreviews.exe" "$work\$mode" "$work\$mode.gif" $frames $delayCentiseconds
         if ($LASTEXITCODE -ne 0) { throw "GIF encoding failed for $mode" }
         Copy-Item -LiteralPath "$work\$mode.gif" -Destination "$repo\docs\$mode.gif" -Force
@@ -41,5 +44,6 @@ try {
     $env:PATH = $pathBefore
     $env:CARGO_HOME = $cargoBefore
     $env:MOUSEFEAT_PREVIEW_DIR = $dirBefore
+    $env:MOUSEFEAT_PREVIEW_PORTAL_ONLY = $portalBefore
     $env:CARGO_ENCODED_RUSTFLAGS = $flagsBefore
 }
