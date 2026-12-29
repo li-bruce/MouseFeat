@@ -11,6 +11,8 @@ mod shared {
     pub mod volume;
 }
 use shared::{art, volume};
+#[path = "../../native/src/chase.rs"]
+mod chase;
 #[path = "../../native/src/scene/feline.rs"]
 mod feline;
 #[path = "../../native/src/scene/handoff.rs"]
@@ -26,6 +28,7 @@ mod rig;
 #[path = "../../native/src/surface.rs"]
 mod surface;
 
+use control::ChaseEvent;
 use model::{Bounds, Options, Pet, Pose};
 use std::cell::RefCell;
 use tiny_skia::PixmapMut;
@@ -34,6 +37,24 @@ use tiny_skia::PixmapMut;
 enum Action {
     Click,
     Roll,
+}
+
+// The native chase effects only read these input fields. Keep the platform
+// adapter here so that loading them never brings Windows hooks into the page.
+mod control {
+    pub enum ChaseEvent {
+        None,
+        Boost,
+        Portal,
+    }
+}
+mod scene {
+    pub struct Input {
+        pub x: f64,
+        pub y: f64,
+        pub dpi: f32,
+        pub bounds: super::Bounds,
+    }
 }
 
 const ANGLE: f64 = 0.37;
@@ -49,6 +70,13 @@ struct Player {
     actor: volume::Volume,
     options: Options,
     motion: motion::Motion,
+    effects: chase::Effects,
+    pinned: Option<(f64, f64)>,
+    gestures: bool,
+    passing: f64,
+    vault: (f64, f64),
+    down: bool,
+    shake_age: Option<f64>,
     gesture: feline::Performance,
     transition: handoff::Handoff,
     action: Option<(usize, f64)>,
@@ -73,10 +101,17 @@ impl Player {
                 distance: GAP - 35,
                 response: 18,
                 sleep: i32::MAX,
-                gestures: false,
+                gestures: true,
                 ..Options::default()
             },
             motion: motion::Motion::new(),
+            effects: Default::default(),
+            pinned: None,
+            gestures: true,
+            passing: 0.,
+            vault: (0., 0.),
+            down: false,
+            shake_age: None,
             gesture: Default::default(),
             transition: Default::default(),
             action: None,
@@ -106,9 +141,35 @@ impl Player {
         self.coat = coat;
     }
 
+    // Stop at the last visible anchor, even if a sprint was in progress.
+    // A stationary target one head-to-toy gap ahead gives the simulation
+    // a neutral pose. Idle clips may offset the rendered copy independently.
+    fn pin(&mut self) {
+        let p = self.pose;
+        self.effects = Default::default();
+        self.shake_age = None;
+        self.pinned = Some((
+            p.x + f64::from(GAP) * p.face.cos(),
+            p.y + f64::from(GAP) * p.face.sin(),
+        ));
+        self.motion.resume_from(Pose {
+            x: p.x,
+            y: p.y,
+            face: p.face,
+            spine: p.spine,
+            tail: p.tail,
+            time: p.time,
+            step: p.step,
+            scale: 1.,
+            paw: p.paw,
+            nap: p.nap,
+            ..Pose::default()
+        });
+    }
+
     fn step(&mut self, dt: f64, x: f64, y: f64, command: i32) {
         if matches!(command, -2 | -1) || self.pose.scale == 0. {
-            self.motion.resume_from(Pose {
+            self.pose = Pose {
                 // Open on the curled phase of the existing idle loop.
                 time: if command == -2 { 7.12 } else { 0. },
                 x: x - f64::from(GAP) * ANGLE.cos(),
@@ -120,7 +181,12 @@ impl Player {
                 state: "idle",
                 paw: 1,
                 ..Pose::default()
-            });
+            };
+            self.motion.resume_from(self.pose);
+            self.effects = Default::default();
+            self.pinned = None;
+            self.down = false;
+            self.shake_age = None;
             self.transition = Default::default();
             self.gesture = Default::default();
             self.sleeping = false;
@@ -128,11 +194,35 @@ impl Player {
             self.command_target = (x, y);
             self.action = None;
         }
+        let was_pinned = self.pinned.is_some();
+        match command {
+            15 if !was_pinned => self.pin(),
+            16 => self.pinned = None,
+            _ => {}
+        }
+        let pin_changed = was_pinned != self.pinned.is_some();
+        let (x, y) = self.pinned.unwrap_or((x, y));
+        let command = if (self.pinned.is_some() && matches!(command, 13 | 14 | 17 | 18))
+            || self.effects.crossing()
+        {
+            0
+        } else {
+            command
+        };
+        if (1..=19).contains(&command) {
+            self.down = command == 17;
+        }
+        match command {
+            13 => self.effects.start(ChaseEvent::Boost, Some(self.pose)),
+            14 => self.effects.start(ChaseEvent::Portal, Some(self.pose)),
+            18 => self.shake_age = Some(0.),
+            _ => {}
+        }
         let mut request = None;
-        let trigger = (1..=12).contains(&command);
+        let trigger = (1..=18).contains(&command);
         let moved = (self.command_target.0 - x).hypot(self.command_target.1 - y) > 2.5;
-        let interrupted =
-            (trigger || moved) && (self.ready || self.action.is_some() || self.gesture.active());
+        let interrupted = pin_changed
+            || (trigger || moved) && (self.ready || self.action.is_some() || self.gesture.active());
         if trigger || interrupted || (self.sleeping && moved) {
             self.command_target = (x, y);
             self.ready = false;
@@ -155,6 +245,11 @@ impl Player {
                 _ => None,
             };
         }
+        let boost = self.effects.speed(dt);
+        self.motion
+            .set_boost(boost * self.options.boost_percent as f64 / 100.);
+        // The switch from a frozen aim to the live pointer is not a swipe.
+        self.options.gestures = self.gestures && self.pinned.is_none() && !pin_changed;
         let mut pose = self.motion.advance(
             x,
             y,
@@ -164,18 +259,41 @@ impl Player {
             &self.options,
             0,
             0,
-            false,
+            self.down,
             self.sleeping,
         );
-        pose.state = if pose.nap > 0.5 {
-            "sleep"
-        } else if pose.speed > 145. {
-            "run"
-        } else if pose.speed > 6. {
-            "walk"
-        } else {
-            "idle"
-        };
+        pose.boost = boost;
+        // Sample before overlaying leisure poses. Only the controller's
+        // own sidestep should trigger the extra cursor-opacity response.
+        self.passing = pose.lift;
+        if self.effects.crossing() {
+            self.passing = 0.;
+            let input = scene::Input {
+                x,
+                y,
+                bounds: WORLD,
+                // The desktop portal uses a 20-unit body radius and a
+                // 15-DIP pointer margin. Match the smaller web margin so
+                // the cat lands on its normal gap without a second pursuit.
+                dpi: (GAP - 20) as f32 / 15.,
+            };
+            self.effects
+                .warp(&mut pose, input, &self.options, dt, &mut self.motion);
+            self.transition = Default::default();
+            self.transition.apply(&mut pose, false, dt);
+            self.pose = pose;
+            return;
+        }
+        if let Some(age) = self.shake_age {
+            let t = age + dt;
+            self.shake_age = (t < 1.43).then_some(t);
+            let ramp = |v: f64| {
+                let u = v.clamp(0., 1.);
+                u * u * (3. - 2. * u)
+            };
+            pose.dizzy = pose.dizzy.max(ramp(t * 9.) * ramp((1.43 - t) / 0.68));
+        }
+        pose.state = chase::state(&pose, self.motion.chasing());
         if self.ready {
             // Watch the toy from a low crouch. The idle rig still supplies
             // breathing and tail motion. Leave the physics anchor unmodified
@@ -225,14 +343,25 @@ impl Player {
         p.face += self.orbit;
         p.spine += self.orbit;
         p.tail += self.orbit;
+        // Tuck the paws in flight. As on the desktop, the tail bends in
+        // opposition to the lean and leads the recovery before touchdown.
+        let (lift, pitch) = self.vault;
+        let tilt = -p.spine.cos() * pitch * lift;
+        p.lift = p.lift.max(lift);
+        p.lean = (p.lean + tilt).clamp(-1., 1.);
+        p.tail -= 0.46 * tilt;
         let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
-        self.actor.draw(&mut dst, &p, cx, cy, false);
-        if p.cat.ball > 0. {
-            feline::draw_ball(&mut dst, &p, cx, cy);
+        chase::draw(&mut dst, &p, cx, cy);
+        if p.portal < 0.96 {
+            p.scale *= 1. - p.portal as f32;
+            self.actor.draw(&mut dst, &p, cx, cy, false);
+            if p.cat.ball > 0. {
+                feline::draw_ball(&mut dst, &p, cx, cy);
+            }
         }
         // Canvas ImageData expects straight RGBA. Solid single-sample
-        // surfaces are binary coverage; only AA and the ball have fringes.
-        if scale < 2.2 || p.cat.ball > 0. {
+        // surfaces are binary coverage. AA, toys and effects have fringes.
+        if p.scale < 2.2 || p.cat.ball > 0. || p.gate > 0. || (p.boost > 0.03 && p.run > 0.18) {
             for rgba in self.pixels.chunks_exact_mut(4) {
                 let a = u32::from(rgba[3]);
                 if a > 0 && a < 255 {
@@ -263,11 +392,34 @@ pub extern "C" fn orbit(radians: f64) {
     });
 }
 
+/// Camera moves and promotional playback use synthetic targets. Ignore
+/// automatic drag, shake and near-miss detection in those modes.
+#[no_mangle]
+pub extern "C" fn gestures(on: i32) {
+    PLAYER.with_borrow_mut(|p| p.gestures = on != 0);
+}
+
+/// Visual offset for the page's text jump. The DOM moves the canvas up,
+/// while this pose copy folds the limbs without moving the ground anchor.
+/// Tilt runs from +1 at launch to -1 on landing. Pass (0, 0) on the ground.
+#[no_mangle]
+pub extern "C" fn vault(lift: f64, tilt: f64) {
+    PLAYER.with_borrow_mut(|p| {
+        p.vault = if lift.is_finite() && tilt.is_finite() {
+            (lift.clamp(0., 1.), tilt.clamp(-1., 1.))
+        } else {
+            (0., 0.)
+        };
+    });
+}
+
 /// Coordinates and elapsed seconds are independent of pixel resolution.
 /// A command is an edge: send it once, then 0 on subsequent ticks.
 /// -2 crouches by the toy, -1 resets to standing. 1 probes, 2/3 circle,
 /// 4 stretches, 5 washes, 6 leaps, 7 sleeps, 8 wakes, 9 arches, 10 bats,
-/// 11 licks, 12 looks. Coats are 0 ink, 1 ginger, 2 snow.
+/// 11 licks, 12 looks. 13 boosts, 14 opens a portal, 15 pins, 16 releases.
+/// 17 presses for a drag, 18 shakes, 19 lifts the button. Any other action
+/// also ends dragging. Coats are 0 ink, 1 ginger, 2 snow.
 /// The RGBA pointer is valid until the next draw. Zero means invalid input.
 #[no_mangle]
 pub extern "C" fn draw(
@@ -320,12 +472,32 @@ getter!(facing, face);
 getter!(spine, spine);
 getter!(nap, nap);
 getter!(lift, lift);
+getter!(boost, boost);
+getter!(gate, gate);
+getter!(portal, portal);
+getter!(grip, grip);
+getter!(dizzy, dizzy);
+
+#[no_mangle]
+pub extern "C" fn pinned() -> i32 {
+    PLAYER.with_borrow(|p| i32::from(p.pinned.is_some()))
+}
+
+/// A sidestep, unlike a playful leap, should clear the pointer hotspot.
+#[no_mangle]
+pub extern "C" fn pass() -> f64 {
+    PLAYER.with_borrow(|p| p.passing)
+}
 
 #[no_mangle]
 pub extern "C" fn busy() -> i32 {
     PLAYER.with_borrow(|p| {
         i32::from(
             p.gesture.active()
+                || p.effects.busy()
+                || p.pose.grip > 0.01
+                || p.pose.dizzy > 0.
+                || p.pose.lift > 0.
                 || p.action.is_some()
                 || p.motion.chasing()
                 || p.pose.speed > 2.

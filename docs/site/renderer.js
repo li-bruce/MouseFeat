@@ -1,19 +1,28 @@
 // One Rust instance, one reusable pixel buffer and one canvas. The same
 // code runs on the UI thread when the browser lacks transferable canvases.
-export async function renderer(canvas) {
-  const url = new URL("ink.wasm?v=3d1", import.meta.url);
+let compiled;
+async function compile() {
+  const url = new URL("ink.wasm?v=roam1", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+export async function renderer(canvas) {
+  // Main-thread fallback can share compiled code, never actor memory.
+  compiled ??= compile().catch(error => { compiled = null; throw error; });
+  const instance = await WebAssembly.instantiate(await compiled);
   const model = instance.exports;
   const context = canvas.getContext("2d", { alpha:true });
   if (!context) throw new Error("No canvas context");
   let data;
-  return ({dt, x, y, resolution, command, coat, yaw}) => {
+  return ({dt, x, y, resolution, command, coat, yaw, gestures=false, lift=0, tilt=0}) => {
     const start = performance.now();
     const side = Math.round(172 * resolution);
     if (canvas.width !== side) canvas.width = canvas.height = side;
     model.orbit(yaw);
+    model.gestures(Number(gestures));
+    model.vault(lift, tilt);
     const ptr = model.draw(dt, x, y, resolution, side, side, command, coat);
     if (!ptr) throw new Error("Invalid stage");
     const buffer = model.memory.buffer;
@@ -22,6 +31,8 @@ export async function renderer(canvas) {
     }
     context.putImageData(data, 0, 0);
     return { x:model.anchor_x(), y:model.anchor_y(), spine:model.spine() + yaw,
-      nap:model.nap(), lift:model.lift(), busy:model.busy() !== 0, cost:performance.now() - start };
+      nap:model.nap(), lift:model.lift(), pass:model.pass(), speed:model.speed(),
+      boost:model.boost(), portal:model.portal(), grip:model.grip(), dizzy:model.dizzy(),
+      busy:model.busy() !== 0, cost:performance.now() - start };
   };
 }

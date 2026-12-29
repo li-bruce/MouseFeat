@@ -1,96 +1,112 @@
-import { renderer } from "./renderer.js?v=3d1";
+import { connect } from "./channel.js?v=roam1";
+import { showcase } from "./showcase.js?v=roam1";
+import { gestures } from "./gestures.js?v=roam1";
+import { reader } from "./reading.js?v=roam1";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
-const stage = get(".stage");
+const field = get(".field");
+const panel = get(".controller");
+const summon = get(".summon");
 const target = get(".target");
 const shade = get(".shade");
-const poster = get(".poster");
 const expand = get(".expand");
-const pause = get(".pause-cat");
 const orbit = get(".orbit");
 const status = get(".play-status");
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
-const ease = (from, to, speed, dt) => to + (from - to) * Math.exp(-speed * dt);
-const labels = ["", "探爪", "向左追尾", "向右追尾", "伸懒腰", "洗脸", "扑玩", "蜷睡", "醒来", "弓背", "玩球", "舔毛", "张望"];
-const leisure = [4, 5, 9, 10, 11, 12];
+const dialog = document.querySelector("#preview");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+const pauseShow = showcase(document.querySelector("#showcase"));
+const reading = reader();
+const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+const ease = (a, b, speed, dt) => Math.abs(a - b) < .001 ? b : b + (a - b) * Math.exp(-speed * dt);
+const labels = ["", "探爪", "向左追尾", "向右追尾", "伸懒腰", "洗脸", "扑玩", "蜷睡", "醒来", "弓背", "玩球", "舔毛", "张望", "加速追赶", "传送门", "固定休息", "恢复跟随"];
+const leisure = [4,5,6,9,10,11,12];
 let canvas = get("canvas");
-let width, height, startZoom, unit, zoom, eyeX, eyeY;
-let ready = false, visible = false, frozen = reduceMotion.matches, expanded = false;
-let playing = false, sleeping = false, pending = false, redraw = true;
-let orbiting = false, angle = 0, yaw = 0, pivot = 0;
-let worker, send, epoch = 0, lastFrame = 0, timer = 0, raf = 0;
-let sizeChanged = false, intro = true, command = -2, coat = 0, toy = "laser";
-let px = 0, py = 0, tx = 0, ty = 0, vx = 0, vy = 0;
-let tipTimer, idleTimer, lastLeisure, lastTap = 0, press, lastWheel = -1000;
-let quality = 5, average = 0, costCount = 0, interval = 1000 / 60, lastTick = 0;
-const home = () => ({ x:width * .77, y:height * .83 });
+let showPaused = reduce.matches, paused = reduce.matches, expanded = false;
+let pinned = false, sleeping = false, dragging = false, avoid = true, playing = false;
+let orbiting = false, yaw = 0, angle = 0, pivot = 0;
+let w, h, unit, zoom, alpha = 1, pose, advice, coat = 0, toy = "laser";
+let px, py, tx, ty, vx = 0, vy = 0;
+let send, disconnect, pending = false, redraw = false, raf = 0, timer = 0;
+let lastFrame = 0, lastTick = 0, interval = 1000/60, quality = 3, cost = 0, samples = 0;
+let lastLeisure, idleTimer, tipTimer, scrollTimer, lastInput = 0;
+let overLink = false, selecting = false, readingLock = 0, pressed = false;
+// A pointer is a sample, never a queue. Only button/command edges need
+// ordering, e.g. a very short drag must always leave the grab state.
+const edges = [];
+const available = () => !!send && !document.hidden && !dialog.open;
+const active = () => available() && !paused;
+const chasing = () => !!pose && (pose.speed > 68 ||
+  (!advice && Math.hypot(pose.x - px / unit, pose.y - py / unit + 9) > 90));
+const maxQuality = () => clamp(Math.ceil(zoom * Math.min(devicePixelRatio * 1.18, 1.6)), 2, 8);
 
-function message(text, duration = 1600) {
+function message(text, duration = 1550) {
   clearTimeout(tipTimer);
   status.textContent = text;
   if (duration) tipTimer = setTimeout(() => { status.textContent = ""; }, duration);
 }
 
 function resize() {
-  const w = stage.clientWidth, h = stage.clientHeight;
-  if (!w || !h || (w === width && h === height && !sizeChanged)) return;
-  width = w; height = h;
-  // A close-up on first visit, then zoom out for a wider chase. Keep
-  // tracking in a fixed coordinate system so zoom cannot steer the cat.
-  startZoom = Math.min(w / 117, h / 72);
-  unit = Math.min(w / (expanded && w < h ? 142 : 184), h / (expanded ? 121 : 105), 6);
-  zoom = expanded ? unit : startZoom;
-  const p = home();
-  px = tx = expanded ? w * .59 : p.x;
-  py = ty = expanded ? h * .53 : p.y;
-  vx = vy = 0;
-  eyeX = (px - zoom * 34) / unit;
-  eyeY = Math.max(py - zoom * 22, zoom * 37) / unit;
-  poster.style.cssText = "left:" + (eyeX * unit - 61 * zoom) + "px;top:" + (eyeY * unit - 36 * zoom) +
-    "px;width:" + 92 * zoom + "px;transform:none";
-  target.style.transform = "translate(" + px + "px," + py + "px)";
-  playing = expanded; intro = !expanded;
-  showSleep(false);
-  room.classList.remove("with-ball");
-  room.classList.toggle("playing", playing);
-  command = expanded ? -1 : -2;
-  quality = clamp(Math.ceil(zoom * Math.min(1.18 * devicePixelRatio, 1.45)), 3, 8);
-  costCount = average = 0;
-  sizeChanged = false;
+  const width = field.clientWidth, height = field.clientHeight;
+  if (!width || !height) return;
+  const size = expanded ? Math.min(width / (width < height ? 142 : 184), height / 121, 6)
+    : clamp(width / 810, 1.2, 1.95);
+  const scale = Math.max(size, Math.max(width, height) / 1900);
+  if (width === w && height === h && scale === unit) return;
+  w = width; h = height;
+  // Mobile browser chrome changes the viewport height during ordinary
+  // scrolling. Do not reset the pursuit, nap, or pin on those resizes.
+  unit = zoom = scale;
+  px = clamp(px ?? w * .56, 6, w - 6);
+  py = clamp(py ?? h * .51, 6, h - 6);
+  tx = px; ty = py; vx = vy = 0;
+  quality = maxQuality();
+  samples = cost = 0;
+  reading.clear();
   ask(true);
 }
 
 function idle() {
-  clearTimeout(idleTimer);
-  if (!playing || sleeping || orbiting || frozen || !visible || document.hidden || press) return;
-  idleTimer = setTimeout(() => {
-    let list = leisure.filter(n => n !== lastLeisure);
+  lastInput = performance.now();
+  if (idleTimer || !playing || !active() || sleeping || orbiting) return;
+  idleTimer = setTimeout(function rest() {
+    idleTimer = 0;
+    if (!active() || !playing || sleeping || orbiting) return;
+    const wait = lastInput + 5000 - performance.now();
+    if (wait > 0 || dragging || (selecting && !pinned) || pose?.busy) {
+      idleTimer = setTimeout(rest, Math.max(400, wait));
+      return;
+    }
+    const list = leisure.filter(n => n !== lastLeisure);
     lastLeisure = list[Math.floor(Math.random() * list.length)];
+    idleTimer = setTimeout(rest, 9000 + Math.random() * 3000);
     action(lastLeisure, false);
-  }, 8200 + Math.random() * 3800);
+  }, 5000);
 }
-function stopFrames() {
-  if (raf) cancelAnimationFrame(raf);
+
+function stop() {
+  cancelAnimationFrame(raf);
   clearTimeout(timer);
   clearTimeout(idleTimer);
-  raf = timer = lastFrame = lastTick = 0;
+  clearTimeout(scrollTimer);
+  raf = timer = idleTimer = lastFrame = lastTick = 0;
 }
-function ask(immediate = false) {
-  if (immediate) {
+function ask(now = false) {
+  if (now) {
     redraw = true;
     clearTimeout(timer);
     timer = 0;
   }
-  if (!visible || document.hidden || !ready || pending || raf || timer || (frozen && !redraw)) return;
+  if (!playing || !active() || pending || raf || timer) return;
   raf = requestAnimationFrame(frame);
 }
-function updateVisibility() {
-  if (visible && !document.hidden) {
-    ask(true);
+function appear() {
+  if (!playing) {
+    playing = true;
+    room.classList.add("playing");
     idle();
-  } else stopFrames();
+  }
+  ask(true);
 }
 
 function advanceToy(dt) {
@@ -104,99 +120,121 @@ function advanceToy(dt) {
     for (let i = 0; i < steps; i++) {
       vx += ((px - tx) * omega * omega - vx * 1.15 * omega) * tick;
       vy += ((py - ty) * omega * omega - vy * 1.15 * omega) * tick;
-      tx = clamp(tx + vx * tick, 10, width - 10);
-      ty = clamp(ty + vy * tick, 10, height - 10);
+      tx = clamp(tx + vx * tick, 6, w - 6);
+      ty = clamp(ty + vy * tick, 6, h - 6);
     }
   }
   target.style.transform = "translate(" + tx + "px," + ty + "px)";
   if (toy === "ball") get(".yarn").style.transform = "translate(-39%,-51%) rotate(" + (tx * 1.5) + "deg)";
-  if (toy === "wand") get(".wand").style.transform = "translate(-12%,-84%) rotate(" + clamp(vx * .025 - Math.max(0, tx / width - .78) * 355, -90, 32) + "deg)";
+  if (toy === "wand") get(".wand").style.transform = "translate(-12%,-84%) rotate(" + clamp(vx * .025 - Math.max(0, tx / w - .78) * 355, -90, 32) + "deg)";
 }
 
 function frame(now) {
   raf = 0;
-  if (!ready || !visible || document.hidden || pending) return;
-  const elapsed = now - lastFrame;
+  if (!active() || pending) return;
+  const dt = lastFrame ? clamp((now - lastFrame) / 1000, .001, .08) : 1 / 60;
+  lastFrame = now;
   if (lastTick && now - lastTick < 32) interval = ease(interval, now - lastTick, 12, .016);
   lastTick = now;
-  // One frame in flight. Under load a slower render can never queue up
-  // pointer messages, and the newest pointer always wins.
-  const dt = lastFrame ? clamp(elapsed / 1000, .001, .08) : 1 / 60;
-  lastFrame = now;
-  if (!frozen) {
-    if (playing) {
-      const view = orbiting ? Math.min(width / 133, height / 108, 8.3) : unit;
-      zoom = Math.abs(zoom - view) < .003 ? view : ease(zoom, view, 6, dt);
-    }
-    pivot = ease(pivot, orbiting ? 1 : 0, 9, dt);
-    yaw = Math.abs(yaw - angle) < .001 ? angle : ease(yaw, angle, 17, dt);
-  }
+  zoom = ease(zoom, orbiting ? Math.min(w / 133, h / 108, 8.3) : unit, 6, dt);
+  pivot = ease(pivot, Number(orbiting), 9, dt);
+  yaw = ease(yaw, angle, 17, dt);
   advanceToy(dt);
-  const x = intro ? eyeX + 20.51 : tx / unit;
-  const y = intro ? eyeY + 7.96 : (ty - 9 * unit) / unit;
-  const edge = command;
-  command = 0;
+  const read = avoid && !expanded && !dragging && !pinned && !sleeping && now >= readingLock;
+  advice = read && pose ? reading.frame(now, {
+    x:pose.x * unit, y:pose.y * unit, px:tx, py:ty, w, h, unit
+  }) : null;
+  room.classList.toggle("reading", !!advice?.reading);
+  room.classList.toggle("vaulting", advice?.lift > 0);
+  const command = edges.shift() || 0;
+  const x = (advice?.x ?? tx) / unit;
+  const y = (advice?.y ?? ty - 9 * unit) / unit;
   redraw = false;
   pending = true;
-  try { send({ dt:frozen ? .0001 : dt, x, y, command:edge, coat, yaw, resolution:quality }); }
-  catch { fail(); }
+  send({dt, x, y, command, coat, yaw, resolution:quality,
+    gestures:!orbiting && !advice && !pinned && (!selecting || dragging),
+    lift:advice?.lift, tilt:advice?.tilt});
 }
 
-function showPose(pose) {
+function showPose(next) {
   pending = false;
-  if (!ready) return;
-  if (command < 0) { ask(true); return; }
-  const z = zoom;
-  const dir = Math.cos(pose.spine);
-  // Allow for the back half of the body when the toy touches an edge.
-  const left = z * (26 + Math.max(0, dir) * 30);
-  const right = z * (26 + Math.max(0, -dir) * 30);
-  const anchorX = pose.x * unit, anchorY = pose.y * unit;
-  const depth = Math.sin(pose.spine);
-  const orbitX = width * .5 + 14 * dir * z;
-  const orbitY = height * .5 + (8 + 11 * depth) * z;
-  const x = clamp(anchorX + (orbitX - anchorX) * pivot, left, width - right);
-  const y = clamp(anchorY + (orbitY - anchorY) * pivot, z * (intro ? 37 : 44), height - z * (intro ? 26 : 30 + 10 * Math.max(0, -depth)));
-  if (!pose.busy && !command) room.classList.remove("with-ball");
+  pose = next;
+  if (!playing || !active()) return;
+  const z = zoom, dir = Math.cos(pose.spine), depth = Math.sin(pose.spine);
+  const x = clamp(pose.x * unit * (1 - pivot) + (w * .5 + 14 * dir * z) * pivot,
+    z * (26 + Math.max(0, dir) * 30), w - z * (26 + Math.max(0, -dir) * 30));
+  const floor = clamp(pose.y * unit * (1 - pivot) + (h * .5 + (8 + 11 * depth) * z) * pivot,
+    z * (42 + 16 * Math.max(0, depth)), h - z * (30 + 10 * Math.max(0, -depth)));
+  const y = Math.max(z * 37, floor - (advice?.height || 0));
+  const lift = Math.max(pose.lift, advice?.lift || 0);
   const size = z * 172;
-  if (Math.abs((parseFloat(canvas.style.width) || 0) - size) > .02) canvas.style.width = size + "px";
+  if (!pose.busy && !edges.length) room.classList.remove("with-ball");
+  // Dim just the small sprite, never the document. A link, a text
+  // selection or crossing the head should leave the destination readable.
+  const distance = Math.hypot(x - px, y - py) / z;
+  const opacity = orbiting || pinned ? 1 : Math.min(advice?.fade ?? 1,
+    selecting ? .14 : overLink && distance < 65 ? .33 : 1,
+    1 - .64 * pose.pass, clamp((distance - 4) / 13, .22, 1));
+  alpha = ease(alpha, opacity, 24, .016);
+  canvas.style.opacity = alpha.toFixed(3);
+  canvas.style.width = size + "px";
   canvas.style.transform = "translate3d(" + (x - size / 2) + "px," + (y - size / 2) + "px,0)";
-  const shadowW = (50 + 21 * Math.abs(dir) - 8 * pose.nap - 14 * pose.lift) * z;
-  const shadowH = 9 * z;
+  const shadowW = (50 + 21 * Math.abs(dir) - 8 * pose.nap - 14 * lift) * z;
   shade.style.width = shadowW + "px";
-  shade.style.height = shadowH + "px";
-  shade.style.opacity = .56 - pose.lift * .33;
+  shade.style.height = 9 * z + "px";
+  shade.style.opacity = (.56 - lift * .33) * alpha * (1 - pose.portal);
   shade.style.transform = "translate(" + (x - 12 * dir * z - shadowW / 2) + "px," +
-    (y + z * (22 - 10 * depth + pose.lift * 5 - 5 * pose.nap) - shadowH / 2) + "px)";
-  if (room.dataset.state !== "ready") room.dataset.state = "ready";
-  if (!visible || document.hidden || (frozen && !redraw)) return;
+    (floor + z * (17.5 - 10 * depth + pose.lift * 5 - 5 * pose.nap)) + "px)";
 
-  average = average ? average * .88 + pose.cost * .12 : pose.cost;
-  if (++costCount >= 45) {
-    const max = clamp(Math.ceil(z * Math.min(devicePixelRatio * 1.18, 1.55)), 3, 8);
-    if (quality > 3 && (average > interval * .76 || quality > max + 1)) quality--;
-    else if (average < interval * .4 && quality < max) quality++;
-    costCount = 0;
+  cost = cost ? cost * .88 + pose.cost * .12 : pose.cost;
+  if (++samples >= 45) {
+    const max = maxQuality();
+    if (quality > 2 && (cost > interval * .76 || quality > max + 1)) quality--;
+    else if (cost < interval * .4 && quality < max) quality++;
+    samples = 0;
   }
-  const shifting = Math.abs(pivot - Number(orbiting)) > .001 || angle !== yaw;
-  const moving = pose.busy || shifting || (playing && !orbiting && z !== unit) ||
-    Math.abs(px - tx) + Math.abs(py - ty) > .3;
-  if (redraw || moving) ask();
+  const shifting = pivot !== Number(orbiting) || angle !== yaw || (!orbiting && z !== unit);
+  const moving = pose.busy || shifting || Math.abs(px - tx) + Math.abs(py - ty) > .3;
+  if (redraw || moving || edges.length || advice?.lift) ask();
   else if (pose.nap < .999) {
-    // Let tiny idle motions breathe. A sleeping cat needs no timer.
-    timer = setTimeout(() => { timer = 0; ask(); }, Math.max(0, 43 - pose.cost));
+    timer = setTimeout(() => { timer = 0; ask(); }, Math.max(0, 46 - pose.cost));
   }
 }
 
-function setPaused(value) {
-  frozen = value;
-  room.classList.toggle("paused", value);
-  pause.title = value ? "继续动画" : "暂停动画";
-  pause.setAttribute("aria-label", pause.title);
-  get(".pause-cat use").setAttribute("href", value ? "#play" : "#pause");
-  if (value) stopFrames();
-  else { ask(true); idle(); }
+function sync() {
+  pauseShow(showPaused || expanded || dialog.open);
+  if (!active()) {
+    releaseSelection();
+    cancel();
+    stop();
+    reading.clear();
+  } else {
+    resize();
+    ask(true);
+    idle();
+  }
 }
+function pauseButton(button, value, off, on) {
+  button.title = value ? on : off;
+  button.setAttribute("aria-label", button.title);
+  button.querySelector("use").setAttribute("href", value ? "#play" : "#pause");
+}
+function pauseHero(value) {
+  showPaused = value;
+  const button = document.querySelector(".pause-show");
+  button.setAttribute("aria-pressed", String(value));
+  pauseButton(button, value, "暂停展示", "继续展示");
+  pauseShow(value || expanded || dialog.open);
+}
+function setPaused(value) {
+  paused = value;
+  room.classList.toggle("paused", value);
+  pauseButton(get(".mute"), value, "隐藏桌宠", "显示桌宠");
+  pauseButton(get(".pause-cat"), value, "暂停动画", "继续动画");
+  if (!value && send) appear();
+  sync();
+}
+
 function showSleep(value) {
   sleeping = value;
   room.classList.toggle("resting", value);
@@ -205,92 +243,135 @@ function showSleep(value) {
   toggle.classList.toggle("active", value);
 }
 function action(code, notify = true) {
-  if (!ready) return;
-  if (frozen) setPaused(false);
-  if (intro) move(px, py);
+  if (!available()) return;
+  if (paused) setPaused(false);
   if (code === 7 && orbiting) setOrbit(false);
   showSleep(code === 7);
   room.classList.toggle("with-ball", code === 10);
-  command = code;
-  if (notify) message(labels[code]);
-  ask(true);
+  if (notify) {
+    message(labels[code]);
+    readingLock = performance.now() + (code === 2 || code === 3 ? 1280 : 800);
+  }
+  edges.push(code);
+  appear();
   idle();
 }
-
-function move(x, y) {
-  if (frozen || !ready) return;
-  px = clamp(x, 9, width - 9);
-  py = clamp(y, 9, height - 9);
+function pin(point) {
+  cancel();
+  reading.clear();
+  pinned = !pinned;
+  room.classList.toggle("pinned", pinned);
+  get(".pin").setAttribute("aria-pressed", String(pinned));
+  get(".pin").textContent = pinned ? "恢复跟随" : "固定休息";
+  get(".pin").title = pinned ? "解除固定" : "固定在当前位置";
+  if (!pinned && point) move(point.x, point.y);
+  action(pinned ? 15 : 16);
+}
+function move(x, y, element, link = false) {
+  if (pinned || !active()) return;
+  px = clamp(x, 6, w - 6);
+  py = clamp(y, 6, h - 6);
+  overLink = link;
+  room.classList.toggle("is-link", link || selecting);
+  if (avoid && !expanded) reading.point(element, px, py);
   if (sleeping) action(8, false);
-  if (playing && !press) room.classList.remove("with-ball");
-  playing = true;
-  intro = false;
-  room.classList.add("playing");
-  ask(true);
+  room.classList.remove("with-ball");
+  appear();
   idle();
 }
+const cancel = gestures({
+  enabled:active, playing:() => playing, pinned:() => pinned, orbiting:() => orbiting,
+  move, action, pin, chasing,
+  single() {
+    if (toy === "ball") { tx = px; ty = py; vx = vy = 0; }
+    action(toy === "ball" ? 10 : toy === "wand" ? 6 : 1);
+  },
+  drag(down) {
+    dragging = down;
+    reading.clear();
+    edges.push(down ? 17 : 19);
+    ask(true);
+  },
+  turn(dx) { angle += dx / w * 2 * Math.PI; ask(true); }
+});
 
-function point(ev) {
-  if (orbiting) {
-    if (press) {
-      angle = press.origin + (ev.clientX - press.x) / width * 2 * Math.PI;
-      ask(true);
-    }
-    return;
-  }
-  const r = stage.getBoundingClientRect();
-  move(ev.clientX - r.left, ev.clientY - r.top);
+// Scroll moves the document under the pointer, never the pet. Re-measure
+// only the element underneath once the page has actually settled.
+function refreshPoint() {
+  if (!active() || !playing || expanded || pinned || sleeping || !avoid) return;
+  const element = document.elementFromPoint(px, py);
+  reading.clear();
+  reading.point(element, px, py);
+  overLink = !!element?.closest("a,button,summary,input,select,textarea");
+  room.classList.toggle("is-link", overLink || selecting);
+  ask(true);
 }
-stage.addEventListener("pointerdown", ev => {
-  if (!ev.isPrimary || ev.button !== 0) return;
-  if (frozen) setPaused(false);
-  stage.setPointerCapture(ev.pointerId);
-  press = { x:ev.clientX, y:ev.clientY, time:performance.now(), origin:angle };
-  point(ev);
+function scroll() {
+  if (!active() || expanded || pinned || sleeping) return;
+  if (!playing) appear();
+  reading.clear();
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(refreshPoint, 150);
+}
+window.addEventListener("scroll", scroll, {passive:true});
+// Multi-click can leave a native selection in the document. Only fade
+// during the actual drag, never while a saved selection simply exists.
+function updateSelection() {
+  const value = pressed && !document.getSelection()?.isCollapsed;
+  if (selecting === value) return;
+  selecting = value;
+  room.classList.toggle("is-link", overLink || selecting);
+  ask(true);
+}
+document.addEventListener("selectionchange", updateSelection);
+function releaseSelection() { pressed = false; updateSelection(); }
+window.addEventListener("pointerup", releaseSelection, true);
+window.addEventListener("pointercancel", releaseSelection, true);
+window.addEventListener("blur", releaseSelection);
+
+function menu(open) {
+  panel.hidden = !open;
+  summon.setAttribute("aria-expanded", String(open));
+  if (!open || !available()) return;
+  if (paused) setPaused(false);
+  if (pinned || sleeping || expanded) return;
+  // Make the actor visible beside the controls, even if a touch opened
+  // them directly on top of its previous position.
+  const box = panel.getBoundingClientRect();
+  reading.clear();
+  if (!playing || overLink || advice?.reading || (px > box.left - 80 && py > box.top - 80))
+    move(box.left > 200 ? box.left - 90 : w / 2,
+      box.left > 200 ? box.top + box.height / 2 : Math.max(55, box.top - 88));
+}
+summon.addEventListener("click", () => menu(panel.hidden));
+document.querySelectorAll("a[href='#playground']").forEach(link => link.addEventListener("click", e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  menu(true);
+  get(".pin").focus({preventScroll:true});
+}));
+document.addEventListener("pointerdown", e => {
+  if (e.isPrimary && e.button === 0) pressed = active() && !expanded && !pinned;
+  if (!panel.hidden && !expanded && !room.contains(e.target)) menu(false);
+}, {passive:true});
+get(".read").addEventListener("click", () => {
+  avoid = !avoid;
+  get(".read").setAttribute("aria-pressed", String(avoid));
+  reading.clear();
+  refreshPoint();
+  message(avoid ? "已开启阅读避让" : "已关闭阅读避让");
 });
-stage.addEventListener("pointermove", ev => {
-  if (ev.isPrimary && (press || ev.pointerType === "mouse") && (ev.movementX || ev.movementY || ev.pointerType !== "mouse")) point(ev);
+document.documentElement.addEventListener("pointerleave", () => {
+  if (!expanded) room.classList.add("is-link");
 });
-stage.addEventListener("pointerup", ev => {
-  if (!press || !ev.isPrimary) return;
-  const now = performance.now();
-  const tap = Math.hypot(press.x - ev.clientX, press.y - ev.clientY) < 10 && now - press.time < 500;
-  press = null;
-  if (tap && !orbiting) {
-    const twice = now - lastTap < 320;
-    lastTap = twice ? 0 : now;
-    if (toy === "ball") {
-      tx = px; ty = py; vx = vy = 0;
-    }
-    action(twice || toy === "wand" ? 6 : toy === "ball" ? 10 : 1);
-  } else idle();
+get(".pin").addEventListener("click", () => pin());
+get(".mute").addEventListener("click", () => {
+  menu(false);
+  setPaused(!paused);
 });
-stage.addEventListener("pointercancel", () => { press = null; idle(); });
-stage.addEventListener("wheel", ev => {
-  // Page scrolling is never captured unless the user explicitly expands.
-  if (!expanded || ev.ctrlKey) return;
-  ev.preventDefault();
-  if (performance.now() - lastWheel > 1000) {
-    lastWheel = performance.now();
-    action(ev.deltaY < 0 ? 2 : 3);
-  }
-}, { passive:false });
-stage.addEventListener("keydown", ev => {
-  const dir = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }[ev.key];
-  if (dir) {
-    ev.preventDefault();
-    if (frozen) setPaused(false);
-    if (orbiting) {
-      angle += (dir[0] || dir[1]) * Math.PI / 8;
-      ask(true);
-      return;
-    }
-    move(px + dir[0] * width * .09, py + dir[1] * height * .11);
-  } else if (ev.key === " " || ev.key === "Enter") {
-    ev.preventDefault();
-    if (!ev.repeat) action(ev.key === " " ? 1 : 6);
-  }
-});
+get(".pause-cat").addEventListener("click", () => setPaused(!paused));
+document.querySelector(".pause-show").addEventListener("click", () => pauseHero(!showPaused));
+reduce.addEventListener("change", () => { pauseHero(reduce.matches); setPaused(reduce.matches); });
 
 room.querySelectorAll("[data-tool],[data-coat]").forEach(button => {
   button.addEventListener("click", () => {
@@ -299,7 +380,7 @@ room.querySelectorAll("[data-tool],[data-coat]").forEach(button => {
       if (orbiting) setOrbit(false);
       toy = target.dataset.toy = button.dataset.tool;
       tx = px; ty = py; vx = vy = 0;
-      action(toy === "ball" ? 10 : toy === "wand" ? 6 : 1, false);
+      if (!pinned) action(toy === "ball" ? 10 : toy === "wand" ? 6 : 1, false);
     } else {
       coat = Number(button.dataset.coat);
       message(button.title);
@@ -312,15 +393,13 @@ room.querySelectorAll("[data-action]").forEach(button => button.addEventListener
   const code = Number(button.dataset.action);
   action(code === 7 && sleeping ? 8 : code);
 }));
-pause.addEventListener("click", () => setPaused(!frozen));
-reduceMotion.addEventListener("change", () => setPaused(reduceMotion.matches));
 
 function setOrbit(value) {
   orbiting = value;
   room.classList.toggle("orbiting", value);
   orbit.setAttribute("aria-pressed", String(value));
   if (value) {
-    if (frozen) setPaused(false);
+    if (paused) setPaused(false);
     if (sleeping) action(8, false);
     angle = Math.PI / 4;
     message("左右拖动或使用方向键旋转", 2600);
@@ -330,32 +409,40 @@ function setOrbit(value) {
     angle = 0;
     message("");
   }
-  press = null;
+  cancel();
   idle();
   ask(true);
 }
 orbit.addEventListener("click", () => {
   setOrbit(!orbiting);
-  stage.focus({preventScroll:true});
+  field.focus({preventScroll:true});
 });
 
 function expandView(on) {
   if (on === expanded) return;
+  cancel();
+  if (orbiting) setOrbit(false);
+  pivot = angle = yaw = 0;
   expanded = on;
-  if (!on) {
-    if (orbiting) setOrbit(false);
-    pivot = angle = yaw = 0;
-    press = null;
-  }
   room.classList.toggle("expanded", on);
-  for (const node of document.querySelectorAll("nav, .pitch, main, footer, .skip")) node.inert = on;
+  for (const node of document.querySelectorAll("header, main, footer, .skip")) node.inert = on;
   expand.title = on ? "退出全屏" : "全屏试玩";
   expand.setAttribute("aria-label", expand.title);
-  sizeChanged = true;
+  field.tabIndex = on ? 0 : -1;
+  reading.clear();
+  if (pinned) pin();
+  if (sleeping) showSleep(false);
+  if (paused) setPaused(false);
+  // Fullscreen uses a separate camera scale. Reframe once on entry and
+  // exit, never in response to normal page scroll or browser chrome.
+  edges.length = 0;
+  edges.push(-1);
+  pose = null;
   resize();
-  idle();
+  move(w * .58, h * .55);
+  sync();
   message(on ? "移动追逐 · 单击探爪 · 双击扑玩 · 滚轮追尾" : "", 4000);
-  (on ? stage : expand).focus({preventScroll:true});
+  (on ? field : expand).focus({preventScroll:true});
 }
 function shrink() {
   if (document.fullscreenElement === room) document.exitFullscreen().catch(() => {});
@@ -370,71 +457,81 @@ expand.addEventListener("click", () => {
 document.addEventListener("fullscreenchange", () => {
   if (expanded && !document.fullscreenElement) expandView(false);
 });
-document.addEventListener("keydown", ev => { if (expanded && ev.key === "Escape") shrink(); });
-document.addEventListener("visibilitychange", updateVisibility);
-new ResizeObserver(resize).observe(stage);
-new IntersectionObserver(([entry]) => {
-  visible = entry.isIntersecting;
-  updateVisibility();
-}).observe(stage);
 
-function fail() {
-  stopFrames();
-  worker?.terminate();
-  ready = pending = false;
-  if (expanded) shrink();
-  room.dataset.state = "failed";
-  get(".fallback").hidden = false;
-}
+document.addEventListener("keydown", e => {
+  if (!available() || e.isComposing || e.target.closest("input,textarea,select,[contenteditable]")) return;
+  if (e.key === "Escape") {
+    if (expanded) shrink();
+    else if (!panel.hidden) { menu(false); summon.focus({preventScroll:true}); }
+  }
+  if (!e.ctrlKey || !e.altKey || e.metaKey || e.repeat || e.getModifierState("AltGraph")) return;
+  switch (e.code) {
+    case "KeyP": setPaused(!paused); break;
+    case "KeyK": case "KeyF": pin(); break;
+    case "KeyR": get(".read").click(); break;
+    case "KeyT": {
+      const buttons = Array.from(get(".tools").children);
+      buttons[(buttons.indexOf(get(".tools [aria-pressed=true]")) + 1) % buttons.length].click();
+      break;
+    }
+  }
+});
+field.addEventListener("keydown", ev => {
+  if (!expanded || pinned) return;
+  const dir = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }[ev.key];
+  if (dir) {
+    ev.preventDefault();
+    if (paused) setPaused(false);
+    if (orbiting) {
+      angle += (dir[0] || dir[1]) * Math.PI / 8;
+      ask(true);
+      return;
+    }
+    move(px + dir[0] * w * .09, py + dir[1] * h * .11);
+  } else if (ev.key === " " || ev.key === "Enter") {
+    ev.preventDefault();
+    if (!ev.repeat) action(ev.key === " " ? 1 : 6);
+  }
+});
+
+new ResizeObserver(resize).observe(field);
+new ResizeObserver(() => {
+  if (expanded && panel.offsetParent) room.style.setProperty("--tray", room.clientHeight - panel.offsetParent.offsetTop + 5 + "px");
+}).observe(panel);
+new MutationObserver(sync).observe(dialog, {attributes:true, attributeFilter:["open"]});
+document.addEventListener("visibilitychange", sync);
 
 function start() {
-  const id = ++epoch;
+  disconnect?.();
   get(".fallback").hidden = true;
   room.dataset.state = "loading";
-  function boot(render) {
-    if (id !== epoch) return;
-    send = render;
-    pending = false;
-    ready = true;
-    sizeChanged = true;
-    resize();
-    updateVisibility();
-  }
-  async function local() {
-    worker?.terminate();
-    worker = null;
-    pending = false;
-    ready = false;
-    // A transferred canvas cannot be rebound after a worker error.
-    const fresh = document.createElement("canvas");
-    fresh.className = "cat";
-    fresh.setAttribute("aria-hidden", "true");
-    canvas.replaceWith(fresh);
-    canvas = fresh;
-    try {
-      const render = await renderer(canvas);
-      boot(job => showPose(render(job)));
-    } catch { fail(); }
-  }
-  if (canvas.transferControlToOffscreen && typeof Worker === "function") {
-    try {
-      worker = new Worker(new URL("worker.js?v=3d1", import.meta.url), { type:"module" });
-      const remote = worker;
-      remote.onmessage = ({data}) => {
-        if (id !== epoch || remote !== worker) return;
-        if (data.ready) boot(job => remote.postMessage(job));
-        else if (data.failed) local();
-        else showPose(data);
-      };
-      remote.onerror = ev => { ev.preventDefault(); if (remote === worker) local(); };
-      const drawing = canvas.transferControlToOffscreen();
-      remote.postMessage({ canvas:drawing }, [drawing]);
-      return;
-    } catch { /* Fall through to the same Wasm module on the main thread. */ }
-  }
-  local();
+  disconnect = connect(get("canvas"), {
+    ready(draw, surface) {
+      canvas = surface;
+      send = draw;
+      pending = false;
+      pose = null;
+      if (pinned) edges.push(15);
+      if (sleeping) edges.push(7);
+      room.dataset.state = "ready";
+      resize();
+      if (scrollY || location.hash === "#playground") appear();
+      if (location.hash === "#playground") menu(true);
+      ask(true);
+    },
+    pose:showPose,
+    fail() {
+      if (expanded) shrink();
+      send = null;
+      pending = false;
+      stop();
+      room.dataset.state = "failed";
+      get(".fallback").hidden = false;
+    }
+  });
 }
-get(".fallback button").addEventListener("click", start);
-setPaused(frozen);
+get(".fallback button").addEventListener("click", () => { start(); sync(); });
+pauseHero(showPaused);
+setPaused(paused);
 resize();
 start();

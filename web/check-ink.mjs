@@ -117,4 +117,111 @@ gestures();
 const before = cat.memory.buffer.byteLength;
 gestures();
 assert.equal(cat.memory.buffer.byteLength, before, "memory grew repeating the same actions");
-console.log("PASS Wasm memory, imports, three coats, gestures, motion, sleep and wake");
+
+// The page owns the jump arc. Limb tucking and tail pitch are render-only,
+// so the physical anchor and sidestep feedback must remain unchanged.
+const onGround = frame(-1).slice();
+const head = [cat.anchor_x(), cat.anchor_y()];
+cat.vault(.9, 1);
+const rising = frame(-1).slice();
+cat.vault(.9, -1);
+const falling = frame(-1).slice();
+assert.notDeepEqual(rising, onGround);
+assert.notDeepEqual(falling, rising);
+assert.deepEqual([cat.anchor_x(), cat.anchor_y()], head);
+assert.equal(cat.pass(), 0);
+assert.equal(cat.lift(), 0);
+cat.vault(0, 0);
+assert.deepEqual(frame(-1), onGround);
+
+function roam() {
+  // A sprint is a bounded speed increase, not a position shortcut.
+  frame(-1);
+  let fastest = 0;
+  for (let i = 0; i < 132; i++) {
+    const prev = cat.anchor_x();
+    const pixels = frame(i ? 0 : 13, 900);
+    if (i % 13 === 0) visible(pixels);
+    assert.ok(cat.anchor_x() - prev < 345 / 60);
+    fastest = Math.max(fastest, cat.speed());
+  }
+  assert.ok(fastest > 335 && fastest < 345);
+  assert.equal(cat.boost(), 0);
+  assert.ok(cat.speed() < 260);
+
+  // One transfer in half a second. The cat must fit completely inside
+  // the ring during the only permitted discontinuity in the trajectory.
+  for (const hz of [30, 60, 144]) {
+    frame(-1);
+    let crossings = 0;
+    for (let i = 0; i < hz; i++) {
+      const prev = cat.anchor_x();
+      const pixels = frame(i ? 0 : 14, 640, 80, hz);
+      if (i % 6 === 0) visible(pixels);
+      if (cat.anchor_x() - prev > 100) {
+        crossings++;
+        assert.ok(cat.portal() >= .96);
+        assert.ok(cat.gate() >= .5 && cat.gate() < .58);
+      }
+    }
+    assert.equal(crossings, 1);
+    assert.equal(cat.gate(), 0);
+    assert.equal(cat.portal(), 0);
+    assert.ok(Math.abs(cat.anchor_x() - 618) < 2);
+  }
+
+  // Pin while running and send unrelated pointer traffic, including
+  // attempted boosts and portals. Explicit idle actions must still play.
+  frame(-1);
+  for (let i = 0; i < 35; i++) frame(i ? 0 : 13, 900);
+  const x = cat.anchor_x(), y = cat.anchor_y();
+  for (let i = 0; i < 60; i++) {
+    frame([15,13,14,17,18,19][i] || 0, Math.sin(i) * 800, 20 * i);
+    assert.equal(cat.pinned(), 1);
+    assert.ok(Math.hypot(cat.anchor_x() - x, cat.anchor_y() - y) < 1e-6);
+    assert.equal(cat.boost() + cat.portal() + cat.dizzy() + cat.grip(), 0);
+  }
+  assert.equal(cat.busy(), 0);
+  frame(4);
+  for (let i = 0; i < 75; i++) frame(0, i * 20);
+  assert.equal(cat.busy(), 1);
+  assert.ok(cat.anchor_y() > y + 2);
+  for (let i = 0; i < 75; i++) frame(0, -i * 20);
+  assert.equal(cat.busy(), 0);
+  assert.ok(Math.hypot(cat.anchor_x() - x, cat.anchor_y() - y) < 1e-6);
+  frame(16, -900);
+  assert.equal(cat.pinned(), 0);
+  assert.ok(Math.abs(cat.anchor_x() - x) < 1);
+  for (let i = 0; i < 60; i++) frame(0, -900);
+  assert.ok(cat.anchor_x() < x - 120);
+
+  for (const enabled of [0, 1]) {
+    cat.gestures(enabled);
+    frame(-1);
+    let dodge = 0, shake = 0;
+    for (let i = 0; i < 70; i++) {
+      frame(0, 90 * Math.cos(i * Math.PI / 8));
+      dodge = Math.max(dodge, cat.pass());
+      shake = Math.max(shake, cat.dizzy());
+    }
+    assert.equal(dodge > .9, !!enabled);
+    assert.equal(shake > .9, !!enabled);
+  }
+  frame(-1);
+  for (let i = 0; i < 20; i++) frame(i ? 0 : 17, i * 4);
+  assert.ok(cat.grip() > .95);
+  for (let i = 0; i < 20; i++) frame(i ? 0 : 19, 80);
+  assert.ok(cat.grip() < .01);
+  frame(-1);
+  frame(18);
+  for (let i = 0; i < 10; i++) frame();
+  assert.ok(cat.dizzy() > .95);
+  for (let i = 0; i < 90; i++) frame();
+  assert.equal(cat.dizzy(), 0);
+  assert.equal(cat.busy(), 0);
+}
+roam();
+const warmed = cat.memory.buffer.byteLength;
+roam();
+assert.equal(cat.memory.buffer.byteLength, warmed, "memory grew repeating the full-page interactions");
+console.log("PASS Wasm memory, imports, coats, gestures, motion, sleep, vault, boost, portal, pin, drag, dodge and shake");

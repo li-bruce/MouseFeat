@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="在浏览器里逗逗 3D 黑猫墨团。移动激光点，扔出毛线球，看它追逐、伸爪、蜷睡。下载开源的 Windows 桌宠，或用自己的模型和动画创作。">
+  <meta name="description" content="在整张网页上逗逗 3D 黑猫墨团。移动鼠标让它追光，停在段落里看它让开，四连击打开传送门。下载开源的 Windows 桌宠，或用自己的模型和动画创作。">
   <meta name="theme-color" content="#fff9f1">
   <meta property="og:title" content="MouseFeat · 桌宠工坊">
   <meta property="og:description" content="墨团会跨过段落、收起爪子，把尾巴绕回身边。试试按屏幕刷新率调节的追逐动画，再给它换个毛色。">
@@ -12,11 +12,11 @@
   <link rel="canonical" href="https://liblog.vip/MouseFeat/">
   <title>MouseFeat · 和 3D 墨团在线玩耍 | Windows 桌宠工坊</title>
   <link rel="icon" href="site/paw.svg?v=3d" type="image/svg+xml">
-  <link rel="stylesheet" href="site/page.css?v=3d1">
-  <script defer src="site/page.js?v=3d1"></script>
-  <link rel="stylesheet" href="site/play.css?v=3d1">
-  <script type="module" src="site/play.js?v=3d1"></script>
-  <noscript><style>.choices,.target,.controller,.pause-cat{display:none!important}</style></noscript>
+  <link rel="stylesheet" href="site/page.css?v=roam1">
+  <script defer src="site/page.js?v=roam1"></script>
+  <link rel="stylesheet" href="site/play.css?v=roam1">
+  <script type="module" src="site/play.js?v=roam1"></script>
+  <noscript><style>.choices,.target,#playground,.legend,.pause-cat{display:none!important}</style></noscript>
 </head>
 <body>
   <a href="#main" class="skip">跳到正文</a>
@@ -67,8 +67,8 @@
         </div>
         <div class="edition"><a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.11.0">v0.11.0</a><span>Windows 10 / 11 x64</span><a href="https://github.com/li-bruce/MouseFeat/blob/v0.11.0/LICENSE">MIT 开源</a></div>
       </div>
-      <section id="playground" aria-label="3D 墨团在线试玩" data-state="loading">
-        <div class="stage" tabindex="0" role="group" aria-label="墨团的活动区" aria-describedby="instructions">
+      <section id="showcase" aria-label="3D 墨团动作展示">
+        <div class="stage" aria-hidden="true">
           <div class="shade" aria-hidden="true"></div>
           <img class="poster" src="site/ink.png" alt="戴着青色项圈的 3D 墨团" fetchpriority="high">
           <canvas class="cat" aria-hidden="true"></canvas>
@@ -76,42 +76,16 @@
             <svg class="path" viewBox="0 0 266 57" fill="none"><path d="M2 44 C60 31 71 68 117 38 C166 7 86 15 108 37 S191 44 263 4" stroke="currentColor" stroke-dasharray="1 6" stroke-linecap="round" stroke-width="2.2"/></svg>
             <i class="point"></i>
             <svg class="cursor-demo" viewBox="0 0 30 34"><path d="M2 2l24 15-11 1 8 11-4 3-8-12-7 8Z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" fill="white"/></svg>
-            <svg class="yarn" viewBox="0 0 90 70"><path d="M56 42C72 66 79 48 85 59" stroke="#bd4826" stroke-width="2.8" fill="none"/><circle cx="35" cy="36" r="27" fill="#fa793a" stroke="#c94e24" stroke-width="2.4"/>
-              <g stroke-linecap="round" fill="none"><path d="M13 20q22 6 36 39M10 26q20 5 31 36M8 32q18 5 25 30M26 11q21 4 35 23M20 14q30 10 40 31M28 26q17-6 24-11M34 32q19-6 23-11M39 39q10-3 19-12M10 45l9-7m-5 14 10-9m-4 15 8-10" stroke="#d64c1d" stroke-width="2.4"/><path d="M15 18q17 4 31 29M34 28q12-4 18-9" stroke="#ffb277" stroke-width="2.8"/></g></svg>
-            <svg class="wand" viewBox="0 0 136 146"><path d="M16 124Q16 68 54 66L127 8" stroke="#312c29" stroke-width="2" fill="none"/><path d="M54 66L127 8" stroke="#bf7740" stroke-linecap="round" stroke-width="7"/><path d="M104 26L128 7" stroke="#4d332a" stroke-width="10" stroke-linecap="round"/><path d="M17 106Q-2 93 8 76Q24 82 17 106M16 106Q19 84 35 85Q36 103 16 106" fill="#13a99d"/><circle cx="16" cy="122" r="15" fill="#ff7e39"/><circle cx="12" cy="119" r="6" fill="#ffa460"/></svg>
-            <div class="guide"><span class="mouse-label">移动鼠标，逗逗它</span><span class="touch-label">滑动手指，逗逗它</span><svg viewBox="0 0 52 55" fill="none"><path d="M43 3C41 25 25 41 7 47M11 35l-5 13 15 2" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/></svg></div>
-          </div>
-          <p id="instructions" class="sr-only">移动鼠标、触摸或按方向键引导墨团。轻点或按空格探爪，双击扑玩。展开全屏可试更多动作。</p>
-        </div>
-        <div class="controller">
-          <div class="toolbar" role="group" aria-label="玩具和毛色">
-            <div class="tools" role="group" aria-label="玩具">
-              <button type="button" data-tool="laser" aria-pressed="true" title="激光笔"><i></i>激光笔</button>
-              <button type="button" data-tool="ball" aria-pressed="false" title="毛线球"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11.5" r="9"/><path d="M4 6q8 2 11 13M2.6 9q7 2 9 11M8 3q9 4 11 12M8 8l6-4M11 10l6-5M13 13l6-5M4 17l4-5M6 19l4-4M12 20c6-2 7 4 10 0"/></svg>毛线球</button>
-              <button type="button" data-tool="wand" aria-pressed="false" title="逗猫棒"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 22 12 9M10 12C7 5 15 1 22 2 21 11 16 13 10 12ZM10 12l8-7M9 15q8-3 9 2"/></svg>逗猫棒</button>
-            </div>
-            <div class="coats" role="group" aria-label="毛色">
-              <button type="button" data-coat="0" aria-label="墨黑" title="墨黑" aria-pressed="true"></button>
-              <button type="button" data-coat="1" aria-label="蜜橘" title="蜜橘" aria-pressed="false"></button>
-              <button type="button" data-coat="2" aria-label="奶白" title="奶白" aria-pressed="false"></button>
-            </div>
-            <button type="button" class="expand" aria-label="全屏试玩" title="全屏试玩">
-              <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/></svg>
-            </button>
-          </div>
-          <div class="tricks" role="group" aria-label="试播动作">
-            <button data-action="1">探爪</button><button data-action="2">追尾</button>
-            <button data-action="4">伸懒腰</button><button data-action="5">洗脸</button>
-            <button data-action="6">扑玩</button><button data-action="9">弓背</button>
-            <button data-action="10">玩球</button><button data-action="11">舔毛</button>
-            <button data-action="7">蜷睡</button>
+
+            <div class="guide">它盯上了光点<svg viewBox="0 0 52 55" fill="none"><path d="M43 3C41 25 25 41 7 47M11 35l-5 13 15 2" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/></svg></div>
           </div>
         </div>
-        <button type="button" class="orbit" aria-pressed="false" title="左右拖动，从不同角度看墨团"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 8a10 5 0 1 0 18 0M3 8l3 2M3 8l-1 4M6 6c6-3 14-1 15 2M12 10v9m-3-3 3 3 3-3"/></svg>环视 360°</button>
-        <button type="button" class="pause-cat" title="暂停动画" aria-label="暂停动画"><svg class="icon" aria-hidden="true"><use href="#pause"/></svg></button>
-        <p class="play-status" role="status"></p>
-        <div class="fallback" hidden>暂时无法加载 3D 墨团。<button type="button">重试</button> 或 <a href="#chase">观看动画</a></div>
-        <noscript><p>请开启 JavaScript 试玩 3D 墨团，或<a href="chase-3d.gif">观看追逐动画</a>。</p></noscript>
+        <button type="button" class="pause-cat pause-show" title="暂停展示" aria-label="暂停展示"><svg class="icon" aria-hidden="true"><use href="#pause"/></svg></button>
+        <div class="legend">
+          <span class="mouse-label">在整页移动鼠标，单击探爪，双击扑玩。</span><span class="touch-label">轻点页面，带墨团四处走走。</span>
+          <a href="#playground" class="text-link">更多玩法 <svg class="icon down-right" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <noscript><p>开启 JavaScript 试玩 3D 墨团，或<a href="chase-3d.gif">观看追逐动画</a>。</p></noscript>
       </section>
     </div>
   </header>
@@ -289,7 +263,8 @@
       <div class="answers">
         <details>
           <summary>网页版能怎么玩？</summary>
-          <p>移动鼠标或用手指拖动玩具。选激光笔时，单击探爪，双击扑玩。全屏下点「环视 360°」，左右拖动就能从不同角度观察墨团。键盘可用方向键和空格。网页和桌面版共用 Rust 的 3D 形体和动作代码，试玩仅在当前页面内运行。跨窗口跟随、阅读避让和个人库在 Windows 版中提供。</p>
+          <p>页首的大猫会循环演示动作。移动鼠标或轻点页面，小墨团会跟你从页首跑到页尾。把指针停在段落里，它会找个角落等你。滚动页面时，停稳的墨团会向左或向右追尾。</p>
+          <p>打开右下角的「桌宠互动」换毛色、试动作或全屏环视。点旁边的暂停键可以暂时隐藏桌宠。按 <kbd>Ctrl + Alt + K</kbd> 固定或召回，<kbd>Ctrl + Alt + R</kbd> 切换阅读避让。网页只响应本页操作。跨窗口跟随、模型导入和个人库在 Windows 版中提供。</p>
         </details>
         <details>
           <summary>怎么安装和更新？</summary>
@@ -322,6 +297,66 @@
       <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.11.0/MouseFeat-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
     </div>
   </footer>
+  <aside id="playground" aria-label="整页桌宠" data-state="loading">
+    <div class="field" tabindex="-1" role="group" aria-label="引导墨团" aria-describedby="instructions">
+      <div class="shade" aria-hidden="true"></div>
+      <canvas class="cat" aria-hidden="true"></canvas>
+      <div class="target" data-toy="laser" aria-hidden="true">
+        <i class="point"></i>
+        <svg class="yarn" viewBox="0 0 90 70"><path d="M56 42C72 66 79 48 85 59" stroke="#bd4826" stroke-width="2.8" fill="none"/><circle cx="35" cy="36" r="27" fill="#fa793a" stroke="#c94e24" stroke-width="2.4"/>
+          <g stroke-linecap="round" fill="none"><path d="M13 20q22 6 36 39M10 26q20 5 31 36M8 32q18 5 25 30M26 11q21 4 35 23M20 14q30 10 40 31M28 26q17-6 24-11M34 32q19-6 23-11M39 39q10-3 19-12M10 45l9-7m-5 14 10-9m-4 15 8-10" stroke="#d64c1d" stroke-width="2.4"/><path d="M15 18q17 4 31 29M34 28q12-4 18-9" stroke="#ffb277" stroke-width="2.8"/></g></svg>
+        <svg class="wand" viewBox="0 0 136 146"><path d="M16 124Q16 68 54 66L127 8" stroke="#312c29" stroke-width="2" fill="none"/><path d="M54 66L127 8" stroke="#bf7740" stroke-linecap="round" stroke-width="7"/><path d="M104 26L128 7" stroke="#4d332a" stroke-width="10" stroke-linecap="round"/><path d="M17 106Q-2 93 8 76Q24 82 17 106M16 106Q19 84 35 85Q36 103 16 106" fill="#13a99d"/><circle cx="16" cy="122" r="15" fill="#ff7e39"/><circle cx="12" cy="119" r="6" fill="#ffa460"/></svg>
+      </div>
+    </div>
+    <p id="instructions" class="sr-only">在整个页面移动鼠标或触摸。按方向键移动玩具，空格探爪，回车扑玩。按 Esc 收起菜单或退出全屏。</p>
+    <p class="play-status" role="status"></p>
+    <div class="dock">
+      <div class="controller" id="controls" hidden>
+        <div class="panel-head">
+          <strong>整页互动</strong>
+          <button class="pin" type="button" aria-pressed="false" title="固定在当前位置">固定休息</button>
+          <button class="read" type="button" aria-pressed="true" title="在文字旁停下，留出阅读空间">阅读避让</button>
+        </div>
+        <div class="toolbar" role="group" aria-label="玩具和毛色">
+          <div class="tools" role="group" aria-label="玩具">
+            <button type="button" data-tool="laser" aria-pressed="true" title="激光笔"><i></i>激光笔</button>
+            <button type="button" data-tool="ball" aria-pressed="false" title="毛线球"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11.5" r="9"/><path d="M4 6q8 2 11 13M2.6 9q7 2 9 11M8 3q9 4 11 12M8 8l6-4M11 10l6-5M13 13l6-5M4 17l4-5M6 19l4-4M12 20c6-2 7 4 10 0"/></svg>毛线球</button>
+            <button type="button" data-tool="wand" aria-pressed="false" title="逗猫棒"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 22 12 9M10 12C7 5 15 1 22 2 21 11 16 13 10 12ZM10 12l8-7M9 15q8-3 9 2"/></svg>逗猫棒</button>
+          </div>
+          <div class="coats" role="group" aria-label="毛色">
+            <button type="button" data-coat="0" aria-label="墨黑" title="墨黑" aria-pressed="true"></button>
+            <button type="button" data-coat="1" aria-label="蜜橘" title="蜜橘" aria-pressed="false"></button>
+            <button type="button" data-coat="2" aria-label="奶白" title="奶白" aria-pressed="false"></button>
+          </div>
+          <button type="button" class="expand" aria-label="全屏试玩" title="全屏试玩">
+            <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/></svg>
+          </button>
+        </div>
+        <div class="tricks" role="group" aria-label="试播动作">
+          <button data-action="1">探爪</button><button data-action="2">追尾</button>
+          <button data-action="4">伸懒腰</button><button data-action="5">洗脸</button>
+          <button data-action="6">扑玩</button><button data-action="9">弓背</button>
+          <button data-action="10">玩球</button><button data-action="11">舔毛</button>
+          <button data-action="12">张望</button><button data-action="7">蜷睡</button>
+        </div>
+        <details class="tips">
+          <summary>鼠标怎么玩？</summary>
+          <p>空白处单击探爪，双击扑玩，追赶时双击提速，四连击开传送门。长按蜷睡，拖动让它抓住玩具，来回晃会头晕。</p>
+          <p>停稳后滚轮上下追尾。三连击或双击中键固定，再用相同手势解除。浏览器占用中键时，用上方的「固定休息」。</p>
+        </details>
+      </div>
+      <div class="launcher">
+        <button class="summon" type="button" aria-expanded="false" aria-controls="controls">
+          <img src="site/paw.svg?v=3d" width="25" height="25" alt=""><span>桌宠互动</span>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <button type="button" class="mute" title="隐藏桌宠" aria-label="隐藏桌宠"><svg class="icon" aria-hidden="true"><use href="#pause"/></svg></button>
+      </div>
+    </div>
+    <button type="button" class="orbit" aria-pressed="false" title="左右拖动，从不同角度看墨团"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M3 8a10 5 0 1 0 18 0M3 8l3 2M3 8l-1 4M6 6c6-3 14-1 15 2M12 10v9m-3-3 3 3 3-3"/></svg>环视 360°</button>
+    <button type="button" class="pause-cat" title="暂停动画" aria-label="暂停动画"><svg class="icon" aria-hidden="true"><use href="#pause"/></svg></button>
+    <div class="fallback" hidden>暂时无法加载墨团。<button type="button">重试</button> 或 <a href="#chase">观看动画</a></div>
+  </aside>
   <dialog id="preview" aria-label="查看演示">
     <form method="dialog"><button aria-label="关闭预览" autofocus><svg class="icon" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button></form>
     <img alt="">

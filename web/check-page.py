@@ -35,12 +35,13 @@ def capture(page, name):
         page.screenshot(path=args.shots / f"{name}.png")
 
 
-def wait_ready(page):
+def wait_ready(page, show=True):
     assert page.goto(url, wait_until="domcontentloaded").status == 200
     assert "3D" in page.title() and "MouseFeat" in page.title()
     page.wait_for_selector('#playground[data-state="ready"]')
-    page.locator(".cat").wait_for(state="visible")
-    assert page.locator(".poster").is_hidden()
+    if show:
+        page.wait_for_selector(".stage.running .cat")
+        assert page.locator(".poster").is_hidden()
 
 
 def exercise(browser, w, h):
@@ -54,57 +55,69 @@ def exercise(browser, w, h):
     wait_ready(p)
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     room = p.locator("#playground")
-    stage = p.locator(".stage")
-    area = stage.bounding_box()
+    field = p.locator(".field")
+    capture(p, f"home-{w}")
+    p.locator(".pause-show").click()
+    p.wait_for_timeout(100)
+    hero = p.locator(".stage .cat").get_attribute("style")
+    if mobile:
+        p.touchscreen.tap(11, h * .28)
+    else:
+        p.mouse.move(11, h * .28)
+    p.wait_for_selector("#playground.playing .cat")
+    p.wait_for_function("() => document.querySelector('.field .cat').style.width")
+    assert p.locator(".stage .cat").get_attribute("style") == hero
+    assert field.bounding_box()["height"] == h
+    assert field.evaluate("e=>getComputedStyle(e).pointerEvents") == "none"
+    p.locator(".pause-show").click()
+    p.locator("nav a[href='#playground']").click()
     toolbar = p.locator(".toolbar").bounding_box()
     assert 0 <= toolbar["x"] and toolbar["x"] + toolbar["width"] <= w + 1
-    capture(p, f"home-{w}")
-    start = p.locator(".cat").get_attribute("style")
-    if mobile:
-        stage.tap(position={"x":40, "y":95})
-    else:
-        p.mouse.move(area["x"] + 40, area["y"] + 95, steps=6)
-    p.locator("#playground.playing").wait_for()
-    p.wait_for_function("old => document.querySelector('.cat').getAttribute('style')!==old", arg=start)
-    stage.press("ArrowRight")
-    stage.press("Space")
-    assert "探爪" in p.locator(".play-status").inner_text()
+    assert p.locator(".controller").evaluate("e=>e.scrollWidth<=e.clientWidth")
+    capture(p, f"panel-{w}")
     for tool, coat in [("ball", 1), ("wand", 2), ("laser", 0)]:
         p.locator(f'[data-tool="{tool}"]').click()
-        p.locator(f'.target[data-toy="{tool}"]').wait_for(state="attached")
+        p.locator(f'.field .target[data-toy="{tool}"]').wait_for(state="attached")
         p.locator(f'[data-coat="{coat}"]').click()
         assert p.locator(f'[data-coat="{coat}"]').get_attribute("aria-pressed") == "true"
+    for code in [1,2,4,5,6,9,10,11,12,7]:
+        p.locator(f'[data-action="{code}"]').click()
+    assert p.locator('[data-action="7"]').inner_text() == "唤醒"
+    p.locator('[data-action="7"]').click()
     p.locator(".expand").click()
     p.locator("#playground.expanded").wait_for()
     assert abs(room.bounding_box()["width"] - w) < 2
+    field.press("ArrowRight")
+    field.press("Space")
+    assert "探爪" in p.locator(".play-status").inner_text()
     p.locator(".orbit").click()
-    stage.press("ArrowLeft")
+    field.press("ArrowLeft")
     p.wait_for_timeout(500)
     assert p.locator(".orbit").get_attribute("aria-pressed") == "true"
-    a = stage.screenshot()
+    a = field.screenshot()
     p.mouse.move(w * .25, h * .32)
     p.mouse.down()
     p.mouse.move(w * .67, h * .32, steps=9)
     p.mouse.up()
     p.wait_for_timeout(400)
-    assert a != stage.screenshot()
+    assert a != field.screenshot()
     capture(p, f"orbit-{w}")
     p.locator(".orbit").click()
-    for code in [1,2,4,5,6,9,10,11,7]:
-        p.locator(f'[data-action="{code}"]').click()
-    assert p.locator('[data-action="7"]').inner_text() == "唤醒"
+    p.locator('[data-action="7"]').click()
     p.wait_for_timeout(1400)
     capture(p, f"sleep-{w}")
     p.locator('[data-action="7"]').click()
-    p.locator(".pause-cat").click()
+    p.locator("#playground .pause-cat").click()
     assert p.locator("#playground.paused").count() == 1
     p.wait_for_timeout(170)
-    paused = stage.screenshot()
+    paused = field.screenshot()
     p.wait_for_timeout(200)
-    assert paused == stage.screenshot()
-    p.locator(".pause-cat").click()
+    assert paused == field.screenshot()
+    p.locator("#playground .pause-cat").click()
     p.keyboard.press("Escape")
     p.locator("#playground.expanded").wait_for(state="detached")
+    p.keyboard.press("Escape")
+    assert p.locator(".controller").is_hidden()
     p.locator("nav a[href='#demo']").click()
     for tab, movie in [("avoid","vault.gif"), ("rest","feline.gif"), ("chase","chase-3d.gif")]:
         p.locator(f".tabs a[href='#{tab}']").click()
@@ -138,18 +151,147 @@ def exercise(browser, w, h):
     p.locator(".answers summary").first.click()
     assert p.locator(".answers details[open]").count() == 1
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+    p.evaluate("window.scrollTo(0,document.documentElement.scrollHeight)")
+    p.wait_for_timeout(200)
+    assert p.locator(".stage").bounding_box()["y"] < -100
+    if mobile:
+        p.touchscreen.tap(10, h * .46)
+    else:
+        p.mouse.move(10, h * .46)
+    p.wait_for_function("() => document.querySelector('.field .cat').getBoundingClientRect().left + document.querySelector('.field .cat').getBoundingClientRect().width/2 < 135")
+    capture(p, f"footer-{w}")
+    p.locator(".summon").click()
+    p.locator(".pin").click()
+    assert room.evaluate("e=>e.classList.contains('pinned')")
+    p.locator(".pin").click()
+    p.locator(".mute").click()
+    assert field.evaluate("e=>getComputedStyle(e).opacity") == "0"
+    p.locator(".mute").click()
+    assert field.evaluate("e=>getComputedStyle(e).opacity") == "1"
     assert not errors, errors
     p.close()
     print(f"PASS {url} {w}x{h}: chase, toys, coats, orbit, actions, demos and guides")
 
 
+def page_gestures(browser):
+    p = browser.new_page(viewport={"width":1440, "height":920})
+    p.set_default_timeout(35000 if args.live else 10000)
+    # Observe actual Worker results without changing the simulation.
+    p.add_init_script("""
+      window.track = {page:0, hero:0, codes:[], max:{}, last:{}};
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({data})=>{
+            if (!("speed" in data)) return;
+            if (!this.play) {track.hero++; return}
+            track.page++;
+            track.last=data;
+            for (const k of ["speed","boost","portal","grip","dizzy","pass","nap"])
+              track.max[k] = Math.max(track.max[k] || 0, data[k]);
+          });
+        }
+        postMessage(data, ...rest) {
+          if ("gestures" in data) {
+            this.play=true;
+            if (data.command) track.codes.push(data.command);
+          }
+          return super.postMessage(data,...rest);
+        }
+      };
+    """)
+    errors = []
+    p.on("pageerror", lambda ex: errors.append(str(ex)))
+    wait_ready(p)
+    mouse = p.mouse
+    wait = p.wait_for_function
+    def seen(cmd):
+        wait("n => track.codes.includes(n)", arg=cmd)
+    mouse.move(22, 430)
+    wait("track.page > 2")
+    mouse.click(22, 430)
+    seen(1)
+    mouse.wheel(0, 630)
+    seen(3)
+    wait("scrollY > 500")
+    p.wait_for_timeout(1350)
+    mouse.wheel(0, -140)
+    seen(2)
+    wait("scrollY < 560")
+    p.wait_for_timeout(1300)
+    mouse.move(1404, 430)
+    wait("track.last.speed>100")
+    mouse.dblclick(1404, 430)
+    seen(13)
+    wait("track.max.boost > .15")
+    mouse.dblclick(1404, 430)
+    seen(14)
+    wait("track.max.portal > .9 && track.last.portal === 0")
+    p.wait_for_timeout(420)
+    mouse.dblclick(1404, 430)
+    seen(6)
+    p.wait_for_timeout(450)
+    mouse.down()
+    seen(7)
+    mouse.up()
+    wait("track.last.nap === 1")
+    p.wait_for_timeout(170)
+    start = p.evaluate("track.page")
+    p.wait_for_timeout(280)
+    assert p.evaluate("track.page") == start
+    mouse.move(1404, 470)
+    seen(8)
+    mouse.down()
+    for y in range(480, 760, 30):
+        mouse.move(1404, y)
+        p.wait_for_timeout(30)
+    mouse.up()
+    seen(17)
+    seen(19)
+    wait("track.max.grip>.6 && track.last.grip<.05")
+    mouse.click(1404, 720, button="middle", click_count=2)
+    seen(15)
+    p.wait_for_timeout(250)
+    before = p.evaluate("[track.last.x,track.last.y,track.codes.length]")
+    mouse.move(23, 260)
+    mouse.click(23, 260)
+    mouse.wheel(0, 500)
+    p.wait_for_timeout(650)
+    assert p.evaluate("([x,y,n])=>Math.hypot(track.last.x-x,track.last.y-y)<.1 && track.codes.length===n", before)
+    wait("n=>track.codes.length>n", arg=before[2])
+    assert p.evaluate("[4,5,6,9,10,11,12].includes(track.codes.at(-1))")
+    mouse.click(23, 260, click_count=3)
+    seen(16)
+    # Park by the first paragraph, then move to the opposite margin.
+    p.locator("#demo").evaluate("el=>el.scrollIntoView()")
+    p.wait_for_timeout(400)
+    b = p.locator("#avoid p").first.bounding_box()
+    mouse.move(b["x"]+.43*b["width"],b["y"]+.4*b["height"])
+    p.wait_for_selector("#playground.reading")
+    wait("track.last.speed<1 && !track.last.busy")
+    p.wait_for_function("Number(document.querySelector('.field .cat').style.opacity) > .9")
+    capture(p, "reading")
+    count = p.evaluate("track.hero")
+    mouse.move(1428, b["y"]+b["height"]-6)
+    p.wait_for_selector("#playground.vaulting")
+    p.wait_for_timeout(460)
+    capture(p, "jump")
+    p.wait_for_selector("#playground.vaulting", state="detached")
+    assert p.evaluate("track.hero") == count
+    assert not errors, errors
+    print("PASS full page, scroll, gestures, sleep, pin, vault, hero culling",p.evaluate("track.codes"))
+    p.close()
+
+
 def fallback(browser):
     p = browser.new_page(reduced_motion="reduce")
     p.add_init_script("Object.defineProperty(window,'Worker',{value:undefined})")
-    wait_ready(p)
+    wait_ready(p, show=False)
+    assert p.locator(".poster").is_visible()
     assert p.locator("#playground.paused").count() == 1
-    p.locator(".pause-cat").click()
-    p.locator(".stage").press("Space")
+    p.locator(".mute").click()
+    p.locator(".summon").click()
+    p.locator('[data-action="1"]').click()
     assert "探爪" in p.locator(".play-status").inner_text()
     p.close()
     p = browser.new_page()
@@ -168,6 +310,7 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True)
     for size in [(1440, 920), (390, 844), (820, 900), (320, 718)]:
         exercise(browser, *size)
+    page_gestures(browser)
     if not args.live:
         fallback(browser)
     browser.close()
