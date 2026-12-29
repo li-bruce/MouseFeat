@@ -133,7 +133,7 @@ namespace MouseFeat
         }
         void ConfigureWorkspace()
         {
-            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.9.0";
+            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.10.0";
             Label("WorkspaceTitle").Text=ModeName+" 工坊";
             Label("SwitchTitle").Text="切换到 "+(is3D?"2D":"3D")+" 工坊";
             Label("ImportTitle").Text=workspace.ImportTitle;
@@ -177,12 +177,12 @@ namespace MouseFeat
         void ConfigureTools()
         {
             bool demo=scene!=0;
-            Btn("SkinTab").Visibility=demo || !is3D?Visibility.Visible:Visibility.Collapsed;
+            Btn("SkinTab").Visibility=pet.IsMesh?Visibility.Collapsed:Visibility.Visible;
             Btn("RigTab").Visibility=is3D?Visibility.Visible:Visibility.Collapsed;
             Btn("RigTab").Content=pet.IsMesh?"动作映射":"关节动画";
             Btn("TemplateTab").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Btn("RuleTab").Visibility=scene==2?Visibility.Collapsed:Visibility.Visible;
-            Btn("SkinTab").Content=demo?"场景编辑":CustomPicture(pet)?"素材详情":"造型编辑";
+            Btn("SkinTab").Content=demo?"场景编辑":is3D?"猫咪配色":CustomPicture(pet)?"素材详情":"造型编辑";
         }
     }
 }

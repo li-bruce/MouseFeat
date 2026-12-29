@@ -23,6 +23,8 @@ namespace MouseFeat
             internal int X,Y,Live,Action,Size,Distance,Response,Sleep,Outline,Gestures,Clicks,Wheel,Down,Prop,Cat3D,BoostPercent,PortalClicks,Releases;
             // v4 appends the idle activity policy without changing the previous field offsets.
             internal int FreeMode,FreeDelay,FreeInterval,LookWeight,StretchWeight,GroomWeight,PlayWeight;
+            // v5 extends the field list directly, starting in v4's alignment padding.
+            internal int ArchWeight,BallWeight,LickWeight;
         }
 
         [DefaultDllImportSearchPaths(Location)]
@@ -33,7 +35,7 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v4(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
+        static extern int mf_preview_frame_v5(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame);
 
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
@@ -95,7 +97,7 @@ namespace MouseFeat
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
-                int alpha=mf_preview_frame_v4(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
+                int alpha=mf_preview_frame_v5(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
                 target.AddDirtyRect(new Int32Rect(0,0,w,h));
                 return alpha/255.0;

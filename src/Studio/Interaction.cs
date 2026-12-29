@@ -14,9 +14,9 @@ namespace MouseFeat
     {
         static readonly string[] Keys={"Press","Single","Double","Triple","Hold","Right","Middle","WheelUp","WheelDown"};
         static readonly string[] Events={"左键按下","左键单击","左键双击","左键三连击","左键长按  500 ms","右键按下","中键按下","滚轮向上","滚轮向下"};
-        static readonly string[] Defaults={"click","none","jump","park","sleep","none","park","roll","dizzy"};
+        static readonly string[] Defaults={"none","click","jump","park","sleep","none","park","roll","roll"};
         static readonly string[] Codes={"none","park","next","jump","idle","walk","run","click","drag","roll","dizzy","sleep"};
-        static readonly string[] Titles={"无指令","固定休息 / 解除固定","切换道具","跳跃","待机","移动","冲刺","点击","拖动","翻滚","摇晃","睡眠"};
+        static readonly string[] Titles={"无指令","固定休息 / 解除固定","切换道具","跳跃","待机","移动","冲刺","点击 / 猫探爪","拖动","翻滚 / 猫追尾","摇晃","睡眠"};
         static string Config {get{return Path.Combine(Packs.Root,"play.json");}}
         static string Folder {get{return Path.Combine(Packs.Root,"Pointers");}}
         internal readonly UserControl View;
@@ -42,6 +42,18 @@ namespace MouseFeat
         {
             using(var stream=new MemoryStream(Import.Resource("Interaction.xaml")))View=(UserControl)XamlReader.Load(stream);
             var values=Read();
+            // Migrate only the former default pair. Versioned choices are explicit.
+            object up,down,version;
+            bool legacy=!values.TryGetValue("WheelVersion",out version) || (version is int && (int)version<2);
+            object press,single;
+            if(legacy && values.TryGetValue("Press",out press) && "click".Equals(press) &&
+               values.TryGetValue("Single",out single) && "none".Equals(single)){
+                values["Press"]="none";
+                values["Single"]="click";
+            }
+            if(legacy && (!values.TryGetValue("WheelUp",out up) || "roll".Equals(up)) &&
+               values.TryGetValue("WheelDown",out down) && "dizzy".Equals(down))
+                values["WheelDown"]="roll";
             object saved;
             pointer=Get<ComboBox>("Pointer");
             foreach(string title in new[]{"逗猫棒 · 羽毛","激光点","鱼饵 · 涟漪","仅系统指针"})pointer.Items.Add(title);
@@ -57,6 +69,8 @@ namespace MouseFeat
                 var input=new ComboBox{Width=174,ItemsSource=Titles,VerticalAlignment=VerticalAlignment.Center};
                 int index=values.TryGetValue(Keys[i],out saved)?Array.IndexOf(Codes,saved as string):-1;
                 input.SelectedIndex=index>=0?index:Array.IndexOf(Codes,Defaults[i]);
+                if(Keys[i]=="WheelUp" || Keys[i]=="WheelDown")
+                    input.ToolTip="猫追尾时，上滚向左转，下滚向右转。";
                 System.Windows.Automation.AutomationProperties.SetName(input,Events[i]);
                 System.Windows.Automation.AutomationProperties.SetAutomationId(input,"Binding"+Keys[i]);
                 DockPanel.SetDock(input,Dock.Right);
@@ -170,6 +184,7 @@ namespace MouseFeat
         }
         internal void Save(){
             var config=new Dictionary<string,object>{{"Pointer",props[pointer.SelectedIndex]},{"Hotkeys",Get<CheckBox>("Hotkeys").IsChecked==true},{"Reading",Get<CheckBox>("Reading").IsChecked==true}};
+            config.Add("WheelVersion",2);
             for(int i=0;i<Keys.Length;i++)config.Add(Keys[i],Codes[Mappings[i].SelectedIndex]);
             Packs.WriteJson(Config,config);
             initial=Selections();

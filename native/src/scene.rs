@@ -1,3 +1,5 @@
+#[path = "scene/feline.rs"]
+mod feline;
 use crate::{
     art::Art,
     chase::{self, Effects},
@@ -66,12 +68,40 @@ impl Appearance {
         }
         Self::Model(model)
     }
+    fn is_cat(&self) -> bool {
+        match self {
+            Self::Model(_) => true,
+            Self::Vector(art) => art.is_cat(),
+            _ => false,
+        }
+    }
+    fn with_coat(mut self, coat: Option<&Pet>) -> Self {
+        if let (Self::Model(model), Some(pet)) = (&mut self, coat) {
+            model.set_coat(pet);
+        }
+        self
+    }
     fn selected(base: &Path, opt: &Options) -> Self {
         let custom = !opt.cat_rig.is_empty()
             && safe(&opt.selected)
             && !matches!(opt.selected.as_str(), "枫糖" | "雪绒" | "蓝羽");
         if opt.cat_3d && (opt.selected == "墨团" || custom) {
-            Self::model(&opt.cat_rig)
+            let coat = if custom && opt.selected != "墨团" {
+                let path = base
+                    .join("Pets")
+                    .join(format!("pet-{}.pet.json", opt.selected));
+                limited(&path, 128 * 1024)
+                    .and_then(|v| {
+                        serde_json::from_slice::<Pet>(
+                            v.strip_prefix(&[239, 187, 191]).unwrap_or(&v),
+                        )
+                        .ok()
+                    })
+                    .filter(|p| p.version == 1 && p.name == opt.selected)
+            } else {
+                None
+            };
+            Self::model(&opt.cat_rig).with_coat(coat.as_ref())
         } else {
             Self::load(base, &opt.selected)
                 .unwrap_or_else(|| Self::from_pet(CAT, "墨团").expect("embedded cat"))
@@ -137,15 +167,16 @@ impl Appearance {
         }
     }
     fn clip_duration(&self, index: usize) -> Option<f64> {
+        let state = *crate::model::STATES.get(leisure::FIRST + index)?;
         match self {
-            Self::Mesh(m) => m.duration(crate::model::STATES[leisure::FIRST + index]),
-            Self::Frames(m) => m.duration(crate::model::STATES[leisure::FIRST + index]),
+            Self::Mesh(m) => m.duration(state),
+            Self::Frames(m) => m.duration(state),
             _ => None,
         }
     }
     fn free_length(&self, index: usize) -> f64 {
         self.clip_duration(index)
-            .unwrap_or(leisure::DURATIONS[index])
+            .unwrap_or_else(|| leisure::duration(index))
     }
 }
 
@@ -602,6 +633,7 @@ pub struct Scene {
     skin: Appearance,
     leisure: Schedule,
     release: leisure::Release,
+    cat: feline::Performance,
     /// Capture the target once when the user leaves the pet to itself.
     /// The live pointer is still supplied to the compositor's safety mask.
     pinned_input: Option<Input>,
@@ -613,9 +645,7 @@ impl Scene {
     pub fn load(c: &mut Controls, probe: bool) -> Self {
         let base = data_root();
         let mut opt: Options = limited(&base.join("options.json"), 128 * 1024)
-            .and_then(|v| {
-                serde_json::from_slice(v.strip_prefix(&[239, 187, 191]).unwrap_or(&v)).ok()
-            })
+            .and_then(|v| Options::read(v.strip_prefix(&[239, 187, 191]).unwrap_or(&v)))
             .unwrap_or_default();
         opt.size = opt.size.clamp(60, 200);
         opt.sleep = opt.sleep.clamp(3, 120);
@@ -663,6 +693,7 @@ impl Scene {
             skin,
             leisure: Schedule::default(),
             release: leisure::Release::default(),
+            cat: Default::default(),
             pinned_input: None,
             play: Interaction::default(),
             motion: Motion::new(),
@@ -676,6 +707,7 @@ impl Scene {
         let parked = c.fixed();
         if self.play.parked != parked || c.mode != self.play.mode {
             self.leisure.cancel();
+            self.cat = Default::default();
             self.pinned_input = None;
             self.play.action = Action::None;
             if parked {
@@ -774,6 +806,7 @@ impl Scene {
     pub fn resume(&mut self) {
         self.leisure.cancel();
         self.release = leisure::Release::default();
+        self.cat = Default::default();
         self.play.effects = Effects::default();
         if !self.play.parked {
             if let Some(pose) = self.play.last {
@@ -866,6 +899,7 @@ impl Scene {
                 && a.rest.target.is_none()
                 && !a.rest.animating()
                 && a.action == Action::None
+                && !self.cat.active()
                 && a.pounce.is_none()
                 && !a.effects.busy()
                 && !self.motion.chasing()
@@ -875,7 +909,7 @@ impl Scene {
             self.release.settle(&mut p, now);
             return p;
         }
-        let rules = Rules::from_options(&self.opt, a.parked);
+        let rules = Rules::from_options(&self.opt, a.parked, self.skin.is_cat());
         if let Some((index, phase)) = self
             .leisure
             .sample(now, rules, |i| self.skin.free_length(i))
@@ -911,7 +945,10 @@ impl Scene {
         let a = &mut self.play;
         let playing = a.mode != Mode::Off;
         let opt = a.tuned.as_ref().unwrap_or(&self.opt);
-        if playing && (f.clicks != 0 || f.wheel != 0 || a.action != Action::None) {
+        let cat = self.skin.is_cat();
+        if (playing || (cat && opt.gestures))
+            && (f.clicks != 0 || f.wheel != 0 || a.action != Action::None)
+        {
             self.motion.wake();
         }
         let boost = a.effects.speed(dt);
@@ -924,8 +961,8 @@ impl Scene {
             dt,
             f.dpi * self.opt.size as f32 / 100.,
             opt,
-            if playing { 0 } else { f.clicks },
-            if playing { 0 } else { f.wheel },
+            if playing || cat { 0 } else { f.clicks },
+            if playing || cat { 0 } else { f.wheel },
             f.down,
             false,
         );
@@ -933,12 +970,18 @@ impl Scene {
         p.portal = 0.;
         p.gate = 0.;
         if a.effects.crossing() {
+            self.cat = Default::default();
             a.effects.warp(&mut p, f, opt, dt, &mut self.motion);
             a.last = Some(p);
             return p;
         }
         if a.reading || a.rest.target.is_some() || a.rest.animating() {
-            let enabled = a.reading && !a.parked && a.action == Action::None;
+            let enabled = a.reading
+                && !a.parked
+                && a.action == Action::None
+                && !self.cat.active()
+                && f.wheel == 0
+                && f.clicks == 0;
             if a.rest.apply(
                 f,
                 &mut p,
@@ -1016,6 +1059,20 @@ impl Scene {
                 a.pounce = None;
             }
         }
+        // A cat never enters the generic screen-space spin. Keep the
+        // displayed offsets out of a.last, which owns the pin/resume anchor.
+        let mut request = None;
+        if cat && !a.parked {
+            if matches!(a.action, Action::Roll | Action::Click) {
+                request = Some((std::mem::take(&mut a.action), a.sign));
+            } else if !playing && opt.gestures {
+                if f.wheel != 0 {
+                    request = Some((Action::Roll, f.wheel.signum() as f64));
+                } else if f.clicks > 0 {
+                    request = Some((Action::Click, 1.));
+                }
+            }
+        }
         let duration = match &self.skin {
             Appearance::Mesh(m) => a.action.cue().and_then(|cue| m.duration(cue)),
             Appearance::Frames(m) => a.action.cue().and_then(|cue| m.duration(cue)),
@@ -1027,6 +1084,18 @@ impl Scene {
             !a.parked && a.rest.target.is_none() && self.motion.chasing(),
         );
         a.last = Some(p);
+        if cat && !a.parked {
+            let busy = self.motion.chasing()
+                || p.speed > 68.
+                || p.run > 0.52
+                || p.lift > 0.1
+                || p.grip > 0.15
+                || a.effects.busy()
+                || a.pounce.is_some()
+                || a.action != Action::None
+                || a.rest.target.is_some();
+            self.cat.advance(&mut p, request, busy, dt);
+        }
         p
     }
     pub fn extent(&self, scale: f32) -> i32 {
@@ -1104,6 +1173,9 @@ impl Scene {
                     .fish(s, self.pinned_input.unwrap_or(f), p, left, top, dt)
             }
         }
+        if p.cat.ball > 0. {
+            feline::draw_ball(s, p, x, y);
+        }
     }
     pub fn uses_mesh(&self) -> bool {
         matches!(self.skin, Appearance::Mesh(_))
@@ -1127,7 +1199,11 @@ impl Scene {
             }
             return refresh.min(60);
         }
-        if self.release.playing() || self.play.rest.animating() || self.play.effects.busy() {
+        if self.cat.active()
+            || self.release.playing()
+            || self.play.rest.animating()
+            || self.play.effects.busy()
+        {
             return refresh;
         }
         let perched = self.play.rest.target.is_some() && !self.has_pointer();
@@ -1168,6 +1244,9 @@ impl Scene {
 #[cfg(test)]
 #[path = "scene/commands.rs"]
 mod commands;
+#[cfg(test)]
+#[path = "scene/feline_tests.rs"]
+mod feline_tests;
 #[cfg(test)]
 #[path = "scene/leisure_tests.rs"]
 mod leisure_tests;
@@ -1326,13 +1405,17 @@ mod tests {
             },
             ..Default::default()
         };
-        for event in 0..4 {
+        for event in 0..6 {
             let mut scene = Scene::new(
                 Options {
                     gestures: true,
                     ..Default::default()
                 },
-                Appearance::from_pet(CAT, "墨团").unwrap(),
+                if event >= 4 {
+                    Appearance::from_pet(FOX, "枫糖").unwrap()
+                } else {
+                    Appearance::from_pet(CAT, "墨团").unwrap()
+                },
             );
             let pose = Pose {
                 x: 126.,
@@ -1352,22 +1435,27 @@ mod tests {
                 block: None,
             });
             assert!(scene.hz(&pose, 0., 60) < 60);
-            if event < 2 {
+            if event < 2 || event >= 4 {
                 let first = scene.pose(
                     Input {
-                        clicks: if event == 0 { 1 } else { 0 },
-                        wheel: if event == 1 { 120 } else { 0 },
+                        clicks: if event % 4 == 0 { 1 } else { 0 },
+                        wheel: if event % 4 == 1 { 120 } else { 0 },
                         ..f
                     },
                     dt,
                 );
                 assert!((first.x - pose.x).abs() < 6.);
                 let next = scene.pose(f, dt);
-                assert!(if event == 0 {
-                    next.hit > 0.
-                } else {
-                    next.roll > 0.
-                });
+                match event {
+                    4 => assert!(next.hit > 0.),
+                    5 => assert!(next.roll > 0.),
+                    _ => {
+                        // The paragraph anchor is far from the cursor:
+                        // cats must resume pursuit instead of tumbling.
+                        assert!(scene.motion.chasing());
+                        assert_eq!((next.roll, next.cat.turn), (0., 0.));
+                    }
+                }
             } else {
                 let point = (event == 2).then_some((470, 200));
                 scene.caret(point, true);
@@ -1693,7 +1781,7 @@ mod tests {
         for _ in 0..5 {
             scene.pose(f, 1. / 60.);
         }
-        assert!(scene.pose(f, 1. / 60.).roll.abs() > 0.);
+        assert_eq!(scene.pose(f, 1. / 60.).roll, 0., "no roll during pursuit");
         c.switch(Mode::Off);
         scene.control(&mut c, false);
         let p = scene.pose(f, 1. / 60.);

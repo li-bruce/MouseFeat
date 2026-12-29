@@ -21,7 +21,7 @@ namespace MouseFeat
         internal const int MaxBytes=32768;
         const int MaxFrames=16;
         static readonly string[] Motions=Clips.AllStates;
-        static readonly string[] Titles=new[]{"待机","移动","冲刺","点击","拖动","翻滚","摇晃","睡眠","追赶","加速","传送门"}.Concat(Clips.FreeTitles).ToArray();
+        static readonly string[] Titles=new[]{"待机","小步慢跑","大步狂奔","探爪","拖动","追尾","摇晃","蜷睡","追赶","加速","传送门"}.Concat(Clips.FreeTitles).ToArray();
         static readonly string[] FreeHints={
             "张望 · 2.4 秒。先抬头，身体稍后跟上，尾尖慢半拍回摆。",
             "伸懒腰 · 2 秒。前腿向前，肩背压低，停一拍后收回。",

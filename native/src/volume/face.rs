@@ -6,6 +6,7 @@ use super::V;
 pub(super) struct Face {
     pub(super) open: f32,
     pub(super) look: f32,
+    pub(super) iris: V,
 }
 
 impl Face {
@@ -29,7 +30,7 @@ impl Face {
         if v * v > round {
             return None;
         }
-        let iris = V(194., 215., 117.) + V(40., 20., 14.) * v;
+        let iris = self.iris + V(40., 20., 14.) * v;
         let px = u + 0.026 - self.look * x.signum();
         let py = v + 0.04;
         let pupil = px * px + py * py;
@@ -46,6 +47,8 @@ impl Face {
                 V(6., 6., 12.) + V(9., 8., 12.) * (0.6 - v).max(0.)
             }
         };
+        // As the lids meet the luminous ring gives way to a dark crease.
+        let c = c.mix(V(7., 6., 12.), (1. - 6. * self.open).max(0.));
         Some(u32::from_le_bytes([c.0 as u8, c.1 as u8, c.2 as u8, 255]))
     }
 }

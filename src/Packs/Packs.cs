@@ -33,6 +33,7 @@ namespace MouseFeat
         public string CatRig = "";
         public int FreeMode=1, FreeDelay=5, FreeInterval=9;
         public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
+        public int ArchWeight=1, BallWeight=2, LickWeight=3;
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }

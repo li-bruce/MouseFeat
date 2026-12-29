@@ -251,6 +251,16 @@ namespace MouseFeat
                 File.Copy("examples/蓝羽/walk.png",Path.Combine(project,"walk.png"));
                 var interactive=new Interaction();
                 Checks.Require(interactive.Mappings.Length==9 && interactive.Get<CheckBox>("Reading").IsChecked==true,"interaction defaults");
+                Checks.Require(interactive.Mappings[0].SelectedIndex==0 && interactive.Mappings[1].SelectedIndex==7 &&
+                    interactive.Mappings[7].SelectedIndex==9 && interactive.Mappings[8].SelectedIndex==9,
+                    "single click probes, both wheels chase tail");
+                File.WriteAllText(Path.Combine(tmp,"play.json"),"{\"Press\":\"click\",\"Single\":\"none\",\"WheelUp\":\"roll\",\"WheelDown\":\"dizzy\"}");
+                var migrated=new Interaction();
+                Checks.Require(migrated.Mappings[8].SelectedIndex==9 && migrated.Mappings[0].SelectedIndex==0 &&
+                    migrated.Mappings[1].SelectedIndex==7,"legacy click and wheel defaults migrate together");
+                migrated.Mappings[8].SelectedIndex=10;
+                migrated.Save();
+                Checks.Require(new Interaction().Mappings[8].SelectedIndex==10,"explicit wheel mapping survives a reload");
                 interactive.Get<CheckBox>("Reading").IsChecked=false;
                 interactive.Mappings[2].SelectedIndex=6;
                 interactive.ImportPointer(Path.Combine(idle,"0001.png"));
@@ -277,7 +287,11 @@ namespace MouseFeat
                     trial.OpenWorkspace(true);
                     Card(trial,0);
                     Checks.Require(trial.Is3D && trial.Get<Button>("RigTab").Visibility==Visibility.Visible &&
-                        trial.Get<Button>("SkinTab").Visibility==Visibility.Collapsed,"3D ink cat exposes rig tools only");
+                        trial.Get<Button>("SkinTab").Visibility==Visibility.Visible,"3D ink cat exposes rig and coat tools");
+                    Click(trial.Get<Button>("SkinTab"));
+                    Checks.Require(trial.Get<StackPanel>("Coat").Visibility==Visibility.Visible &&
+                        trial.Get<StackPanel>("Parts").Visibility==Visibility.Collapsed &&
+                        trial.Get<StackPanel>("CatSwatches").Children.Count==3,"3D exposes supported coat colors only");
                     Click(trial.Get<Button>("RuleTab"));
                     Click(trial.Get<Button>("BasicRules"));
                     Checks.Require(!trial.Get<Button>("TestBoost").IsEnabled && !trial.Get<Button>("TestPortal").IsEnabled,"basic profile");
@@ -364,7 +378,7 @@ namespace MouseFeat
                     var actions=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
                     Library(studio,render);
                     Card(studio,0);
-                    Checks.Require(actions.Children.Count==9 && actions.Columns==5 && actions.Rows==2 &&
+                    Checks.Require(actions.Children.Count==10 && actions.Columns==5 && actions.Rows==2 &&
                         studio.Get<Button>("RigTab").Visibility==Visibility.Collapsed &&
                         studio.Get<Button>("SkinTab").Visibility==Visibility.Visible,"2D controls follow the selected pet");
                     if(render)Capture(studio,"studio");
@@ -374,12 +388,13 @@ namespace MouseFeat
                     Card(studio,0);
                     Checks.Require(studio.Is3D && !Packs.LoadOptions().Cat3D,"preview leaves desktop unchanged");
                     if(render)Capture(studio,"studio-3d");
-                    for(int i=1;i<8;i++){
+                    for(int i=1;i<9;i++){
                         Click((Button)actions.Children[i]);
                         studio.TestFrame();
+                        if(i==5 || i==6)Checks.Require(studio.Get<TextBlock>("Tip").Text.Contains(i==5?"向左追尾":"向右追尾"),"directional wheel preview");
                         if(render && i==2)Capture(studio,"studio-3d-run");
                     }
-                    var chase=(Button)actions.Children[8];
+                    var chase=(Button)actions.Children[9];
                     Click(chase);
                     studio.TestFrame();
                     Checks.Require(chase.Content.ToString()=="追赶" && chase.Visibility==Visibility.Visible &&
@@ -456,7 +471,7 @@ namespace MouseFeat
                     Checks.Require(studio.AtHome && cards.Children.Count==3 && LocalScenes.All().Length==0,"scene removal");
                     studio.OpenWorkspace(false);
                     Card(studio,0);
-                    for(int i=0;i<8;i++){Click((Button)actions.Children[i]);studio.TestFrame();}
+                    for(int i=0;i<9;i++){Click((Button)actions.Children[i]);studio.TestFrame();}
                     Click((Button)actions.Children[0]);
                     var economy=studio.Get<CheckBox>("Economy");
                     Checks.Require(economy.IsChecked==true,"economy default");
@@ -464,7 +479,9 @@ namespace MouseFeat
                     economy.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                     Click(studio.Get<Button>("SkinTab"));
                     ((ComboBox)((DockPanel)studio.Get<StackPanel>("Parts").Children[0]).Children[1]).SelectedIndex=1;
-                    Checks.Require(!studio.Is3D && studio.Get<Button>("RigTab").Visibility==Visibility.Collapsed,"edited skin stays in 2D");
+                    Checks.Require(!studio.Is3D && studio.Get<Button>("RigTab").Visibility==Visibility.Collapsed &&
+                        actions.Children.Count==9 && ((Button)actions.Children[5]).Content.ToString()==Clips.Titles[5],
+                        "editing the cat into a non-cat restores regular 2D actions");
                     if(render){studio.TestFrame(); Capture(studio,"editor");}
                     studio.Apply();
                     Checks.Require(!Packs.LoadOptions().Economy && !Packs.LoadOptions().Cat3D,"save 2.5D edited skin");

@@ -6,13 +6,26 @@ use std::f64::consts::{PI, TAU};
 
 pub const FIRST: usize = 11;
 pub const DURATIONS: [f64; 4] = [2.4, 2.0, 2.4, 1.6];
+// Indices 0..4 are the portable frame/GLB slots. Only the two procedural
+// cat renderers can request the remaining channels, never an imported mesh.
+pub const COUNT: usize = 7;
+const EXTRA: [(&str, f64); 3] = [("arch", 2.25), ("ball", 3.2), ("lick", 2.8)];
+pub fn duration(i: usize) -> f64 {
+    DURATIONS
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| EXTRA[i - DURATIONS.len()].1)
+}
 pub fn slot(state: &str) -> Option<usize> {
     match state {
         "look" => Some(FIRST),
         "stretch" => Some(FIRST + 1),
         "groom" => Some(FIRST + 2),
         "play" => Some(FIRST + 3),
-        _ => None,
+        _ => EXTRA
+            .iter()
+            .position(|(name, _)| state == *name)
+            .map(|i| STATES.len() + i),
     }
 }
 
@@ -20,10 +33,10 @@ pub fn slot(state: &str) -> Option<usize> {
 pub struct Rules {
     pub delay: f64,
     pub interval: f64,
-    weights: [u32; 4],
+    weights: [u32; COUNT],
 }
 impl Rules {
-    pub fn from_options(opt: &Options, manual: bool) -> Self {
+    pub fn from_options(opt: &Options, manual: bool, cat: bool) -> Self {
         Self {
             delay: if manual {
                 0.36
@@ -36,6 +49,9 @@ impl Rules {
                 opt.stretch_weight,
                 opt.groom_weight,
                 opt.play_weight,
+                if cat { opt.arch_weight } else { 0 },
+                if cat { opt.ball_weight } else { 0 },
+                if cat { opt.lick_weight } else { 0 },
             ]
             .map(|w| w.clamp(0, 10) as u32),
         }
@@ -83,7 +99,7 @@ impl Schedule {
         self.active.is_some()
     }
 
-    fn choose(&mut self, mut pool: [u32; 4]) -> Option<usize> {
+    fn choose(&mut self, mut pool: [u32; COUNT]) -> Option<usize> {
         let mut total: u32 = pool.iter().sum();
         if total == 0 {
             return None;
@@ -198,13 +214,24 @@ impl Release {
         }
         p.wash = k as f32 * next.wash;
         p.stretch = k as f32 * next.stretch;
+        let k = k as f32;
+        p.cat.arch = k * next.cat.arch;
+        p.cat.jaw = k * next.cat.jaw;
+        p.cat.lick = k * next.cat.lick;
+        p.cat.tongue = k * next.cat.tongue;
+        p.cat.ball = k * next.cat.ball;
+        p.cat.bat = k * next.cat.bat;
+        p.cat.ball_x = next.cat.ball_x;
     }
 }
 
 /// Only the drawn copy is changed. The trajectory and parked anchor never
 /// inherit a jumping pose, a turned head or an authored frame's offsets.
 pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
-    p.state = STATES[FIRST + index];
+    p.state = STATES
+        .get(FIRST + index)
+        .copied()
+        .unwrap_or_else(|| EXTRA[index - DURATIONS.len()].0);
     p.free_phase = phase;
     p.cue = None;
     let w = ease(phase / 0.19) * ease((1. - phase) / 0.20);
@@ -239,6 +266,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
         "groom" => {
             // A bent wrist travels up the cheek twice before being lowered.
             let brush = arc(phase, 0.18, 0.48) + arc(phase, 0.50, 0.83);
+            p.cat.tongue = (arc(phase, 0.10, 0.24) + arc(phase, 0.44, 0.57)) as f32;
             p.wash = (w * (0.48 + 0.52 * brush)) as f32;
             p.roll += w * sign * (0.16 + 0.09 * brush);
             p.face += w * sign * (0.49 - 0.36 * brush);
@@ -258,6 +286,52 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             p.lean = sign * 0.65 * w * (phase * TAU).sin();
             p.tail += sign * 0.63 * w * (phase * TAU - 0.73).sin();
         }
+        "arch" => {
+            // Push up through the shoulders, then part the jaws. The tail
+            // recovers after the mouth closes, without an airborne jump.
+            let tension = ease(phase / 0.29) * ease((1. - phase) / 0.31);
+            let call = ease((phase - 0.26) / 0.12) * ease((0.72 - phase) / 0.21);
+            p.cat.arch = tension as f32;
+            p.cat.jaw = (call * (0.94 + 0.06 * (phase * TAU * 5.).sin())) as f32;
+            p.y -= scale * (2.3 * tension + 1.4 * call);
+            p.face -= sign * 0.28 * call;
+            p.tail += sign * 0.44 * w;
+            p.blink = p.blink.max(arc(phase, 0.73, 0.82));
+        }
+        "ball" => {
+            // Four alternating taps. At contact the ball is under the
+            // wrist, then exits the paw rapidly and slows near the next paw.
+            let stroke = ((phase - 0.17) / 0.22).clamp(0., 3.);
+            let side = if stroke.floor() as i32 % 2 == 0 {
+                1.
+            } else {
+                -1.
+            };
+            let u = stroke.fract();
+            let travel = 1. - (1. - u).powf(1.52);
+            p.cat.ball_x = (18. * side * (1. - 2. * travel)) as f32;
+            p.cat.ball = w as f32;
+            p.cat.bat = (0..4)
+                .map(|i| {
+                    let contact = 0.17 + 0.22 * i as f64;
+                    ease((phase - contact + 0.078) / 0.078)
+                        * ease((contact + 0.045 - phase) / 0.045)
+                })
+                .sum::<f64>() as f32;
+            p.squash = 0.36 * w;
+            p.y += scale * w * (1. + 0.9 * p.cat.bat as f64);
+            p.tail += sign * 0.36 * w * (TAU * 2.2 * phase).sin();
+        }
+        "lick" => {
+            // Chin dips into the bib before each short tongue stroke.
+            let dip = arc(phase, 0.10, 0.39) + arc(phase, 0.34, 0.63) + arc(phase, 0.60, 0.90);
+            p.cat.lick = (w * (0.72 + 0.28 * dip)) as f32;
+            p.cat.tongue =
+                (arc(phase, 0.20, 0.34) + arc(phase, 0.44, 0.58) + arc(phase, 0.70, 0.84)) as f32;
+            p.blink = p.blink.max(w * (0.55 + 0.45 * dip));
+            p.y += scale * 1.6 * dip;
+            p.tail += 0.17 * w * (phase * TAU).sin();
+        }
         _ => unreachable!(),
     }
 }
@@ -274,7 +348,7 @@ mod tests {
         let mut prev = None;
         let mut count = [0; 4];
         for _ in 0..5000 {
-            let i = seq.choose([8, 0, 2, 1]).unwrap();
+            let i = seq.choose([8, 0, 2, 1, 0, 0, 0]).unwrap();
             assert_ne!(Some(i), prev);
             count[i] += 1;
             prev = Some(i);
@@ -282,14 +356,14 @@ mod tests {
         assert_eq!(count[1], 0);
         assert!(count[0] > count[2] && count[2] > count[3]);
         for _ in 0..8 {
-            assert_eq!(seq.choose([0, 1, 0, 0]), Some(1));
+            assert_eq!(seq.choose([0, 1, 0, 0, 0, 0, 0]), Some(1));
         }
-        assert_eq!(seq.choose([0; 4]), None);
+        assert_eq!(seq.choose([0; COUNT]), None);
     }
     #[test]
     fn a_single_timer_rearms_after_the_clip_and_cancels_on_activity() {
         let mut s = Schedule::default();
-        let mut settings = Rules::from_options(&Options::default(), false);
+        let mut settings = Rules::from_options(&Options::default(), false, true);
         assert!(s.sample(7., settings, |_| 1.).is_none());
         assert_eq!(s.deadline(), Some(12.));
         let (which, phase) = s.sample(40., settings, |_| 2.).unwrap();
@@ -300,7 +374,7 @@ mod tests {
         assert_eq!(s.deadline(), Some(51.));
         s.cancel();
         assert!(s.sample(51., settings, |_| 1.).is_none());
-        settings.weights = [0; 4];
+        settings.weights = [0; COUNT];
         assert!(s.sample(54., settings, |_| 1.).is_none());
         assert_eq!(s.deadline(), None);
     }
@@ -326,8 +400,8 @@ mod tests {
         }
     }
     #[test]
-    fn all_four_moves_begin_and_end_at_rest_and_run_once() {
-        for i in 0..4 {
+    fn all_seven_moves_begin_and_end_at_rest_and_run_once() {
+        for i in 0..COUNT {
             for u in [0., 1.] {
                 let mut p = Pose {
                     scale: 1.,

@@ -152,8 +152,8 @@ namespace MouseFeat
             foreach(string key in Assembly.GetExecutingAssembly().GetManifestResourceNames().Where(k=>k.StartsWith("kit/")))
             {
                 bool model=key.StartsWith("kit/templates/blender/") || key.StartsWith("kit/examples/dog/") ||
-                    key=="kit/docs/MODELS.md" || key.EndsWith(".rig.json",StringComparison.Ordinal);
-                bool shared=key=="kit/templates/model-spec.json";
+                    key=="kit/examples/cat-3d.pet.json" || key=="kit/docs/MODELS.md" || key.EndsWith(".rig.json",StringComparison.Ordinal);
+                bool shared=key=="kit/templates/model-spec.json" || key=="kit/docs/FELINE.md";
                 if(is3D.HasValue && !shared && is3D.Value!=model)continue;
                 string name=Path.Combine(dir,key.Substring(4));
                 Directory.CreateDirectory(Path.GetDirectoryName(name));

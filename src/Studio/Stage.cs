@@ -152,6 +152,7 @@ namespace MouseFeat
                     BoostPercent=opt.BoostPercent,PortalClicks=opt.PortalClicks,Releases=releases,
                     FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,
                     LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight, GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
+                    ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight,
                     Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
                 };
                 clicked=wheel=releases=0;

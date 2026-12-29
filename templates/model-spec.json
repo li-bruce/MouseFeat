@@ -1,6 +1,22 @@
 {
   "format": "mousefeat-authoring-guide",
   "version": 1,
+  "proceduralCat": {
+    "description": "Shared by the procedural 2D and 3D cats. These overlays do not add slots to imported sprite sheets, GLB or .rig.json clips.",
+    "vector": {"Ears":"point","Tail":"curve","palette":["Body","Belly","Inner","Iris"]},
+    "model": {"Cat3D":true,"palette":["Body","Inner","Iris"]},
+    "gait": {"trotSpeed":100, "blendToGallop":[145,260], "unit":"pet units per second"},
+    "gestures": {
+      "click":{"seconds":0.9,"action":"probe","beats":[0.23,0.32,0.56,0.65,0.88]},
+      "roll":{"seconds":1.26,"wheelUp":"left","wheelDown":"right","duringChase":"ignore"},
+      "sleep":{"action":"curl"}
+    },
+    "extraLeisure": [
+      {"id":"arch","title":"弓背吼叫","seconds":2.25,"setting":"ArchWeight","weight":1},
+      {"id":"ball","title":"玩球","seconds":3.2,"setting":"BallWeight","weight":2,"contacts":[0.17,0.39,0.61,0.83]},
+      {"id":"lick","title":"舔毛","seconds":2.8,"setting":"LickWeight","weight":3}
+    ]
+  },
   "demo": {
     "frames": "examples/ink-cat-2d.zip",
     "drawingKit": "examples/ink-cat-2d-template.zip",

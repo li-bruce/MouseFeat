@@ -19,6 +19,7 @@ namespace MouseFeat
         readonly Pet[] originals;
         readonly List<Pet> library=new List<Pet>();
         readonly List<Button> actions=new List<Button>();
+        readonly Button rightTurn=new Button{Content="右追尾",Margin=new Thickness(3),Padding=new Thickness(2),ToolTip="滚轮向下，向右追尾"};
         readonly Dictionary<string,BitmapSource> portraits=new Dictionary<string,BitmapSource>();
         readonly List<Action> refresh=new List<Action>();
         readonly Action<Pet,Options> select;
@@ -156,6 +157,7 @@ namespace MouseFeat
                 actions.Add(b);
                 Get<System.Windows.Controls.Primitives.UniformGrid>("Actions").Children.Add(b);
             }
+            rightTurn.Click+=(s,e)=>Play(21);
             var sliders=Panel("Sliders");
             SliderRow(sliders,"桌宠大小",60,200,"%",()=>options.Size,v=>options.Size=v,false);
             SliderRow(sliders,"额外间距",0,80," px",()=>scene==0?options.Distance:options.SceneDistance,v=>{if(scene==0)options.Distance=v;else options.SceneDistance=v;},false);
@@ -240,10 +242,28 @@ namespace MouseFeat
             SliderRow(Panel("Parts"),"体型",75,130,"%",()=> (int)Math.Round(pet.Bulk*100),v=>pet.Bulk=v/100f,true);
             SliderRow(Panel("Parts"),"尾长",60,140,"%",()=> (int)Math.Round(pet.TailLength*100),v=>pet.TailLength=v/100f,true);
         }
+        void MakeCoat()
+        {
+            var swatches=Panel("CatSwatches");
+            Swatch(swatches,"毛色",()=>pet.Body,v=>pet.Body=v);
+            Swatch(swatches,"内耳",()=>pet.Inner,v=>pet.Inner=v);
+            Swatch(swatches,"虹膜",()=>pet.Iris,v=>pet.Iris=v);
+            Btn("InkCoat").Click+=(s,e)=>ApplyCoat(originals[0].Body,originals[0].Inner,originals[0].Iris);
+            Btn("GoldCoat").Click+=(s,e)=>ApplyCoat("#D88A43","#F5B29A","#6FCFB0");
+            Btn("SnowCoat").Click+=(s,e)=>ApplyCoat("#EFEDE3","#EBAFBA","#75BDEC");
+        }
+        void ApplyCoat(string body,string inner,string iris)
+        {
+            if(pet.Body==body && pet.Inner==inner && pet.Iris==iris)return;
+            pet.Body=body;pet.Inner=inner;pet.Iris=iris;
+            Modify();
+            Sync();
+        }
         void Swatch(Panel row,string name,Func<string> read,Action<string> write)
         {
             var wrap=new StackPanel{Width=72};
             var b=new Button{Width=59,Height=26,ToolTip="选择"+name};
+            System.Windows.Automation.AutomationProperties.SetName(b,"选择"+name);
             b.Click+=(s,e)=>{
                 using(var picker=new Forms.ColorDialog{FullOpen=true,Color=System.Drawing.ColorTranslator.FromHtml(read())})
                 {
@@ -271,6 +291,8 @@ namespace MouseFeat
                 Get<TextBox>("NameBox").Text=Unique(pet.Name);
             dirty=true;
             stage.Change(pet);
+            ConfigureActions();
+            if(!Feline && stage.Playing==21)Play(0);
             UpdateButton();
         }
         void Sync()
@@ -292,18 +314,30 @@ namespace MouseFeat
             Panel("SceneEditor").Visibility=skin && scene!=0?Visibility.Visible:Visibility.Collapsed;
 
         }
+        void ConfigureActions()
+        {
+            // The reverse turn is a preview command only. Keep all eight
+            // imported clip indices and the chase controller unchanged.
+            var row=Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
+            for(int i=0;i<Clips.States.Length;i++)actions[i].Content=Feline?CatTitles[i]:Clips.Titles[i];
+            actions[5].ToolTip=Feline?"滚轮向上，向左追尾":null;
+            if(Feline && rightTurn.Parent==null)row.Children.Insert(6,rightTurn);
+            else if(!Feline && rightTurn.Parent!=null)row.Children.Remove(rightTurn);
+        }
         void Play(int n)
         {
-            if(Rig!=null && n<Motions.Length)Rig.SelectMotion(Motions[n]);
+            if(Rig!=null && (n<Motions.Length || n==21))Rig.SelectMotion(Motions[n==21?5:n]);
             if(scene==0 || Rig!=null || n>=9){
-                bool chase=n>=Clips.States.Length;
+                bool chase=n>=Clips.States.Length && n!=21;
                 Get<Canvas>("Stars").Visibility=chase?Visibility.Hidden:Visibility.Visible;
                 Label("Tip").Text=n==10?"传送门演示 · 缩入后在目标旁出现":n==9?"提速演示 · 加快脚步后自然减速":chase?"观察起跑和变向，移入画布接管目标，双击或连击":"移动鼠标、点击或滚动，试试它的反应";
             }
             if(n>=11)Label("Tip").Text=ActivityCaption(n);
+            if(Feline && n==5)Label("Tip").Text="向左追尾 · 对应滚轮向上";
             stage.Play(n);
             Btn("PauseDemo").Content="暂停";
             for(int i=0;i<actions.Count;i++) Pick(actions[i],n==i);
+            Pick(rightTurn,n==21);
         }
         void SyncView()
         {
@@ -341,6 +375,7 @@ namespace MouseFeat
             atHome=false;
             Page(false);
             if(!is3D && !media && !demo && Panel("Parts").Children.Count==0)MakeEditor();
+            if(is3D && !pet.IsMesh && !demo && Panel("CatSwatches").Children.Count==0)MakeCoat();
             ConfigureTools();
             Tab(false);
             Label("PetName").Text=demo?SceneTitle:pet.Name;
@@ -350,6 +385,7 @@ namespace MouseFeat
             rowActions.Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             rowActions.Columns=media?4:5;
             actions[Clips.States.Length].Visibility=media?Visibility.Collapsed:Visibility.Visible;
+            ConfigureActions();
             Get<FrameworkElement>("ChaseBar").Visibility=demo?Visibility.Visible:Visibility.Collapsed;
             if(demo){
                 Get<Canvas>("Stars").Visibility=Visibility.Hidden;
@@ -361,8 +397,8 @@ namespace MouseFeat
             Get<CheckBox>("Gestures").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Get<CheckBox>("Outline").Visibility=fish?Visibility.Collapsed:Visibility.Visible;
             Get<CheckBox>("Outline").IsEnabled=!media;
-            Btn("SkinTab").Content=pet.IsMesh?"动作映射":demo?"场景编辑":media?"素材详情":"造型编辑";
-            Panel("Parts").Visibility=media?Visibility.Collapsed:Visibility.Visible;
+            Panel("Parts").Visibility=media || is3D?Visibility.Collapsed:Visibility.Visible;
+            Panel("Coat").Visibility=is3D && !pet.IsMesh && !demo?Visibility.Visible:Visibility.Collapsed;
             var details=Panel("Details");
             details.Visibility=media?Visibility.Visible:Visibility.Collapsed;
             details.Children.Clear();
@@ -429,7 +465,8 @@ namespace MouseFeat
                 else {Tab(true); Get<TextBox>("NameBox").Focus();}
                 throw new InvalidDataException("已经有同名桌宠或场景，请换个名字另存。");
             }
-            if(pet.IsMesh || options.Cat3D || options.ScenePointer!="" || !String.IsNullOrEmpty(pet.Profile))pet=ProjectProfile.Snapshot(pet,options,pet.Name);
+            if(pet.IsMesh || Feline || options.Cat3D || options.ScenePointer!="" || !String.IsNullOrEmpty(pet.Profile))
+                pet=ProjectProfile.Snapshot(pet,options,pet.Name);
             Packs.Save(pet);
             library.Add(catalog.Remember(pet));
         }

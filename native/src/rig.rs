@@ -231,6 +231,7 @@ impl Rig {
             "walk" | "run" | "chase" | "boost" => p.step / std::f64::consts::TAU,
             "idle" => age / 2.,
             "sleep" => age / 3.,
+            "click" | "roll" if p.cue == Some(action) => p.free_phase,
             "click" => age / 0.32,
             "roll" => age / 0.48,
             "dizzy" => age / 1.2,

@@ -122,7 +122,7 @@ impl Palette {
             whisker: mix(fur, if luminance < 0.45 { MILK } else { INK }, 0.52),
             back: Shade::new(light, deep, -19., 20.),
             coat: gradient(light, deep, -20., 16.),
-            cheek: if pet.ears == "point" && pet.mark == "solid" && pet.tail == "curve" {
+            cheek: if cat_rig(pet) {
                 dome(fur)
             } else {
                 gradient(light, fur, -16., 8.)
@@ -254,7 +254,13 @@ enum Tail {
     Curve,
 }
 
+// Choose the skeleton independently of fur colour and markings.
+fn cat_rig(pet: &Pet) -> bool {
+    pet.ears == "point" && pet.tail == "curve"
+}
+
 pub struct Art {
+    cat: bool,
     cat_paths: cat::Paths,
     colors: Palette,
     ears: Option<(Contour, Path)>,
@@ -274,6 +280,10 @@ pub struct Art {
 }
 
 impl Art {
+    pub(crate) fn is_cat(&self) -> bool {
+        self.cat
+    }
+
     pub fn new(pet: &Pet) -> Self {
         let head = spline(
             [-18., 1.],
@@ -296,7 +306,7 @@ impl Art {
                 true,
             )
         });
-        let curl = if matches!(pet.tail.as_str(), "curve" | "brush") {
+        let curl = if !cat_rig(pet) && matches!(pet.tail.as_str(), "curve" | "brush") {
             let path = spline([-26., 0.], &[[-35., 16., -12., 21., 5., 15.]], false);
             let weight = if pet.tail == "brush" { 12. } else { 6.7 };
             Some(
@@ -307,6 +317,7 @@ impl Art {
             None
         };
         Self {
+            cat: cat_rig(pet),
             cat_paths: cat::Paths::default(),
             colors: Palette::new(pet),
             ears: ear_pair(&pet.ears),
@@ -360,16 +371,22 @@ impl Art {
         }
         let nap = p.nap as f32;
         let run = (p.run * (1. - p.nap) * (1. - p.lift)) as f32;
-        let cat = (self.collar && self.tail == Tail::Curve)
+        let cat = self
+            .is_cat()
             .then(|| cat::Gait::new(p, run, self.bulk, self.length));
         let bob = cat.as_ref().map_or_else(
             || (p.time * 3.).sin() as f32 * 0.5 - (p.step.sin() as f32).abs() * 2.15 * run,
             |g| g.bob,
         );
-        let squeeze = (0.07 * p.hit + 0.055 * p.tuck) as f32;
+        let squeeze = (0.07 * p.hit + 0.055 * p.tuck) as f32 * (1. - p.cat.probe);
+        let roll = if cat.is_some() {
+            0.
+        } else {
+            p.roll.to_degrees() + 11. * p.dizzy * (p.time * 17.).sin()
+        };
         let t = root
             .pre_translate(0., bob + 3. * nap)
-            .pre_rotate((p.roll.to_degrees() + 11. * p.dizzy * (p.time * 17.).sin()) as f32)
+            .pre_rotate(roll as f32)
             .pre_scale(1. + squeeze, 1. - squeeze);
 
         let angle = cat.as_ref().map_or_else(
@@ -377,7 +394,12 @@ impl Art {
             |g| g.tilt,
         );
         let view = cat.as_ref().map(|g| &g.view);
-        let mut head = t.pre_translate(0., nap * 2. - 1.2 * run).pre_rotate(angle);
+        let neck = cat
+            .as_ref()
+            .map_or(t, |g| t.pre_translate(g.neck.x, g.neck.y));
+        let mut head = neck
+            .pre_translate(0., nap * 2. - 1.2 * run)
+            .pre_rotate(angle);
         if let Some(v) = view {
             head = v.orient(head);
         }
@@ -385,7 +407,11 @@ impl Art {
             let twitch = (3.4 * p.time + s as f64).sin().max(0.).powi(24) as f32;
             let base = view.map_or(head, |v| v.ear(head, s));
             base.pre_scale(s, 1.).pre_rotate_at(
-                4. * twitch + 13. * nap + 6. * run * p.step.sin() as f32,
+                4. * twitch
+                    + 13. * nap
+                    + 6. * run * p.step.sin() as f32
+                    + 34. * p.cat.arch
+                    + (10. + 5. * s) * p.cat.back,
                 11.,
                 -7.,
             )
@@ -395,8 +421,8 @@ impl Art {
         let c = &self.colors;
         let draw_head = |dst: &mut PixmapMut<'_>, border: bool| {
             if let Some(v) = view {
-                if !border {
-                    v.collar(dst, t);
+                if !border && self.collar {
+                    v.collar(dst, neck);
                 }
             } else if !border && self.collar {
                 oval(dst, t, [88, 189, 164, 255], -1., 9., 11.4, 6.4);
@@ -421,6 +447,9 @@ impl Art {
             self.head.paint(dst, head, border, &c.cheek, c.key);
             if !border {
                 if let Some(v) = view {
+                    if let Some(blaze) = &self.blaze {
+                        fill(dst, head, blaze, &solid(c.boot));
+                    }
                     v.face(dst, head, p, self);
                 } else {
                     self.face(dst, head, p);
@@ -429,25 +458,19 @@ impl Art {
         };
         if let Some(g) = &cat {
             if outline {
-                g.paint(dst, t, p, c, true, &mut paths);
+                g.paint(dst, t, p, self, true, &mut paths);
                 draw_head(dst, true);
             }
-            g.paint(dst, t, p, c, false, &mut paths);
+            g.paint(dst, t, p, self, false, &mut paths);
             draw_head(dst, false);
-            g.wash_paw(dst, t, p, c);
+            g.foreground(dst, t, p, self, &mut paths);
             self.cat_paths = paths;
         } else {
             self.draw_other(dst, p, t, run, outline, draw_head);
         }
         if nap > 0.05 {
             if let Some([rim, dark, light]) = &self.curl {
-                let curled = if cat.is_some() {
-                    // The sleeping tail wraps from the flank, below the chin.
-                    let lead = 1. - nap;
-                    t.pre_translate(-22. * lead, 14. * lead).pre_scale(nap, nap)
-                } else {
-                    t.pre_scale(nap, nap)
-                };
+                let curled = t.pre_scale(nap, nap);
                 if outline {
                     fill(dst, curled, rim, &solid(RIM));
                 }
@@ -804,6 +827,102 @@ pub(crate) fn effects(dst: &mut PixmapMut<'_>, t: Transform, p: &Pose) {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn coats_share_the_cat_rig_and_running_never_rotates_the_sprite() {
+        let mut pet: Pet = serde_json::from_str(include_str!("../../pets/cat.pet.json")).unwrap();
+        for mark in ["solid", "spots", "socks", "blaze"] {
+            pet.mark = mark.into();
+            let mut art = Art::new(&pet);
+            assert!(art.is_cat());
+            let mut p = Pose {
+                run: 1.,
+                speed: 336.,
+                scale: 1.,
+                ..Pose::default()
+            };
+            let mut a = Pixmap::new(160, 120).unwrap();
+            art.draw(&mut a.as_mut(), &p, 95., 60., true);
+            p.roll = 2.35;
+            let mut b = Pixmap::new(160, 120).unwrap();
+            art.draw(&mut b.as_mut(), &p, 95., 60., true);
+            assert!(a.data() == b.data());
+        }
+        pet.ears = "long".into();
+        assert!(!Art::new(&pet).is_cat());
+    }
+
+    #[test]
+    fn cat_key_poses_keep_the_head_near_the_anchor() {
+        let pet: Pet = serde_json::from_str(include_str!("../../pets/cat.pet.json")).unwrap();
+        let mut art = Art::new(&pet);
+        let mut sheet = Pixmap::new(1080, 960).unwrap();
+        sheet.fill(Color::from_rgba8(212, 223, 229, 255));
+        for i in 0..12 {
+            let mut p = Pose {
+                scale: 3.,
+                paw: 1,
+                ..Pose::default()
+            };
+            match i {
+                0 => {}
+                1 => {
+                    p.hit = 1.;
+                    p.cat.probe = 1.;
+                    p.cat.back = 1.;
+                }
+                2 => {
+                    p.cat.arch = 1.;
+                    p.cat.jaw = 1.;
+                }
+                3 => {
+                    p.cat.lick = 1.;
+                    p.cat.tongue = 1.;
+                }
+                4 => p.wash = 1.,
+                5 => p.stretch = 1.,
+                6 => p.nap = 1.,
+                7 => {
+                    p.cat.turn = 1.;
+                    p.cat.coil = 1.;
+                }
+                8 => {
+                    p.cat.ball = 1.;
+                    p.cat.ball_x = 18.;
+                    p.cat.bat = 1.;
+                }
+                _ => {
+                    p.run = 1.;
+                    p.speed = if i == 9 { 125. } else { 320. };
+                    p.step = if i == 10 {
+                        std::f64::consts::FRAC_PI_2
+                    } else {
+                        3. * std::f64::consts::FRAC_PI_2
+                    };
+                }
+            }
+            let x = (i % 3 * 360 + 248) as f32;
+            let y = (i / 3 * 240 + if i == 2 { 154 } else { 128 }) as f32;
+            art.draw(&mut sheet.as_mut(), &p, x, y, true);
+            let center = x as u32;
+            assert!(
+                (center - 32..center + 32).any(|u| sheet.pixel(u, y as u32).unwrap().red() < 120)
+            );
+        }
+        if let Some(path) = std::env::var_os("MOUSEFEAT_CAT_FLAT_SHEET") {
+            let mut png = png::Encoder::new(
+                std::fs::File::create(path).unwrap(),
+                sheet.width(),
+                sheet.height(),
+            );
+            png.set_color(png::ColorType::Rgba);
+            png.set_depth(png::BitDepth::Eight);
+            png.write_header()
+                .unwrap()
+                .write_image_data(sheet.data())
+                .unwrap();
+        }
+    }
 
     #[test]
     fn render_clipped_jumps_and_nearly_asleep_short_tails() {

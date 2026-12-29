@@ -200,6 +200,7 @@
                 <TextBlock Text="右键、中键与滚轮" Style="{StaticResource SettingsGroup}"/>
                 <Border Style="{StaticResource SettingsDivider}" Margin="0,1,0,6"/>
                 <StackPanel Name="OtherMappings"/>
+                  <TextBlock Style="{StaticResource SettingsHint}" FontSize="12" Margin="0,9,0,0" Text="猫追尾时，向上滚动左转，向下滚动右转。"/>
               </StackPanel>
             </Grid>
             <Border Background="#F3F8F5" CornerRadius="9" Margin="0,14,0,0" Padding="13,10">

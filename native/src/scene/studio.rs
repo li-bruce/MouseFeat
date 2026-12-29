@@ -5,6 +5,7 @@ use crate::control::ChaseClicks;
 use std::f64::consts::{PI, TAU};
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Frame {
     time: f64,
     delta: f64,
@@ -34,6 +35,9 @@ pub struct Frame {
     stretch_weight: i32,
     groom_weight: i32,
     play_weight: i32,
+    arch_weight: i32,
+    ball_weight: i32,
+    lick_weight: i32,
 }
 
 pub struct Preview {
@@ -42,6 +46,7 @@ pub struct Preview {
     pursuit: bool,
     transition: Handoff,
     flat: Option<Appearance>,
+    coat: Option<Pet>,
     taps: ChaseClicks,
     last_action: i32,
     last_time: f64,
@@ -110,12 +115,21 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         return empty;
     }
     let bytes = std::slice::from_raw_parts(json, len as usize);
+    let mut coat = None;
     let skin = if mode == 0 {
         let Ok(pet) = serde_json::from_slice::<Pet>(bytes) else {
             return empty;
         };
         let name = pet.name.clone();
-        drop(pet);
+        if bytes.len() <= 128 * 1024
+            && pet.mesh.as_deref().unwrap_or("").is_empty()
+            && pet.image.as_deref().unwrap_or("").is_empty()
+            && pet.animation.as_deref().unwrap_or("").is_empty()
+        {
+            coat = Some(pet);
+        } else {
+            drop(pet);
+        }
         let Some(art) = Appearance::from_pet(bytes, &name) else {
             return empty;
         };
@@ -123,7 +137,9 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
     } else {
         Appearance::Shoal
     };
-    make_preview(skin, mode)
+    let view = make_preview(skin, mode);
+    (*view).coat = coat;
+    view
 }
 
 fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
@@ -139,6 +155,7 @@ fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
         pursuit: false,
         transition: Handoff::default(),
         flat: None,
+        coat: None,
         last_action: -1,
         last_time: 0.,
         taps: ChaseClicks::default(),
@@ -334,7 +351,7 @@ fn draw_target(dst: &mut PixmapMut<'_>, f: Input) {
 // all four slots in order, while the sandbox exercises the real sampler.
 fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f64)> {
     if args.action == 15 {
-        let mut rules = Rules::from_options(&scene.opt, args.free_mode == 2);
+        let mut rules = Rules::from_options(&scene.opt, args.free_mode == 2, scene.skin.is_cat());
         // Only shorten the pauses. Keep the authored movement rate intact.
         rules.delay = (rules.delay * 0.10).clamp(0.16, 1.5);
         rules.interval = (rules.interval * 0.10).clamp(0.35, 2.);
@@ -342,7 +359,18 @@ fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f6
             .leisure
             .sample(t, rules, |i| scene.skin.free_length(i))
     } else if args.action == 16 {
-        let spans = std::array::from_fn::<_, 4, _>(|i| scene.skin.free_length(i));
+        let count = if scene.skin.is_cat() {
+            leisure::COUNT
+        } else {
+            leisure::DURATIONS.len()
+        };
+        let spans = std::array::from_fn::<_, { leisure::COUNT }, _>(|i| {
+            if i < count {
+                scene.skin.free_length(i)
+            } else {
+                0.
+            }
+        });
         let mut elapsed = t % spans.iter().sum::<f64>();
         for (i, span) in spans.into_iter().enumerate() {
             if elapsed < span {
@@ -352,7 +380,11 @@ fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f6
         }
         Some((0, 0.))
     } else {
-        let index = args.action as usize - leisure::FIRST;
+        let index = match args.action {
+            11..=14 => args.action as usize - leisure::FIRST,
+            18..=20 if scene.skin.is_cat() => args.action as usize - 18 + leisure::DURATIONS.len(),
+            _ => return None,
+        };
         Some((index, (t / scene.skin.free_length(index)).fract()))
     }
 }
@@ -363,7 +395,7 @@ impl Preview {
         let (w, h) = (dst.width() as f64, dst.height() as f64);
         let t = args.time.max(0.);
         let dt = args.delta.clamp(0.0001, 0.1);
-        let free = (11..=16).contains(&args.action);
+        let free = matches!(args.action, 11..=16 | 18..=20);
         let props = args.action == 17;
         let live = args.live != 0 && !free;
         let demo = scene.play.mode != Mode::Off;
@@ -376,6 +408,7 @@ impl Preview {
         if reset {
             self.taps.clear();
             scene.leisure.cancel();
+            scene.cat = Default::default();
             if !live && (!pursuit || !self.pursuit || scripted) {
                 scene.play.effects = Effects::default();
             }
@@ -386,7 +419,7 @@ impl Preview {
         if model && self.flat.is_none() {
             self.flat = Some(std::mem::replace(
                 &mut scene.skin,
-                Appearance::model(&scene.opt.cat_rig),
+                Appearance::model(&scene.opt.cat_rig).with_coat(self.coat.as_ref()),
             ));
         } else if !model {
             if let Some(vector) = self.flat.take() {
@@ -405,6 +438,9 @@ impl Preview {
         opt.stretch_weight = args.stretch_weight;
         opt.groom_weight = args.groom_weight;
         opt.play_weight = args.play_weight;
+        opt.arch_weight = args.arch_weight;
+        opt.ball_weight = args.ball_weight;
+        opt.lick_weight = args.lick_weight;
         opt.distance = args.distance.clamp(0, 80);
         opt.response = args.response.clamp(0, 100);
         opt.sleep = args.sleep.clamp(3, 120);
@@ -481,6 +517,7 @@ impl Preview {
                 .get(args.action as usize)
                 .copied()
                 .unwrap_or("idle");
+            feline::audition(&mut p, args.action, Some(phase));
             p.boost = if args.action == 9 { 1. } else { 0. };
             if (11..=14).contains(&args.action) {
                 leisure::perform(&mut p, args.action as usize - leisure::FIRST, phase, false);
@@ -563,7 +600,20 @@ impl Preview {
             return 255;
         }
         if !live && !demo && !pursuit {
-            let mut pose = sample(args.action, t, scale, w, h);
+            let cat = scene.skin.is_cat();
+            let k = if cat && matches!(args.action, 1 | 2) {
+                // Full extension needs extra tail clearance, including the
+                // small square canvases used by the thumbnail/reel tools.
+                scale.min((w / 134.) as f32).min((h / 82.) as f32)
+            } else if cat && matches!(args.action, 3 | 5 | 21) {
+                scale.min(4.15)
+            } else {
+                scale
+            };
+            let mut pose = sample(args.action, t, k, w, h);
+            if cat {
+                feline::audition(&mut pose, args.action, None);
+            }
             if mesh {
                 pose.x = w * 0.5;
                 pose.y = h * 0.46;
@@ -695,6 +745,29 @@ impl Preview {
 
 #[no_mangle]
 pub unsafe extern "C" fn mf_preview_frame_v4(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+) -> i32 {
+    // A v4 caller passes only 124 field bytes (plus ABI padding). Never
+    // form a reference to a v5 Frame or consume padding on the old buffer.
+    if args.is_null() {
+        return -1;
+    }
+    let mut frame = Frame::default();
+    std::ptr::copy_nonoverlapping(
+        args.cast::<u8>(),
+        std::ptr::addr_of_mut!(frame).cast::<u8>(),
+        std::mem::offset_of!(Frame, arch_weight),
+    );
+    mf_preview_frame_v5(ptr, pixels, w, h, stride, &frame)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame_v5(
     ptr: *mut Preview,
     pixels: *mut u8,
     w: i32,

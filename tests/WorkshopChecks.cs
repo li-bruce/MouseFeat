@@ -77,9 +77,22 @@ namespace MouseFeat
             string root=Path.Combine(previous,"isolated-workshop");
             Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",root);
             try{
+                Checks.Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativePreview.Frame))==136 &&
+                    System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArchWeight").ToInt32()==124,
+                    "native preview v5 layout");
                 CheckGuide(kit);
                 var flat=Import.ExportKit(root,false);
                 var model=Import.ExportKit(root,true);
+                foreach(bool three in new[]{false,true}){
+                    string folder=three?model:flat;
+                    var sample=Import.Load(Path.Combine(folder,three?"examples/cat-3d.pet.json":"examples/cat-2d.pet.json"));
+                    var profile=new Options();
+                    ProjectProfile.Read(sample,profile);
+                    Checks.Require(profile.Cat3D==three && profile.BallWeight==2 && profile.ArchWeight==1 &&
+                        profile.LickWeight==3 && File.Exists(Path.Combine(folder,"docs/FELINE.md")) &&
+                        !File.Exists(Path.Combine(folder,three?"examples/cat-2d.pet.json":"examples/cat-3d.pet.json")),
+                        "feline examples import into their own workshop with shared poses");
+                }
                 Checks.Require(File.Exists(Path.Combine(flat,"templates/creator.html")) && !Directory.Exists(Path.Combine(flat,"examples/dog")) &&
                     File.Exists(Path.Combine(flat,"docs/EDITORS.md")) && !File.Exists(Path.Combine(model,"docs/EDITORS.md")) &&
                     File.Exists(Path.Combine(model,"examples/dog/dog.glb")) && !File.Exists(Path.Combine(model,"templates/creator.html")),"separate export kits");
@@ -91,24 +104,49 @@ namespace MouseFeat
                     Tap(s,"ActivityTab");
                     capture(s,"activity");
                     Tap(s,"ModeFree");s.Get<Slider>("Delay").Value=3;s.Get<Slider>("Interval").Value=17;
-                    for(int i=0;i<4;i++)Weight(s,i).Value=0;
+                    var rows=s.Get<StackPanel>("ActivityRows").Children.Cast<DockPanel>().ToArray();
+                    Checks.Require(rows.Length==7 && rows.All(r=>r.Visibility==Visibility.Visible),"seven feline actions");
+                    var shell=s.Get<Grid>("Shell");
+                    shell.Measure(new Size(1064,732));shell.Arrange(new Rect(0,0,1064,732));shell.UpdateLayout();
+                    var hint=s.Get<TextBlock>("ActivityHint");
+                    Checks.Require(hint.TranslatePoint(new Point(0,hint.ActualHeight),s.Get<Button>("PreviewRandom")).Y<=0,
+                        "full feline activities fit above playback buttons");
+                    for(int i=0;i<rows.Length;i++){
+                        Press((Button)rows[i].Children[0]);
+                        s.TestFrame();
+                        Checks.Require(Pixels(s).Any(p=>p!=0),"visible feline action "+i);
+                        Weight(s,i).Value=0;
+                    }
                     Checks.Require(!s.Get<Button>("PreviewRandom").IsEnabled,"empty random list");
+                    Tap(s,"PreviewSequence");
+                    Checks.Require(s.Get<TextBlock>("DemoLabel").Text=="七项连播","sequence works even at zero weight");
                     Weight(s,2).Value=7;
+                    Weight(s,4).Value=6;Weight(s,5).Value=5;Weight(s,6).Value=4;
                     Tap(s,"PreviewRandom");
                     Tap(s,"ApplyActivity");
                     var settings=Packs.LoadOptions();
                     Checks.Require(settings.FreeMode==2 && settings.FreeInterval==17 && settings.FreeDelay==3 &&
-                        settings.GroomWeight==7 && settings.LookWeight==0,"activity policy persistence");
+                        settings.GroomWeight==7 && settings.LookWeight==0 &&
+                        settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4,"activity policy persistence");
                     Tap(s,"PetsTab");Tap(s,"ExampleCard");
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"2D coverage");
                     capture(s,"templates-2d");
                     CheckClips(s);
                     s.Get<TextBox>("ProjectName").Text="帧图习作";
-                    Tap(s,"ActivityTab");Tap(s,"TemplateTab");
+                    Tap(s,"ActivityTab");
+                    Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==4,"frame packs retain four free actions");
+                    Tap(s,"TemplateTab");
                     Checks.Require(s.Get<TextBox>("ProjectName").Text=="帧图习作","frame project name survives navigation");
                     Tap(s,"StoreProject");
                     Checks.Require(Packs.Custom().Length==1,"personal frame pack");
                     s.OpenWorkspace(true);Tap(s,"ExampleCard");
+                    Tap(s,"SkinTab");
+                    Tap(s,"GoldCoat");
+                    capture(s,"cat-coat");
+                    Tap(s,"ActivityTab");
+                    Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==7,"3D procedural cats share all actions");
+                    Weight(s,5).Value=8;
+                    Tap(s,"TemplateTab");
                     s.Get<ComboBox>("TemplatePointer").SelectedIndex=3;
                     Tap(s,"TestSequence");
                     capture(s,"templates-3d");
@@ -116,15 +154,24 @@ namespace MouseFeat
                     s.Get<TextBox>("ProjectName").Text="立体习作";
                     var test=Path.Combine(root,"portable.pet.json");
                     Packs.Export(s.CurrentProject(),test);
+                    var exported=Packs.Read(test);
+                    var profile=new Options();
+                    ProjectProfile.Read(exported,profile);
+                    Checks.Require(exported.Body=="#D88A43" && exported.Inner=="#F5B29A" && exported.Iris=="#6FCFB0" &&
+                        profile.Cat3D && profile.BallWeight==8,"portable feline colors and activities");
                     Tap(s,"UseProject");
                     Tap(s,"PetsTab");Tap(s,"Mine");capture(s,"personal-library");
                     var copies=Packs.Custom();
                     Checks.Require(copies.Length==2 && ProjectProfile.IsModel(copies.Single(p=>p.Name=="立体习作")),"named models");
                     var active=Packs.LoadOptions();
                     Checks.Require(active.Cat3D && active.Selected=="立体习作" && active.ScenePointer=="wand" &&
+                        active.BallWeight==8 && copies.Single(p=>p.Name=="立体习作").Body==exported.Body &&
                         RigEditor.FrameCounts(active.CatRig).All(n=>n>0),"apply 3D with pointer");
                     s.Open(test);
+                    Tap(s,"SkinTab");
+                    Checks.Require(s.Get<StackPanel>("Coat").Visibility==Visibility.Visible,"imported rig keeps coat editor");
                     Tap(s,"TemplateTab");
+                    Checks.Require(s.CurrentProject().Body==exported.Body,"imported coat is unchanged");
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"imported profile");
                     Tap(s,"EditRig");
                     Checks.Require(s.Rig!=null,"template to 3D editing");
@@ -139,6 +186,19 @@ namespace MouseFeat
                     bool rejected=false;
                     try{Packs.Export(bad,test);}catch(InvalidDataException){rejected=true;}
                     Checks.Require(rejected,"malformed project rejected");
+                }
+                using(var fresh=new Studio(pets,null,Packs.LoadOptions(),(p,o)=>{},()=>{})){
+                    Press((Button)fresh.Get<WrapPanel>("Cards").Children[0]);
+                    Tap(fresh,"SkinTab");Tap(fresh,"SnowCoat");
+                    fresh.Get<TextBox>("NameBox").Text="白猫直接启用";
+                    Tap(fresh,"Apply");
+                    var selected=Packs.LoadOptions();
+                    var coat=Packs.Custom().Single(p=>p.Name=="白猫直接启用");
+                    var embedded=new Options();
+                    ProjectProfile.Read(coat,embedded);
+                    Checks.Require(selected.Cat3D && selected.Selected==coat.Name && coat.Body=="#EFEDE3" &&
+                        selected.CatRig=="{\"version\":1}" && selected.CatRig==embedded.CatRig,
+                        "direct coat apply preserves the default 3D rig in both options and project");
                 }
             }finally{Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",previous);}
             Console.WriteLine("PASS activity settings, paused playback, 15 clips x 2 demos, project roundtrip, named 3D, personal library");

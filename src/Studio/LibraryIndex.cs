@@ -18,7 +18,7 @@ namespace MouseFeat
         const byte Model=1,Sprite=2;
         // The new gallery camera leaves room for ears and tails. Frame-pack
         // thumbnails are unchanged. Never rewrite the user's source asset.
-        const uint ModelPreviewRevision=2,VectorPreviewRevision=1;
+        const uint ModelPreviewRevision=3,VectorPreviewRevision=2;
         sealed class Row
         {
             public string Name;

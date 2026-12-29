@@ -13,9 +13,15 @@ namespace MouseFeat
             try{
                 Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",temp);
                 var cat=Packs.BuiltIns()[0];
+                var legacy=new Options();
+                ActivityPolicy.Read(legacy,new System.Collections.Generic.Dictionary<string,object>{
+                    {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0}});
+                Checks.Require(ActivityPolicy.Weights(legacy).Sum()==0,"disabled legacy library stays disabled");
+                ActivityPolicy.Copy(legacy,new Options());
+                Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3}),"default feline weights");
                 // Simulate an existing installation with only options.json.
                 var flat=new Options{Size=149,Distance=76,Response=29,FreeMode=2,LookWeight=9,
-                    BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
+                    ArchWeight=5,BallWeight=7,LickWeight=9,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
                 Packs.SaveOptions(flat);
                 var model=CasePreferences.Open(cat,false,"",null,true,flat);
                 Checks.Require(model.Cat3D && model.Size==100 && model.FreeMode==1 && model.ScenePointer=="" &&
@@ -29,6 +35,7 @@ namespace MouseFeat
                 var active=Packs.LoadOptions();
                 var restored=CasePreferences.Open(cat,false,"",null,false,active);
                 Checks.Require(restored.Size==149 && restored.FreeMode==2 && restored.LookWeight==9 &&
+                    restored.ArchWeight==5 && restored.BallWeight==7 && restored.LickWeight==9 &&
                     restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
                     restored.CatRig=="" && !restored.Economy,"first switch preserves the legacy 2D configuration");
 
@@ -47,7 +54,7 @@ namespace MouseFeat
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,laser2D).CatRig==model.CatRig,
                     "3D ink-cat rig survives a roundtrip");
 
-                var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;
+                var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;preset.BallWeight=9;
                 LocalScenes.Save(preset);
                 var custom=CasePreferences.Open(cat,false,"laser",preset,true,laser2D);
                 custom.SceneResponse=66;
@@ -55,7 +62,8 @@ namespace MouseFeat
                 CasePreferences.Apply(custom,flat);
                 Checks.Require(CasePreferences.Open(cat,false,"laser",preset,true,flat).SceneResponse==66 &&
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).SceneResponse==34 &&
-                    LocalScenes.All().Single().SceneResponse==34,"named scene keeps both original and applied settings");
+                    LocalScenes.All().Single().SceneResponse==34 && LocalScenes.All().Single().BallWeight==9,
+                    "named scene keeps both original and applied settings");
 
                 var project=ProjectProfile.Snapshot(cat,model,"自制墨团");
                 Packs.Save(project);
@@ -75,6 +83,10 @@ namespace MouseFeat
                     File.WriteAllText(file,"{\"Size\":-1}");
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,flat).Size==100 &&
                     Packs.LoadOptions().Size==149,"bad archive cannot corrupt the active selection");
+                var coatOnly=new Options{Selected="蜜橘",Cat3D=true};
+                CasePreferences.Apply(flat,coatOnly);
+                Checks.Require(Packs.LoadOptions().CatRig=="{\"version\":1}" && coatOnly.CatRig==Packs.LoadOptions().CatRig,
+                    "personal 3D selection persists a default rig without edited keys");
             }
             finally{
                 Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",previous);

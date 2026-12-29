@@ -6,8 +6,30 @@ pub const STATES: [&str; 15] = [
     "look", "stretch", "groom", "play",
 ];
 
+/// Cat-only animation channels shared by both renderers. All amounts are
+/// normalized except signed turn curvature and the ball's local X coordinate.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CatPose {
+    pub coil: f32,
+    pub turn: f32,
+    pub probe: f32,
+    pub back: f32,
+    pub arch: f32,
+    pub jaw: f32,
+    pub lick: f32,
+    pub tongue: f32,
+    pub ball: f32,
+    pub bat: f32,
+    pub ball_x: f32,
+}
+impl CatPose {
+    // Same contact plane in the 2D rig, the 3D projection and the compositor.
+    pub const BALL_Y: f32 = 21.5;
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
+    pub cat: CatPose,
     pub state: &'static str,
     pub boost: f64,
     pub portal: f64,
@@ -72,6 +94,9 @@ pub struct Options {
     pub stretch_weight: i32,
     pub groom_weight: i32,
     pub play_weight: i32,
+    pub arch_weight: i32,
+    pub ball_weight: i32,
+    pub lick_weight: i32,
     pub scene: String,
     // Studio owns the display name. Runtime behavior depends only on scene.
     #[allow(dead_code)]
@@ -86,6 +111,33 @@ pub struct Options {
     pub outline: bool,
     pub gestures: bool,
     pub economy: bool,
+}
+impl Options {
+    /// Preserve an explicitly empty old activity pool on the first upgrade.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let mut opt: Self = serde_json::from_slice(bytes).ok()?;
+        if [
+            opt.look_weight,
+            opt.stretch_weight,
+            opt.groom_weight,
+            opt.play_weight,
+        ]
+        .iter()
+        .all(|w| *w == 0)
+        {
+            let map: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+            if map.get("ArchWeight").is_none() {
+                opt.arch_weight = 0;
+            }
+            if map.get("BallWeight").is_none() {
+                opt.ball_weight = 0;
+            }
+            if map.get("LickWeight").is_none() {
+                opt.lick_weight = 0;
+            }
+        }
+        Some(opt)
+    }
 }
 impl Default for Options {
     fn default() -> Self {
@@ -103,6 +155,9 @@ impl Default for Options {
             stretch_weight: 3,
             groom_weight: 2,
             play_weight: 1,
+            arch_weight: 1,
+            ball_weight: 2,
+            lick_weight: 3,
             scene: String::new(),
             scene_name: String::new(),
             scene_pointer: String::new(),

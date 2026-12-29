@@ -12,6 +12,7 @@ namespace MouseFeat
     internal sealed partial class Studio
     {
         static readonly string[] ClipTitles=Clips.Titles.Concat(new[]{"追赶","提速","传送"}).Concat(Clips.FreeTitles).ToArray();
+        static readonly string[] CatTitles={"待机","小步慢跑","大步狂奔","探爪","拖动","左追尾","摇晃","蜷睡"};
         static readonly string[] TemplateProps={"","laser","bait","wand","none"};
         readonly Button[] clipButtons=new Button[Motions.Length];
         readonly string[] descriptions=new string[Motions.Length];
@@ -105,11 +106,14 @@ namespace MouseFeat
             fillingSample=false;
             Btn("TestPointer").IsEnabled=settings.ScenePointer!="";
             Get<CheckBox>("ProjectInteractive").IsChecked=settings.ChasePlay;
-            Btn("TestRandom").IsEnabled=ActivityPolicy.Weights(settings).Sum()>0;
+            Btn("TestRandom").IsEnabled=ActivityPolicy.Weights(settings,Feline).Sum()>0;
+            Btn("TestSequence").Content=SequenceTitle;
+            if(Feline)Label("TemplateIntro").Text="这里是 15 个通用动作槽。可在「自由行为」中试播弓背吼叫、玩球和舔毛，分别调整出现频率。";
             int[] counts=settings.Cat3D?RigEditor.FrameCounts(settings.CatRig):null;
             var map=next.IsMesh?MeshAsset.Bindings.Read(next.Mapping):null;
             int supplied=0;
             for(int i=0;i<Motions.Length;i++){
+                clipButtons[i].Content=Feline && i<CatTitles.Length?CatTitles[i]:ClipTitles[i];
                 var info=next.IsMesh?(String.IsNullOrEmpty(map.Clips[i])?"沿用":map.Clips[i]):Sprite(next)?stage.Info(Motions[i]):counts==null?"程序动作":
                     counts[i]>0?counts[i]+" 个关节关键帧":"内置或沿用";
                 bool provided=next.IsMesh?!String.IsNullOrEmpty(map.Clips[i]):counts!=null?counts[i]>0:Sprite(next)&&!info.StartsWith("沿用");
@@ -127,10 +131,11 @@ namespace MouseFeat
         {
             for(int i=0;i<clipButtons.Length;i++)Pick(clipButtons[i],i==index);
             Play(index);
-            Label("DemoLabel").Text=index<Motions.Length?ClipTitles[index]+"   ·   "+Motions[index]:
-                index==15?"随机试播":index==16?"四项连播":"指针测试";
+            Label("DemoLabel").Text=index<Motions.Length?clipButtons[index].Content+"   ·   "+Motions[index]:
+                index==15?"随机试播":index==16?SequenceTitle:"指针测试";
             Label("ClipDetail").Text=index<Motions.Length?descriptions[index]:
-                index==17?"仅互动时显示道具，保留系统指针":index==15?"按当前权重抽取，试播已缩短等待":"张望 → 伸懒腰 → 洗脸 → 扑玩";
+                index==17?"仅互动时显示道具，保留系统指针":index==15?"按当前权重抽取，试播已缩短等待":
+                Feline?"张望、伸懒腰、洗脸、扑玩、弓背吼叫、玩球、舔毛":"张望 → 伸懒腰 → 洗脸 → 扑玩";
             if(index<8)Label("Tip").Text="点下方按钮可暂停或慢放";
         }
 
@@ -175,7 +180,7 @@ namespace MouseFeat
                 FileName=samplePet.Name+(rig?".rig.json":frames?".zip":".pet.json"),
                 Filter=rig?"关节配置|*.rig.json":frames?"动画素材|*.zip":"桌宠|*.pet.json"};
             if(dialog.ShowDialog(win)!=true)return;
-            if(rig)File.WriteAllText(dialog.FileName,String.IsNullOrEmpty(sampleOptions.CatRig)?"{\"version\":1}":sampleOptions.CatRig,new UTF8Encoding(false));
+            if(rig)File.WriteAllText(dialog.FileName,ProjectProfile.RigJson(sampleOptions.CatRig),new UTF8Encoding(false));
             else if(frames)File.WriteAllBytes(dialog.FileName,Import.RenamedZip(samplePet));
             else Packs.Export(samplePet,dialog.FileName);
             Note("素材已保存。完整作品另含指针和触发条件。");

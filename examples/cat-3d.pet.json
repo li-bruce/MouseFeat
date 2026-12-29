@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Name": "蜜橘 3D",
+  "Body": "#D88A43",
+  "Belly": "#FFEFDC",
+  "Inner": "#F5B29A",
+  "Iris": "#6FCFB0",
+  "Ears": "point",
+  "Tail": "curve",
+  "Mark": "solid",
+  "Bulk": 1,
+  "TailLength": 1,
+  "Profile": "{\"Version\":1,\"Cat3D\":true,\"CatRig\":\"{\\\"version\\\":1}\",\"Pointer\":\"\",\"ChasePlay\":false,\"BoostPercent\":35,\"PortalClicks\":4,\"FreeMode\":1,\"FreeDelay\":5,\"FreeInterval\":9,\"LookWeight\":4,\"StretchWeight\":3,\"GroomWeight\":2,\"PlayWeight\":1,\"ArchWeight\":1,\"BallWeight\":2,\"LickWeight\":3}"
+}

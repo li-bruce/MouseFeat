@@ -2,7 +2,41 @@
 //! and round the join only where two depths meet. This is a local fillet in
 //! camera space, not a blur of the image. A paw crossing in front of the
 //! chest can still hide it. Eyes, collar and whiskers bypass this pass.
-use super::{Material, Pixel, Volume, V};
+use super::{paint, Material, Pixel, Volume, PINK, V};
+use crate::model::Pet;
+
+/// Colours are bound when a case is loaded. The surface pass retains the same
+/// packed normals for every skin and only varies the final light response.
+pub(super) struct Palette {
+    shadow: V,
+    gain: V,
+    pub(super) ear: Material,
+    pub(super) iris: V,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            shadow: V(13., 12., 20.),
+            gain: V(35., 32., 44.),
+            ear: PINK,
+            iris: V(194., 215., 117.),
+        }
+    }
+}
+
+fn custom(value: &str, original: u32) -> Option<V> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    (rgb != original).then_some(V(
+        (rgb >> 16) as f32,
+        ((rgb >> 8) & 255) as f32,
+        (rgb & 255) as f32,
+    ))
+}
 
 impl Pixel {
     // Use the colour slot for a signed normal until the coat is lit. Zero
@@ -51,6 +85,22 @@ impl Pixel {
 }
 
 impl Volume {
+    pub fn set_coat(&mut self, pet: &Pet) {
+        // Preserve the original ink cat's hand-tuned lighting on a round trip.
+        let mut coat = Palette::default();
+        if let Some(v) = custom(&pet.body, 0x242431) {
+            coat.shadow = v * 0.47 + V(1., 1., 4.);
+            coat.gain = v * 0.61 + V(19., 18., 21.);
+        }
+        if let Some(V(r, g, b)) = custom(&pet.inner, 0xef8e9b) {
+            coat.ear = paint(r, g, b, 2.);
+        }
+        if let Some(v) = custom(&pet.iris, 0xc2eb83) {
+            coat.iris = v;
+        }
+        self.coat = coat;
+    }
+
     pub(super) fn light_coat(&mut self) {
         let [left, top, right, bottom] = self.bounds;
         let scale = 1. / self.zoom;
@@ -66,7 +116,7 @@ impl Volume {
                 let sky = (0.38 - 0.46 * n.1 - 0.19 * n.0 + 0.12 * n.2).max(0.);
                 let fill = (0.5 + pixel.z * scale * 0.044).clamp(0., 1.);
                 let light = 0.68 * sky * sky + 0.32 * fill;
-                let c = V(13., 12., 20.) + V(35., 32., 44.) * light;
+                let c = self.coat.shadow + self.coat.gain * light;
                 pixel.color = u32::from_le_bytes([c.0 as u8, c.1 as u8, c.2 as u8, 255]);
             }
         }

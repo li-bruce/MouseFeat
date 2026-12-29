@@ -13,9 +13,16 @@ namespace MouseFeat
         enum ToolPage { None, Activity, Templates, Mesh }
         ToolPage toolPage;
         FrameworkElement activityPanel,templatePanel,meshPanel;
-        readonly Slider[] weights=new Slider[4];
-        readonly TextBlock[] amounts=new TextBlock[4];
-        readonly Button[] activityButtons=new Button[4];
+        // Slots 15–17 are transport commands, not importable animation clips.
+        static readonly int[] ActivityIds={11,12,13,14,18,19,20};
+        static readonly string[] ActivityKeys=Clips.FreeStates.Concat(new[]{"arch","ball","lick"}).ToArray();
+        static readonly string[] ActivityNames=Clips.FreeTitles.Concat(new[]{"弓背吼叫","玩球","舔毛"}).ToArray();
+        readonly Slider[] weights=new Slider[ActivityIds.Length];
+        readonly TextBlock[] amounts=new TextBlock[ActivityIds.Length];
+        readonly Button[] activityButtons=new Button[ActivityIds.Length];
+        bool Feline {get{return scene==1 || (scene==0 && pet!=null && !pet.IsMesh && !CustomPicture(pet) &&
+            (is3D || (pet.Ears=="point" && pet.Tail=="curve")));}}
+        string SequenceTitle {get{return Feline?"七项连播":"四项连播";}}
         bool fillingActivity;
         Options PreviewOptions {get {return toolPage==ToolPage.Templates ? sampleOptions : options;}}
 
@@ -25,12 +32,14 @@ namespace MouseFeat
                 return (FrameworkElement)XamlReader.Load(stream);
         }
 
-        static string ActivityCaption(int action)
+        string ActivityCaption(int action)
         {
             if(action==15)return "随机试播 · 已缩短动作之间的等待";
-            if(action==16)return "四项连播 · 张望、伸懒腰、洗脸、扑玩";
+            if(action==16)return SequenceTitle+" · 按动作库顺序播放，含权重为零的动作";
             if(action==17)return "指针道具 · 移入画布接管目标";
-            return Clips.FreeTitles[action-11]+"  ·  "+Motions[action];
+            if(action==21)return "向右追尾 · 对应滚轮向下";
+            int index=Array.IndexOf(ActivityIds,action);
+            return ActivityNames[index]+"  ·  "+ActivityKeys[index];
         }
 
         void InitializeTools()
@@ -97,18 +106,19 @@ namespace MouseFeat
 
         void CreateActivityControls()
         {
-            for(int i=0;i<4;i++){
+            for(int i=0;i<ActivityIds.Length;i++){
                 int index=i;
-                var row=new DockPanel{Height=41};
-                var button=activityButtons[i]=new Button{Content="▷  "+Clips.FreeTitles[i],Width=85,
-                    Height=31,Padding=new Thickness(3,2,3,2),HorizontalContentAlignment=HorizontalAlignment.Center};
-                button.Click+=(s,e)=>Try(()=>PreviewActivity(11+index));
+                var row=new DockPanel{Height=32};
+                var button=activityButtons[i]=new Button{Content="▷  "+ActivityNames[i],Width=94,
+                    Height=28,Padding=new Thickness(3,2,3,2),HorizontalContentAlignment=HorizontalAlignment.Center};
+                button.Click+=(s,e)=>Try(()=>PreviewActivity(ActivityIds[index]));
+                System.Windows.Automation.AutomationProperties.SetAutomationId(button,"Activity_"+ActivityKeys[i]);
                 var value=amounts[i]=new TextBlock{Width=37,VerticalAlignment=VerticalAlignment.Center,
                     Foreground=Color("#176C59"),TextAlignment=TextAlignment.Right};
                 DockPanel.SetDock(value,Dock.Right);
                 var weight=weights[i]=new Slider{Minimum=0,Maximum=10,IsSnapToTickEnabled=true,TickFrequency=1,
                     VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,0,0)};
-                System.Windows.Automation.AutomationProperties.SetName(weight,Clips.FreeTitles[i]+"权重");
+                System.Windows.Automation.AutomationProperties.SetName(weight,ActivityNames[i]+"权重");
                 weight.ValueChanged+=(s,e)=>ActivityChanged();
                 row.Children.Add(button);row.Children.Add(value);row.Children.Add(weight);
                 Panel("ActivityRows").Children.Add(row);
@@ -121,6 +131,7 @@ namespace MouseFeat
             }
             Btn("ResetActivity").Click+=(s,e)=>{ActivityPolicy.Copy(options,new Options());FillActivity();PreviewActivity(15);};
             Btn("PreviewRandom").Click+=(s,e)=>Try(()=>PreviewActivity(15));
+            Btn("PreviewSequence").Click+=(s,e)=>Try(()=>PreviewActivity(16));
             Btn("ApplyActivity").Click+=(s,e)=>Try(Apply);
         }
 
@@ -130,7 +141,7 @@ namespace MouseFeat
             ShowTool(ToolPage.Activity);
             Btn("ApplyActivity").Content=imported || dirty || pet.Name!=baseline.Name?"保存并启用":"应用到桌面";
             FillActivity();
-            PreviewActivity(ActivityPolicy.Weights(options).Sum()>0?15:0);
+            PreviewActivity(ActivityPolicy.Weights(options,Feline).Sum()>0?15:0);
             Note("点动作名可单独查看。调整完成后应用到桌面，也可在作品编辑中另存。");
         }
 
@@ -139,8 +150,12 @@ namespace MouseFeat
             fillingActivity=true;
             Get<Slider>("Delay").Value=options.FreeDelay;
             Get<Slider>("Interval").Value=options.FreeInterval;
-            var values=ActivityPolicy.Weights(options);
-            for(int i=0;i<4;i++)weights[i].Value=values[i];
+            var values=ActivityPolicy.Weights(options,Feline);
+            for(int i=0;i<weights.Length;i++){
+                ((DockPanel)weights[i].Parent).Visibility=i<values.Length?Visibility.Visible:Visibility.Collapsed;
+                if(i<values.Length)weights[i].Value=values[i];
+            }
+            Btn("PreviewSequence").Content=SequenceTitle;
             fillingActivity=false;ActivityChanged();
         }
 
@@ -151,6 +166,10 @@ namespace MouseFeat
             options.FreeInterval=(int)Get<Slider>("Interval").Value;
             options.LookWeight=(int)weights[0].Value; options.StretchWeight=(int)weights[1].Value;
             options.GroomWeight=(int)weights[2].Value; options.PlayWeight=(int)weights[3].Value;
+            if(Feline){
+                options.ArchWeight=(int)weights[4].Value;options.BallWeight=(int)weights[5].Value;
+                options.LickWeight=(int)weights[6].Value;
+            }
             Label("DelayLabel").Text=options.FreeDelay+" 秒";
             Label("IntervalLabel").Text=options.FreeInterval+" 秒";
             Get<DockPanel>("DelayRow").IsEnabled=options.FreeMode==1;
@@ -159,22 +178,25 @@ namespace MouseFeat
             Label("ModeHint").Text=new[]{
                 "关闭自动播放。手动固定时仍会随机休息。",
                 "停稳后自己玩，鼠标一动就恢复跟随。",
-                "固定休息，不响应鼠标动作。按 Ctrl + Alt + F 召回。"}[options.FreeMode];
-            int enabled=weights.Count(w=>w.Value>0);
-            for(int i=0;i<4;i++)amounts[i].Text=weights[i].Value==0?"关":weights[i].Value.ToString("0");
-            Label("ActivityCount").Text="启用 "+enabled+" / 4";
+                "固定休息，按 Ctrl + Alt + F 召回。"}[options.FreeMode];
+            int count=Feline?weights.Length:Clips.FreeStates.Length;
+            int enabled=weights.Take(count).Count(w=>w.Value>0);
+            for(int i=0;i<count;i++)amounts[i].Text=weights[i].Value==0?"关":weights[i].Value.ToString("0");
+            Label("ActivityCount").Text="启用 "+enabled+" / "+count;
             Label("ActivityHint").Text=enabled==0?"所有权重均为 0，不会自动播放。":
                 scene==2?"鱼群沿用游动姿态，动作效果会随角色改变。":
-                Sprite(pet)?"未单独绘制的动作会沿用已有画稿。试播会缩短等待时间。":
-                "互动时双击中键固定休息。再双击解除，期间忽略其他鼠标操作。";
+                Sprite(pet)?"未单独绘制的动作会沿用已有画稿。":
+                "默认双击中键固定休息，再双击解除。";
             Btn("PreviewRandom").IsEnabled=enabled>0;
             if(enabled==0 && stage.Playing==15)PreviewActivity(0);
         }
 
         void PreviewActivity(int action)
         {
-            for(int i=0;i<4;i++)Pick(activityButtons[i],action==i+11);
-            Label("DemoLabel").Text=action==0?"待机":action==15?"随机试播  ·  缩短等待":Clips.FreeTitles[action-11];
+            int selected=Array.IndexOf(ActivityIds,action);
+            for(int i=0;i<ActivityIds.Length;i++)Pick(activityButtons[i],selected==i);
+            Label("DemoLabel").Text=action==0?"待机":action==15?"随机试播  ·  缩短等待":
+                action==16?SequenceTitle:ActivityNames[selected];
             Play(action);
         }
     }

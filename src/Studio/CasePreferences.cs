@@ -31,6 +31,7 @@ namespace MouseFeat
             public int Version, Size, Sleep, Distance, Response, BoostPercent, PortalClicks;
             public bool Outline, Gestures, Economy, ChasePlay;
             public int FreeMode, FreeDelay, FreeInterval, LookWeight, StretchWeight, GroomWeight, PlayWeight;
+            public int ArchWeight, BallWeight, LickWeight;
         }
 
         static bool Same(Options a,Options b)
@@ -151,13 +152,18 @@ namespace MouseFeat
                 CatRig=value.Cat3D?value.CatRig:"",
                 FreeMode=value.FreeMode,FreeDelay=value.FreeDelay,FreeInterval=value.FreeInterval,
                 LookWeight=value.LookWeight,StretchWeight=value.StretchWeight,
-                GroomWeight=value.GroomWeight,PlayWeight=value.PlayWeight
+                GroomWeight=value.GroomWeight,PlayWeight=value.PlayWeight,
+                ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight
             });
         }
 
         internal static void Apply(Options previous,Options next)
         {
             if(!Same(previous,next) && File.Exists(Path.Combine(Packs.Root,"options.json")))Archive(previous);
+            // The resident recognizes personal procedural models by the rig
+            // in options.json, even when the only change was the coat.
+            if(next.Cat3D && next.Scene=="" && next.Selected!="墨团")
+                next.CatRig=ProjectProfile.RigJson(next.CatRig);
             Packs.SaveOptions(next);
         }
     }

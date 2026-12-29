@@ -51,6 +51,7 @@ pub struct Config {
     pub hold: Action,
     pub right: Action,
     pub middle: Action,
+    pub wheel_version: i32,
     pub wheel_up: Action,
     pub wheel_down: Action,
 }
@@ -61,15 +62,16 @@ impl Default for Config {
             pointer: "wand".into(),
             hotkeys: true,
             reading: true,
-            press: Click,
-            single: None,
+            press: None,
+            single: Click,
             double: Jump,
             triple: Park,
             hold: Sleep,
             right: None,
             middle: Park,
             wheel_up: Roll,
-            wheel_down: Dizzy,
+            wheel_down: Roll,
+            wheel_version: 0,
         }
     }
 }
@@ -80,6 +82,20 @@ impl Config {
                 serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(&data)).ok()
             })
             .unwrap_or_default();
+        // Migrate the original default pairs. Versioned custom bindings win.
+        if config.wheel_version < 2
+            && config.press == Action::Click
+            && config.single == Action::None
+        {
+            config.press = Action::None;
+            config.single = Action::Click;
+        }
+        if config.wheel_version < 2
+            && config.wheel_up == Action::Roll
+            && config.wheel_down == Action::Dizzy
+        {
+            config.wheel_down = Action::Roll;
+        }
         if !matches!(config.pointer.as_str(), "wand" | "laser" | "bait" | "none")
             && !config.pointer.strip_prefix("png:").is_some_and(safe)
         {
@@ -675,6 +691,7 @@ mod tests {
     #[test]
     fn distinct_clicks_hold_drag_and_cancel() {
         let mut c = Controls::default();
+        c.config.press = Action::Click;
         c.config.single = Action::Run;
         mouse(&mut c, LEFT, 10);
         assert_eq!(c.action, Action::None);
@@ -761,6 +778,9 @@ mod tests {
         mouse(&mut c, MIDDLE, 2710);
         assert!(!c.fixed());
         mouse(&mut c, LEFT, 3100);
+        assert_eq!(c.action, Action::None);
+        mouse(&mut c, UP, 3120);
+        c.update(&[], 3421, 12, 10, 0);
         assert_eq!(c.action, Action::Click);
     }
     #[test]

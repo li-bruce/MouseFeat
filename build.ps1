@@ -48,6 +48,9 @@ foreach($name in @('dog.glb','dog.blend','README.md')){
 }
 if(Test-Path 'docs\MODELS.md'){ $refs += '/resource:docs\MODELS.md,kit/docs/MODELS.md' }
 $refs += '/resource:examples\ink-cat.rig.json,kit/examples/ink-cat.rig.json'
+foreach($coat in @('cat-2d.pet.json','cat-3d.pet.json')){
+  $refs += "/resource:examples\$coat,kit/examples/$coat"
+}
 foreach ($asset in @('ink-cat-2d.zip','ink-cat-2d-template.zip')) {
   $refs += "/resource:examples\$asset,kit/examples/$asset"
 }
@@ -59,7 +62,7 @@ if (Test-Path 'templates') {
   }
 }
 if (Test-Path 'docs\ANIMATION.md') { $refs += '/resource:docs\ANIMATION.md,kit/docs/ANIMATION.md' }
-foreach ($guide in @('EDITORS.md','TEMPLATES.md')) {
+foreach ($guide in @('EDITORS.md','TEMPLATES.md','FELINE.md')) {
   if(Test-Path "docs\$guide") { $refs += "/resource:docs\$guide,kit/docs/$guide" }
 }
 $source = @((Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File -Recurse).FullName)

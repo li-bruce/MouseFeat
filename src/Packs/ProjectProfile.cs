@@ -25,10 +25,18 @@ namespace MouseFeat
             opt.StretchWeight=ReadInt(map,"StretchWeight",opt.StretchWeight);
             opt.GroomWeight=ReadInt(map,"GroomWeight",opt.GroomWeight);
             opt.PlayWeight=ReadInt(map,"PlayWeight",opt.PlayWeight);
+            // An older file with all four sliders at zero opted out of random
+            // actions. Adding feline actions must not turn those back on.
+            bool disabled=Weights(opt,false).All(weight=>weight==0);
+            opt.ArchWeight=ReadInt(map,"ArchWeight",disabled?0:opt.ArchWeight);
+            opt.BallWeight=ReadInt(map,"BallWeight",disabled?0:opt.BallWeight);
+            opt.LickWeight=ReadInt(map,"LickWeight",disabled?0:opt.LickWeight);
         }
 
-        internal static int[] Weights(Options opt)
+        internal static int[] Weights(Options opt,bool feline=true)
         {
+            if(feline)return new[]{opt.LookWeight,opt.StretchWeight,opt.GroomWeight,opt.PlayWeight,
+                opt.ArchWeight,opt.BallWeight,opt.LickWeight};
             return new[]{opt.LookWeight,opt.StretchWeight,opt.GroomWeight,opt.PlayWeight};
         }
 
@@ -41,6 +49,9 @@ namespace MouseFeat
             target.StretchWeight=source.StretchWeight;
             target.GroomWeight=source.GroomWeight;
             target.PlayWeight=source.PlayWeight;
+            target.ArchWeight=source.ArchWeight;
+            target.BallWeight=source.BallWeight;
+            target.LickWeight=source.LickWeight;
         }
 
         internal static void Validate(Options opt)
@@ -55,10 +66,18 @@ namespace MouseFeat
     // global hotkeys, system paths, reading preferences or external commands.
     internal static class ProjectProfile
     {
+        // The default joints have no authored keys. Keep their rig explicit in
+        // portable copies and in the desktop selection for a named 3D cat.
+        internal static string RigJson(string value)
+        {
+            return String.IsNullOrWhiteSpace(value)?"{\"version\":1}":value;
+        }
+
         private sealed class Record
         {
             public int Version, FreeMode, FreeDelay, FreeInterval;
             public int LookWeight, StretchWeight, GroomWeight, PlayWeight;
+            public int ArchWeight, BallWeight, LickWeight;
             public int BoostPercent, PortalClicks;
             public bool Cat3D, ChasePlay;
             public string CatRig, Pointer;
@@ -71,12 +90,12 @@ namespace MouseFeat
             var result=original.Copy();
             result.Name=name;
             var profile=new Record {
-                Version=1, Cat3D=opt.Cat3D, CatRig=opt.Cat3D?
-                    (String.IsNullOrEmpty(opt.CatRig)?"{\"version\":1}":opt.CatRig):"",
+                Version=1, Cat3D=opt.Cat3D, CatRig=opt.Cat3D?RigJson(opt.CatRig):"",
                 Pointer=opt.ScenePointer, ChasePlay=opt.ChasePlay, BoostPercent=opt.BoostPercent,
                 PortalClicks=opt.PortalClicks, FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay,
                 FreeInterval=opt.FreeInterval, LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight,
-                GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight
+                GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
+                ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight
             };
             result.Profile=new JavaScriptSerializer().Serialize(profile);
             Read(result,new Options());

@@ -473,7 +473,7 @@ impl Media {
         if let Some(index) = crate::leisure::slot(p.state) {
             // A free clip owns its clock, so scrubbing or skipping a frame
             // never restarts the action or picks up a prior click.
-            next = if self.tracks[index].is_some() {
+            next = if self.tracks.get(index).is_some_and(Option::is_some) {
                 index
             } else {
                 IDLE

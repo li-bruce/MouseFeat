@@ -4,13 +4,13 @@
       <Button Name="ResetActivity" Content="恢复默认" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,1" FontSize="12"/>
       <TextBlock Text="自由行为" FontSize="18" VerticalAlignment="Center" FontWeight="Bold"/>
     </DockPanel>
-    <UniformGrid Rows="1" Height="34" Margin="0,10,0,0">
+    <UniformGrid Rows="1" Height="34" Margin="0,6,0,0">
       <Button Name="ModeOff" Content="关闭" Padding="3" Margin="0,0,3,0"/>
       <Button Name="ModeAuto" Content="空闲时玩" Padding="3" Margin="3,0"/>
       <Button Name="ModeFree" Content="自在玩" Padding="3" Margin="3,0,0,0"/>
     </UniformGrid>
-    <TextBlock Name="ModeHint" Height="40" Margin="0,8,0,3" FontSize="12" LineHeight="18" TextWrapping="Wrap" Foreground="#526D65"/>
-    <Border Background="#F3F7F4" Padding="11,8" CornerRadius="12">
+    <TextBlock Name="ModeHint" Height="21" Margin="0,6,0,3" FontSize="12" LineHeight="18" Foreground="#526D65"/>
+    <Border Background="#F3F7F4" Padding="11,5" CornerRadius="12">
       <StackPanel>
         <DockPanel Name="DelayRow" Height="31">
           <TextBlock Text="静止等待" Width="62" FontSize="13" VerticalAlignment="Center"/>
@@ -24,19 +24,18 @@
         </DockPanel>
       </StackPanel>
     </Border>
-    <DockPanel Height="28" Margin="0,11,0,3">
+    <DockPanel Height="28" Margin="0,7,0,1">
       <TextBlock Name="ActivityCount" DockPanel.Dock="Right" FontSize="12" Foreground="#13695A" VerticalAlignment="Center"/>
       <TextBlock Text="随机动作库" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </DockPanel>
     <TextBlock Text="点动作可试看。滑杆越靠右越常出现，0 为停用。" FontSize="12" Foreground="#526D65" Height="22"/>
     <StackPanel Name="ActivityRows"/>
-    <TextBlock Name="ActivityHint" FontSize="12" LineHeight="18" Height="39" Foreground="#526D65" TextWrapping="Wrap" Margin="0,5,0,0"/>
+    <TextBlock Name="ActivityHint" FontSize="12" LineHeight="18" Height="20" Foreground="#526D65" Margin="0,5,0,0"/>
   </StackPanel>
-  <StackPanel VerticalAlignment="Bottom">
-    <TextBlock Text="Ctrl + Alt + F   临时自在玩 / 召回" FontSize="12" Foreground="#176C59" Margin="0,0,0,9"/>
-    <Grid Height="42">
-      <Button Name="PreviewRandom" Content="随机试播" HorizontalAlignment="Left" Width="105" ToolTip="为方便检查，试播会缩短实际等待时间。"/>
-      <Button Name="ApplyActivity" Margin="113,0,0,0" Content="应用到桌面" FontWeight="SemiBold" Background="#13695A" Foreground="White" BorderBrush="#13695A"/>
-    </Grid>
-  </StackPanel>
+  <Grid Height="40" VerticalAlignment="Bottom">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="1.3*"/></Grid.ColumnDefinitions>
+    <Button Name="PreviewRandom" Content="随机试播" Padding="2" Margin="0,0,4,0" ToolTip="为方便检查，试播会缩短实际等待时间。"/>
+    <Button Grid.Column="1" Name="PreviewSequence" Content="四项连播" Padding="2" Margin="2,0,4,0" ToolTip="按顺序查看全部动作，包括已停用的动作。"/>
+    <Button Grid.Column="2" Name="ApplyActivity" Margin="2,0,0,0" Padding="2" Content="应用到桌面" FontWeight="SemiBold" Background="#13695A" Foreground="White" BorderBrush="#13695A"/>
+  </Grid>
 </Grid>
