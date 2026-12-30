@@ -53,6 +53,7 @@ namespace MouseFeat
         public int BoostPercent = 35, PortalClicks = 4;
         public string CatRig = "";
         public int FreeMode=1, FreeDelay=5, FreeInterval=9;
+        public bool WanderEnabled=true, CuriousEnabled=true;
         public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
         internal const int DefaultFocusWeight=2;
         public int ArchWeight=1, BallWeight=2, LickWeight=3, FocusWeight=DefaultFocusWeight;

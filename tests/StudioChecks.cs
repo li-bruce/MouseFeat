@@ -15,10 +15,6 @@ namespace MouseFeat
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        static void Capture(Studio studio,string name)
-        {
-            Snapshot(studio.Window,name,1064,732);
-        }
         static void HubPage(Studio studio,string expected)
         {
             Checks.Require(studio.AtHome && !studio.InSettings,"expected top level page "+expected);
@@ -36,7 +32,7 @@ namespace MouseFeat
         }
         // Walking through the UI matters here. Raising a click directly on a
         // collapsed template button can otherwise pass even if it is unreachable.
-        static void Hub(Studio studio)
+        static void Hub(Studio studio,bool render)
         {
             Action<string> tap=name=>{
                 var control=studio.Get<Button>(name);
@@ -48,9 +44,7 @@ namespace MouseFeat
             var cards=studio.Get<WrapPanel>("Cards");
             HubPage(studio,"StartPage");
             Checks.Require(!studio.Is3D && cards.Children.Count==0,"no gallery thumbnails on startup");
-            Capture(studio,"ui18-start2d");
             tap("StartCreate");HubPage(studio,"CreatePage");
-            Capture(studio,"ui18-create2d");
             var cells=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("StudyFrames");
             Click((Button)cells.Children[cells.Children.Count-1]);
             tap("CreateMotion");studio.TestFrame();
@@ -64,7 +58,6 @@ namespace MouseFeat
             studio.OpenWorkspace(true);
             HubPage(studio,"StartPage");
             Checks.Require(studio.Is3D && cards.Children.Count==0,"3D landing without opening the shelf");
-            Capture(studio,"ui18-start");
             tap("ManageDesktop");
             Checks.Require(!studio.Is3D && studio.DraftName=="墨团","open running 2D pet from the 3D hub");
             tap("PetsTab");HubPage(studio,"StartPage");
@@ -78,14 +71,13 @@ namespace MouseFeat
                 studio.Get<TextBlock>("PetName").Text=="墨团","AI shortcut opens a cat draft");
             tap("PetsTab");HubPage(studio,"StartPage");
             tap("CreateNav");HubPage(studio,"CreatePage");
-            Capture(studio,"ui18-create");
+            if(render)Capture(studio,"studio-create");
             var shots=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("StudyFrames");
             var pose=studio.Get<Image>("StudyCat").Source;
             Click((Button)shots.Children[2]);
             Checks.Require(shots.Children.Count==4 && pose!=studio.Get<Image>("StudyCat").Source,"preview an authored key pose");
             tap("CreateMotion");studio.TestFrame();
             Checks.Require(studio.Rig!=null && studio.Rig.SelectedSlot=="click" && studio.Rig.SelectedFrame==2,"carry chosen pose into the editor");
-            Capture(studio,"ui18-open-key");
             tap("PetsTab");HubPage(studio,"CreatePage");
             tap("CreateSkin");Checks.Require(studio.Get<StackPanel>("Skin").Visibility==Visibility.Visible,"coat tool shortcut");
             tap("PetsTab");HubPage(studio,"CreatePage");
@@ -93,7 +85,7 @@ namespace MouseFeat
             Checks.Require(!studio.AtHome && studio.DraftOptions.Cat3D,"open 3D example from creation page");
             tap("PetsTab");HubPage(studio,"CreatePage");
             tap("LearnNav");HubPage(studio,"LearnPage");
-            Capture(studio,"ui18-learn");
+            if(render)Capture(studio,"studio-learn");
             Checks.Require(shots.Children.Count==0,"discard study frames outside the creation page");
             tap("Lesson1");tap("LessonGo");
             Checks.Require(studio.Rig!=null,"open exercise from learning topic");
@@ -112,7 +104,6 @@ namespace MouseFeat
             tap("HomeNav");HubPage(studio,"StartPage");
             tap("BrowsePets");HubPage(studio,"Home");
             Checks.Require(cards.Children.Count==3,"browse shortcut loads the three 3D entries");
-            Capture(studio,"ui18-library");
             var info=(DockPanel)((Grid)((Button)cards.Children[0]).Content).Children[1];
             Click(info.Children.OfType<Button>().Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)=="PreviewPet"));
             Checks.Require(!studio.AtHome && studio.Get<StackPanel>("Follow").Visibility==Visibility.Visible,"preview opens the usage page");
@@ -160,7 +151,6 @@ namespace MouseFeat
             Checks.Require(studio.AtHome && !studio.Is3D && cards.Children.Count==6 &&
                 studio.Get<Grid>("Subpage").Visibility==Visibility.Collapsed,"2D gallery without an editor");
             if(render)Capture(studio,"library-2d");
-            Capture(studio,"ui18-library2d");
             CheckShelfLayout(studio);
             Click(studio.Get<Button>("Mine"));
             Checks.Require(cards.Children.Count==0 && empty.Visibility==Visibility.Visible,"empty personal library");
@@ -176,7 +166,6 @@ namespace MouseFeat
             Click(studio.Get<Button>("SwitchStudio"));
             HubPage(studio,"Home");
             Checks.Require(studio.AtHome && studio.Is3D && cards.Children.Count==3,"3D starts with its own three cards");
-            if(render)Capture(studio,"library-3d");
             CheckShelfLayout(studio);
             Checks.Require(studio.Get<Image>("Preview").Source==null,"no preview surface on the shelf");
             Click(studio.Get<Button>("CreateNav"));
@@ -303,11 +292,12 @@ namespace MouseFeat
             economy.IsChecked=true;
             economy.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         }
-        internal static void Snapshot(Window window,string name,int w,int h)
+        internal static void Capture(Studio studio,string name)
         {
+            var window=studio.Window;
             var view=(Viewbox)window.Content;
             var panel=(Grid)view.Child;
-            w=(int)panel.Width;h=(int)panel.Height;
+            int w=(int)panel.Width,h=(int)panel.Height;
             window.Dispatcher.Invoke(DispatcherPriority.Render,new Action(()=>{}));
             panel.Measure(new Size(w,h));
             panel.Arrange(new Rect(0,0,w,h));
@@ -411,9 +401,9 @@ namespace MouseFeat
                 // Exercise the regular startup path before installing any legacy fixtures.
                 using(var first=new Studio(pets,new Pet[0],Packs.LoadOptions(),(p,o)=>{},()=>{})){
                     Checks.Require(first.Is3D,"a clean installation opens the 3D workshop");
-                    if(render)Capture(first,"first-home");
+                    if(render)Capture(first,"studio-home");
                     OpenLibrary(first);
-                    if(render)Capture(first,"first-library");
+                    if(render)Capture(first,"studio-library");
                     Card(first,0);
                     Checks.Require(first.Is3D && first.DraftName=="墨团" &&
                         first.Get<TextBlock>("PetType").Text=="3D 关节","first card is the ordinary 3D ink cat");
@@ -574,7 +564,7 @@ namespace MouseFeat
                 {
                     var cards=studio.Get<WrapPanel>("Cards");
                     var actions=studio.Get<StackPanel>("Actions");
-                    Hub(studio);
+                    Hub(studio,render);
                     Checks.Require(active==null,"exploring the homepage must not change the active pet");
                     Library(studio,render);
                     Card(studio,0);

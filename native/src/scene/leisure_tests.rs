@@ -21,6 +21,88 @@ fn cat() -> Appearance {
 }
 
 #[test]
+fn outings_handoff_at_the_visible_pose_and_never_move_a_pinned_pet() {
+    let mut c = Controls::default();
+    let mut s = Scene::new(
+        Options {
+            free_delay: 2,
+            free_interval: 3,
+            ..Default::default()
+        },
+        cat(),
+    );
+    s.outings.enabled = true;
+    let mut f = pointer();
+    let dt = 1. / 120.;
+    let mut old = s.resident_pose(f, dt, 0., false);
+    let mut walked = false;
+    for frame in 1..1800 {
+        let p = s.resident_pose(f, dt, frame as f64 * dt, false);
+        if s.roaming() && p.speed > 40. {
+            assert!((old.x - p.x).hypot(old.y - p.y) < 5.);
+            assert_eq!(s.hz(&p, 30., 144), 144);
+            f.x += 2;
+            let q = s.resident_pose(f, dt, (frame + 1) as f64 * dt, false);
+            assert!(s.roaming());
+            f.x += 800;
+            let back = s.resident_pose(f, dt, (frame + 2) as f64 * dt, false);
+            assert!(!s.roaming() && (q.x - back.x).hypot(q.y - back.y) < 6.);
+            walked = true;
+            break;
+        }
+        old = p;
+    }
+    assert!(walked);
+    c.parked = true;
+    s.control(&mut c, false);
+    let fixed = s.resident_pose(f, dt, 20., true);
+    s.new_dialog(Some(f.bounds), 21.);
+    for i in 0..2400 {
+        let p = s.resident_pose(f, dt, 20. + i as f64 * dt, false);
+        assert!(!s.roaming());
+        // Idle gestures can lift the body. Their support point stays fixed.
+        let ground = s.play.last.unwrap();
+        assert_eq!((fixed.x, fixed.y), (ground.x, ground.y));
+        assert_eq!(fixed.x, p.x);
+    }
+}
+
+#[test]
+fn curiosity_is_independent_of_wandering_and_respects_the_dialog_margin() {
+    let mut s = Scene::new(
+        Options {
+            wander_enabled: false,
+            free_delay: 100,
+            ..Default::default()
+        },
+        cat(),
+    );
+    s.outings.enabled = true;
+    let f = pointer();
+    let dt = 1. / 60.;
+    let mut p = Pose::default();
+    for i in 0..180 {
+        p = s.resident_pose(f, dt, i as f64 * dt, false);
+    }
+    let start = p.x;
+    let dialog = Bounds {
+        left: 50.,
+        top: 175.,
+        right: 310.,
+        bottom: 450.,
+    };
+    s.new_dialog(Some(dialog), 3.);
+    let mut watched = false;
+    for i in 180..780 {
+        p = s.resident_pose(f, dt, i as f64 * dt, i == 180);
+        assert!(p.x >= dialog.right + 34.);
+        watched |= p.cat.head_tilt > 0.15;
+    }
+    assert!(watched && p.x < start - 40.);
+    assert!(!s.outings.walking());
+}
+
+#[test]
 fn full_2d_package_decodes_and_each_random_clip_obeys_its_own_fps() {
     let media = Media::clips(include_bytes!("../../../examples/ink-cat-2d.zip")).unwrap();
     let mut scene = Scene::new(Options::default(), Appearance::Frames(media));

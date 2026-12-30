@@ -16,7 +16,8 @@ namespace MouseFeat
                 var legacy=new Options();
                 ActivityPolicy.Read(legacy,new System.Collections.Generic.Dictionary<string,object>{
                     {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0}});
-                Checks.Require(ActivityPolicy.Weights(legacy).Sum()==0,"disabled legacy library stays disabled");
+                Checks.Require(ActivityPolicy.Weights(legacy).Sum()==0 && !legacy.WanderEnabled && !legacy.CuriousEnabled,
+                    "disabled legacy library stays disabled");
                 var seven=new System.Collections.Generic.Dictionary<string,object>{
                     {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0},
                     {"ArchWeight",0},{"BallWeight",0},{"LickWeight",0}};
@@ -24,7 +25,8 @@ namespace MouseFeat
                 Checks.Require(legacy.FocusWeight==0,"an all-off seven-action profile must stay off");
                 seven["LickWeight"]=3;
                 ActivityPolicy.Read(legacy,seven);
-                Checks.Require(legacy.FocusWeight==2,"legacy feline-only actions opt into focus");
+                Checks.Require(legacy.FocusWeight==2 && legacy.WanderEnabled && legacy.CuriousEnabled,
+                    "enabled legacy feline actions opt into focus and exploration");
                 seven["FocusWeight"]=0;
                 ActivityPolicy.Read(legacy,seven);
                 Checks.Require(legacy.FocusWeight==0,"explicit focus opt-out survives migration");
@@ -43,7 +45,7 @@ namespace MouseFeat
                 ActivityPolicy.Copy(legacy,new Options());
                 Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3,2}),"default feline weights");
                 // Simulate an existing installation with only options.json.
-                var flat=new Options{Size=149,Distance=76,Response=29,QuietRadius=26,FreeMode=2,LookWeight=9,
+                var flat=new Options{Size=149,Distance=76,Response=29,QuietRadius=26,FreeMode=2,LookWeight=9,WanderEnabled=false,
                     ArrivalPounceWeight=0,ArrivalSpinWeight=0,ArrivalProbeWeight=0,
                     ArchWeight=5,BallWeight=7,LickWeight=9,FocusWeight=0,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
                 Packs.SaveOptions(flat);
@@ -63,7 +65,7 @@ namespace MouseFeat
                     restored.EffectiveQuietRadius==26 && active.EffectiveQuietRadius==33 &&
                     ActivityPolicy.ArrivalWeights(restored).Sum()==0 && ActivityPolicy.ArrivalWeights(active).Sum()==10 &&
                     restored.ArchWeight==5 && restored.BallWeight==7 && restored.LickWeight==9 &&
-                    restored.FocusWeight==0 && active.FocusWeight==2 &&
+                    restored.FocusWeight==0 && active.FocusWeight==2 && !restored.WanderEnabled && restored.CuriousEnabled &&
                     restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
                     restored.CatRig=="" && !restored.Economy,"first switch preserves the legacy 2D configuration");
 
@@ -89,7 +91,7 @@ namespace MouseFeat
                     "3D ink-cat rig survives a roundtrip");
 
                 var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;preset.BallWeight=9;preset.FocusWeight=6;
-                preset.ArrivalPounceWeight=7;preset.ArrivalSpinWeight=0;preset.ArrivalProbeWeight=8;
+                preset.ArrivalPounceWeight=7;preset.ArrivalSpinWeight=0;preset.ArrivalProbeWeight=8;preset.CuriousEnabled=false;
                 LocalScenes.Save(preset);
                 Checks.Require(ActivityPolicy.ArrivalWeights(LocalScenes.All().Single()).SequenceEqual(new[]{7,0,8}),
                     "personal scenes carry arrival gestures");
@@ -102,13 +104,15 @@ namespace MouseFeat
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).EffectiveQuietRadius==12 &&
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).SceneResponse==34 &&
                     LocalScenes.All().Single().SceneResponse==34 && LocalScenes.All().Single().BallWeight==9 &&
-                    LocalScenes.All().Single().FocusWeight==6,
+                    LocalScenes.All().Single().FocusWeight==6 && !LocalScenes.All().Single().CuriousEnabled,
                     "named scene keeps both original and applied settings");
 
+                model.WanderEnabled=false;
                 var project=ProjectProfile.Snapshot(cat,model,"自制墨团");
                 Packs.Save(project);
                 var personal=CasePreferences.Open(Packs.Custom().Single(),false,"",null,true,flat);
-                Checks.Require(personal.EffectiveQuietRadius==33,"exported project keeps its authored quiet radius");
+                Checks.Require(personal.EffectiveQuietRadius==33 && !personal.WanderEnabled && personal.CuriousEnabled,
+                    "exported project keeps its authored quiet radius and exploration switches");
                 personal.EffectiveQuietRadius=7;
                 personal.Size=82;personal.GroomWeight=10;
                 CasePreferences.Apply(flat,personal);

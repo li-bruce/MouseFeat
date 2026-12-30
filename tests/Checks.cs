@@ -34,7 +34,7 @@ namespace MouseFeat
                 MotionExchangeChecks.Run();
                 GlbExportChecks.Run();
                 MotionInstructionChecks.Run();
-                DesignChecks.Run();
+                DesignChecks.Run(args.Contains("--demo"));
                 StudioChecks.Run(args.Contains("--demo"));
                 Bench();
                 if(args.Contains("--demo")) Contact();

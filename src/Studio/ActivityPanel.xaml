@@ -28,6 +28,10 @@
             <TextBlock Name="IntervalLabel" DockPanel.Dock="Right" TextAlignment="Right" Width="49" FontSize="13" VerticalAlignment="Center" Foreground="#B94327"/>
             <Slider Name="Interval" Minimum="3" Maximum="120" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="自由动作间隔秒数"/>
           </DockPanel>
+          <UniformGrid Name="ExploreOptions" Rows="1" Height="36">
+            <CheckBox Name="WanderEnabled" Content="闲时到处走走" FontSize="13" Margin="0,0,10,0" ToolTipService.ShowOnDisabled="True" ToolTip="选择「空闲时玩」后生效。桌宠固定时留在原地。"/>
+            <CheckBox Name="CuriousEnabled" Content="好奇观察新弹窗" FontSize="13" Margin="10,0,0,0" ToolTipService.ShowOnDisabled="True" ToolTip="选择「空闲时玩」后生效。仅在本机判断新窗口的位置。"/>
+          </UniformGrid>
         </StackPanel>
       </Border>
       <DockPanel Height="28" Margin="0,7,0,1">

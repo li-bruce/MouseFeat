@@ -136,7 +136,7 @@ namespace MouseFeat
                 Check(Packs.Read(path).Name=="眨眼演示","invalid source references cannot overwrite an asset");
             }
         }
-        internal static void Run()
+        internal static void Run(bool render)
         {
             string old=Environment.GetEnvironmentVariable("MOUSEFEAT_DATA");
             string dir=Directory.CreateDirectory(Path.GetFullPath("build/design-"+Guid.NewGuid().ToString("N"))).FullName;
@@ -153,19 +153,19 @@ namespace MouseFeat
                 Check(new LibraryLabels().All("3D").Length==2,"local labels persist");
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{},true)){
                     var cards=s.Get<WrapPanel>("Cards");
-                    Action<string> capture=n=>{s.TestFrame();StudioChecks.Snapshot(s.Window,"ui16-"+n,1064,732);};
+                    Action<string> capture=n=>{s.TestFrame();if(render)StudioChecks.Capture(s,n);};
                     Action<string> nav=id=>Click(s.Get<Button>(id));
                     Action<string> press=id=>{
                         var b=Find<Button>(s.DesignView,id)??Find<Button>(s.Get<StackPanel>("Actions"),id);
                         Check(b!=null && b.IsEnabled,"missing command "+id);
                         Click(b);
                     };
-                    nav("LibraryPageNav");nav("BuiltIn");capture("library");
+                    nav("LibraryPageNav");nav("BuiltIn");
                     s.Get<TextBox>("Search").Text="原型";
                     Check(cards.Children.Count==1,"label search");
                     Click((Button)cards.Children[0]);
-                    capture("case");
-                    nav("ActionTab");capture("catalog");
+                    s.TestFrame();
+                    nav("ActionTab");capture("studio-actions");
                     press("Open_focus");s.TestFrame();
                     var focusWeight=Find<ComboBox>(s.DesignView,"ActionWeight");
                     Check(focusWeight.SelectedIndex==2 && s.Get<TextBlock>("NowPlaying").Text=="注视指针",
@@ -175,13 +175,13 @@ namespace MouseFeat
                     press("ToJoints");
                     Check(s.Rig.SelectedSlot=="focus","focus opens the right keyframe track");
                     nav("ActionTab");
-                    press("Open_click");capture("detail");
+                    press("Open_click");s.TestFrame();
                     press("ToJoints");
                     Click((Button)s.Rig.Root.FindName("Example"));
                     Click(s.MotionRow("click"));
                     s.Rig.SelectFrame(1);
                     s.Rig.Orbit(-16,13);
-                    nav("ZoomIn");capture("rig");nav("ZoomLevel");
+                    nav("ZoomIn");capture("rig-edit");nav("ZoomLevel");
                     Check(s.Rig.SelectedSlot=="click" && s.Rig.SelectedFrame==1,"vertical navigation and frame selection");
                     Click((Button)s.Rig.Root.FindName("ResetRig"));
                     Check(s.Rig!=null,"open rig from role");
@@ -195,7 +195,7 @@ namespace MouseFeat
                     binding.SelectedIndex=Array.IndexOf(PetBindings.Codes,"focus")+1;
                     Check(PetBindings.Get(s.DraftOptions,"Double")=="focus","event picker includes the focus action");
                     Find<ComboBox>(s.DesignView,"Bind_Double").SelectedIndex=Array.IndexOf(PetBindings.Codes,"groom")+1;
-                    capture("bindings");
+                    s.TestFrame();
                     nav("AssistantTab");
                     string oldBody=s.DraftPet.Body;
                     press("TryMotion0");
@@ -205,24 +205,24 @@ namespace MouseFeat
                     Check(Find<Button>(s.DesignView,"SaveProposal").IsEnabled,"second local gesture is playable");
                     Invalid(()=>DesignPatch.Parse(s.DraftPet,s.DraftOptions,new string[0],"{\"Body\":\"#222222\",\"Token\":\"fake-invalid\"}"));
                     Invalid(()=>DesignPatch.Parse(s.DraftPet,s.DraftOptions,new string[0],"{\"Weights\":{\"stretch\":99}}"));
-                    press("SamplePatch");capture("assistant");
+                    press("SamplePatch");capture("studio-assistant");
                     Check(s.DraftPet.Body==oldBody,"preview must not mutate the draft");
                     nav("ActionTab");Check(s.DraftPet.Body==oldBody,"discard when leaving preview");
                     nav("AssistantTab");press("SamplePatch");press("AcceptProposal");
                     Check(s.DraftPet.Body=="#D88A43" && s.DraftOptions.CatRig.Contains("stretch"),"apply proposed rig and body");
                     string unchangedRig=s.DraftOptions.CatRig;
-                    nav("NewMotion");press("NewAI");press("LocalMotion");capture("local");
+                    nav("NewMotion");press("NewAI");press("LocalMotion");s.TestFrame();
                     Check(NamedMotions.List(s.DraftPet).Length==0,"named preview does not touch draft");
                     press("AcceptProposal");
                     var nod=NamedMotions.List(s.DraftPet).Single();
                     Check(nod.Name=="点头" && unchangedRig==s.DraftOptions.CatRig,"add to motion library without replacing event");
-                    capture("named");
+                    s.TestFrame();
                     press("ToJoints");Check(s.Rig.SelectedSlot==nod.Base,"named motion uses native slot");
-                    s.Rig.SelectFrame(1);s.Rig.Orbit(-19,9);capture("named-rig");
+                    s.Rig.SelectFrame(1);s.Rig.Orbit(-19,9);s.TestFrame();
                     Click((Button)s.Rig.Root.FindName("EditSelectedFrame"));
                     var text=Find<TextBox>(s.DesignView,"Goal");
                     Check(text.Text.StartsWith("第2帧"),"frame button carries selection");
-                    press("TryMotion0");capture("frame");
+                    press("TryMotion0");capture("studio-frame");
                     Check(s.Get<Button>("PauseDemo").Content.ToString()=="播放","pause on the edited pose");
                     press("ComparePose");Check(s.Get<TextBlock>("DemoLabel").Text.Contains("修改前"),"inspect previous pose");
                     nav("PauseDemo");Check(s.Get<Button>("PauseDemo").Content.ToString()=="暂停","play revised clip");
@@ -239,7 +239,7 @@ namespace MouseFeat
                         PetBindings.Get(opt,"Single")=="stretch" && opt.CatRig.Contains("stretch") &&
                         restored.Body=="#D88A43" && restored.Coat.Contains("bow") && pets[0].Body==oldBody,
                         "full project round trip without editing the built-in");
-                    nav("NewMotion");capture("new");
+                    nav("NewMotion");s.TestFrame();
                     Find<TextBox>(s.DesignView,"NewMotionName").Text="问好";
                     press("EmptyKeys");
                     Check(s.Rig!=null && NamedMotions.List(s.DraftPet).Length==2,"manual movement created in draft");
@@ -252,7 +252,7 @@ namespace MouseFeat
                     Check(RigEditor.ExportClip(s.DraftOptions.CatRig,"click")!="" && NamedMotions.List(s.DraftPet).Length==2,"named motion applied to an event slot");
                     s.StoreCopy("手工测试");
                     nav("PetsTab");nav("Mine");Check(cards.Children.Count==2,"personal filter");
-                    nav("Interactions");capture("settings");
+                    nav("Interactions");
                 }
                 AssetPages(pets,dir);
                 Console.WriteLine("PASS studio taxonomy, tags, event overrides, AI offline proposal, DPAPI and project round trip");

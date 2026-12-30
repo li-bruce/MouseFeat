@@ -10,6 +10,12 @@
 
 本版尚未进行代码签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从[官方发布页](https://github.com/li-bruce/MouseFeat/releases)下载，运行前核对对应版本的 SHA-256 校验值。
 
+## 开发分支 · 让墨团自己走一会儿
+
+在「自由行为 → 原地停留 → 空闲时玩」里勾选「闲时到处走走」或「好奇观察新弹窗」。墨团会在空白处散步、小跑、轻跳，遇到新的前台对话框会走近张望。移动鼠标离开停稳范围就能召回，中键双击固定后只在原地休息。
+
+这两项功能需要从开发分支构建，尚未包含在 v0.14.4 下载包里。[设置与本地检测范围](docs/STUDIO.md#让桌宠出门散步)
+
 ## v0.14.4 · 停稳后，尾巴动，脚下不晃
 
 修复了 Windows 上墨团停下几秒后，身体会突然左右跳动的问题。现在它伸爪、舔毛或甩尾时，透明窗口会给动作留出空间。睡下和醒来时，3D 墨团围绕同一个支撑点收拢、展开。
@@ -71,7 +77,7 @@
 
 | 2D 工坊 · 造型和逐帧动画 | 3D 工坊 · 关节和模型动作 |
 | --- | --- |
-| [![2D 桌宠库](docs/library-2d.png)](docs/library-2d.png) | [![3D 桌宠库](docs/library-3d.png)](docs/library-3d.png) |
+| [![2D 桌宠库](docs/library-2d.png)](docs/library-2d.png) | [![3D 桌宠库](docs/studio-library.png)](docs/studio-library.png) |
 
 | 打开 | 对应桌宠库 | 可做的事 |
 | --- | --- | --- |

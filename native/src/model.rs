@@ -123,6 +123,8 @@ pub struct Options {
     pub boost_percent: i32,
     pub portal_clicks: i32,
     pub free_mode: i32,
+    pub wander_enabled: bool,
+    pub curious_enabled: bool,
     pub free_delay: i32,
     pub free_interval: i32,
     pub look_weight: i32,
@@ -185,6 +187,16 @@ impl Options {
             {
                 opt.focus_weight = 0;
             }
+            if [
+                opt.arch_weight,
+                opt.ball_weight,
+                opt.lick_weight,
+                opt.focus_weight,
+            ] == [0; 4]
+            {
+                opt.wander_enabled &= map.get("WanderEnabled").is_some();
+                opt.curious_enabled &= map.get("CuriousEnabled").is_some();
+            }
         }
         Some(opt)
     }
@@ -200,6 +212,8 @@ impl Default for Options {
             boost_percent: 35,
             portal_clicks: 4,
             free_mode: 1,
+            wander_enabled: true,
+            curious_enabled: true,
             free_delay: 5,
             free_interval: 9,
             look_weight: 4,

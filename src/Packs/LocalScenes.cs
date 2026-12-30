@@ -16,6 +16,7 @@ namespace MouseFeat
             public int BoostPercent, PortalClicks;
             public string CatRig;
             public int FreeMode,FreeDelay,FreeInterval,LookWeight,StretchWeight,GroomWeight,PlayWeight;
+            public bool WanderEnabled, CuriousEnabled;
             public int ArchWeight,BallWeight,LickWeight,FocusWeight;
             public int ArrivalPounceWeight,ArrivalSpinWeight,ArrivalProbeWeight;
         }
@@ -88,6 +89,7 @@ namespace MouseFeat
                 Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy,
                 Cat3D = opt.Scene == "laser" && opt.Cat3D,
                 FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,
+                WanderEnabled=opt.WanderEnabled, CuriousEnabled=opt.CuriousEnabled,
                 LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight, GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
                 ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight, FocusWeight=opt.FocusWeight,
                 ArrivalPounceWeight=opt.ArrivalPounceWeight, ArrivalSpinWeight=opt.ArrivalSpinWeight,

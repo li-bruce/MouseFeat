@@ -993,8 +993,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 next = 0.;
                 raw = false;
             }
-            let observe = !probe && win.ctl.reading && !win.paused && !win.over && !win.ctl.fixed();
-            if watch.update(observe, e) {
+            let observe = !probe
+                && (win.ctl.reading || scene.curious())
+                && !win.paused
+                && !win.over
+                && !win.ctl.fixed();
+            if watch.update(observe, win.ctl.reading, e) {
                 caret_pending = true;
                 focus_pending |= e.focus;
             }
@@ -1146,7 +1150,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             edge_count = 0;
             let foreground_changed = std::mem::take(&mut focus_pending);
             let caret_event = if std::mem::take(&mut caret_pending) {
-                watch.sample(f.bounds, foreground_changed)
+                if win.ctl.reading {
+                    watch.sample(f.bounds, foreground_changed)
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1213,13 +1221,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if std::mem::take(&mut hidden) {
                 scene.resume();
             }
+            if foreground_changed && scene.curious() && !win.ctl.fixed() {
+                scene.new_dialog(caret::foreground_dialog(f), now);
+            }
             if let Some(position) = caret_event {
                 scene.caret(position, foreground_changed);
             }
             let pose = if probe && !probe_activity {
                 scene.pose(f, dt)
             } else {
-                let steps = pacer.physics_steps(hz, dt);
+                // A roaming pet advances its own bounded leg, never the hidden follower.
+                let steps = if scene.roaming() {
+                    1
+                } else {
+                    pacer.physics_steps(hz, dt)
+                };
                 let step = dt / f64::from(steps);
                 let mut input = f;
                 for _ in 1..steps {

@@ -6,6 +6,8 @@ mod attention;
 mod feline;
 #[path = "scene/parking.rs"]
 mod parking;
+#[path = "scene/roam.rs"]
+mod roam;
 #[path = "scene/vault.rs"]
 mod vault;
 use crate::{
@@ -814,6 +816,7 @@ fn chase_options(opt: &Options, mode: Mode) -> Option<Options> {
 }
 
 pub struct Scene {
+    outings: roam::Outings,
     play: Interaction,
     skin: Appearance,
     leisure: Schedule,
@@ -830,7 +833,10 @@ pub struct Scene {
 }
 impl Scene {
     pub fn load(c: &mut Controls, probe: bool) -> Self {
-        Self::load_at(&data_root(), c, probe)
+        let mut scene = Self::load_at(&data_root(), c, probe);
+        // The editor and synthetic benchmarks never inspect the desktop.
+        scene.outings.enabled = !probe;
+        scene
     }
     fn load_at(base: &Path, c: &mut Controls, probe: bool) -> Self {
         let path = base.join("options.json");
@@ -874,6 +880,7 @@ impl Scene {
         Self {
             opt,
             skin,
+            outings: Default::default(),
             leisure: Schedule::default(),
             release: leisure::Release::default(),
             cat: Default::default(),
@@ -888,6 +895,7 @@ impl Scene {
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
         let parked = c.fixed();
         if self.play.parked != parked || c.mode != self.play.mode {
+            self.outings.reset();
             self.leisure.cancel();
             self.play.arrival.clear();
             self.pinned_input = None;
@@ -974,6 +982,7 @@ impl Scene {
     pub fn chase_rules(&self) -> Option<(bool, u8)> {
         let a = &self.play;
         if a.mode == Mode::Off
+            || self.outings.away()
             || a.parked
             || a.rest.target.is_some()
             || a.effects.crossing()
@@ -984,6 +993,7 @@ impl Scene {
         chase::rules(&self.opt)
     }
     pub fn resume(&mut self) {
+        self.outings.reset();
         self.tracking = Default::default();
         self.leisure.cancel();
         self.play.arrival.clear();
@@ -1067,12 +1077,16 @@ impl Scene {
         }
     }
     pub fn next_free_action(&self) -> Option<f64> {
-        self.leisure.deadline()
+        match (self.leisure.deadline(), self.outings.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
     /// The independent, absolute schedule continues across a suspended
     /// renderer. Motion only advances by a bounded step on the wake frame.
     pub fn resident_pose(&mut self, input: Input, dt: f64, now: f64, active: bool) -> Pose {
-        let mut p = self.pose(input, dt);
+        let excursion = self.outing_pose(input, dt, now, active);
+        let mut p = excursion.unwrap_or_else(|| self.pose(input, dt));
         let a = &self.play;
         let point = (input.x, input.y);
         let moved = self
@@ -1082,14 +1096,18 @@ impl Scene {
         // A quiet paragraph corner is a valid rest site. The hidden
         // follower and insertion caret may keep moving while the cat stays
         // there. Keep a faded cat still when no clear corner was available.
-        let resting = match a.rest.target {
-            Some(_) => a.rest.resting_at_margin(),
-            None => {
-                !active
-                    && (!moved || self.motion.settled())
-                    && !a.rest.animating()
-                    && !self.motion.chasing()
-                    && !a.arrival.pending()
+        let resting = if excursion.is_some() {
+            !self.outings.walking()
+        } else {
+            match a.rest.target {
+                Some(_) => a.rest.resting_at_margin(),
+                None => {
+                    !active
+                        && (!moved || self.motion.settled())
+                        && !a.rest.animating()
+                        && !self.motion.chasing()
+                        && !a.arrival.pending()
+                }
             }
         };
         let may_play = a.parked
@@ -1101,7 +1119,8 @@ impl Scene {
                 && !a.effects.busy()
                 && p.speed < 8.);
         let cat = self.skin.is_cat();
-        let local = !a.parked
+        let local = excursion.is_none()
+            && !a.parked
             && a.rest.target.is_none()
             && !a.rest.animating()
             && !a.effects.busy()
@@ -1298,13 +1317,14 @@ impl Scene {
             && self.motion.quiet_target(f.x as f64, f.y as f64).is_some()
     }
     pub fn can_hold_frame(&self, f: Input) -> bool {
-        !self.has_pointer()
+        !self.outings.away()
+            && !self.has_pointer()
             && self.guard.covered(f)
             && self.motion.in_quiet_core(f.x as f64, f.y as f64)
             && !self.motion.quiet_pending()
     }
     pub fn resolving_boundary(&self) -> bool {
-        !self.play.parked && self.motion.quiet_pending()
+        !self.play.parked && (self.motion.quiet_pending() || self.outings.pending_exit())
     }
     /// Raw mouse traffic outside the pinned overlay cannot change pixels.
     /// Always allow one last repaint to erase a previous cursor cutout.
@@ -1414,7 +1434,7 @@ impl Scene {
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
         // Finish retracting a visible cursor cutout before a sleeping or
         // parked cat stops drawing. Distant pointer motion stays cheap.
-        if self.guard.settling || self.tracking.moving() {
+        if self.guard.settling || self.tracking.moving() || self.outings.walking() {
             return refresh;
         }
         if self.leisure.playing() {
@@ -1429,7 +1449,7 @@ impl Scene {
             || (p.cue.is_some() && self.skin.is_cat())
             || self.play.arrival.pending()
             || self.release.playing()
-            || self.play.rest.animating()
+            || (!self.roaming() && self.play.rest.animating())
             || self.play.effects.busy()
         {
             return refresh;

@@ -3,6 +3,21 @@
 /native/target/
 /web/target/
 /debug.log
+# Local test output, crash diagnostics and editor scratch files
+TestResults/
+.pytest_cache/
+*.trx
+*.pdb
+*.dmp
+*.exe
+*.dll
+*.log
+trace-*.csv
+*.bak
+*.orig
+*.tmp
+/tests/scratch/
+/tests/*.local.cs
 .vs/
 *.user
 *.suo
