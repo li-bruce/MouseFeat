@@ -82,6 +82,12 @@ impl V {
     }
 }
 
+// Relative projected weights of the rump, chest and skull, estimated from
+// the side-on silhouette. The independently moving tail carries no weight.
+fn horizontal_support(hips: V, shoulder: V, head: V) -> f32 {
+    (7. * hips.0 + 4. * shoulder.0 + 5. * head.0) / 16.
+}
+
 #[derive(Clone, Copy)]
 struct Material {
     rgb: V,
@@ -353,6 +359,7 @@ impl Volume {
                 - 0.24 * nap
                 - 0.28 * action.turn
                 + 0.25 * action.lick
+                + action.head_tilt
                 + 0.16 * action.back
                 - 0.23 * p.wash)
                 .sin_cos();
@@ -558,7 +565,6 @@ impl Volume {
                 - 2. * c.jaw)
             + f * (1.35 * stride + 1.5 * p.stretch - 4.1 * c.back - 3.4 * c.lick)
             + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank - 3.5 * c.turn);
-        let head = head.mix(V(6.5, 5.4 + 0.32 * breath, 9.8), nap);
         let shoulder = Y
             * (y + 1.4
                 + run * 1.55 * (a - 0.19).sin()
@@ -568,7 +574,6 @@ impl Volume {
                 - 2.4 * c.arch)
             - f * (8. + 5.4 * c.back)
             - right * (2.6 * cycle.bank);
-        let shoulder = shoulder.mix(V(9.5, 5.9, -5.), rest);
         let length =
             12. + run * (2.9 + 2.4 * cycle.gallop) + stride * 6.65 + 6. * p.stretch - 4.2 * c.coil;
         let hips = (shoulder - f * (length * body) - hind * 4.
@@ -577,8 +582,36 @@ impl Volume {
                 + (1.5 * run + 1.7 * cycle.gallop) * (a - 0.79).sin()
                 + 15. * p.stretch
                 + 1.8 * c.arch))
-            .mix(shoulder - f * 5. - right * 8., tuck * 0.65)
-            .mix(V(-10.8, 4.4 + 0.39 * breath, -0.4), rest);
+            .mix(shoulder - f * 5. - right * 8., tuck * 0.65);
+        // The walking origin follows the head. Align the folded pose to
+        // the standing support so curling never drags the body towards it.
+        let (hips, shoulder, head, bed) = if rest > 0. {
+            let rump = V(-10.8, 4.4 + 0.39 * breath, -0.4);
+            let chest = V(9.5, 5.9, -5.);
+            let chin = V(6.5, 5.4 + 0.32 * breath, 9.8);
+            let bed = X
+                * (horizontal_support(hips, shoulder, head)
+                    - horizontal_support(rump, chest, chin));
+            // Fold laterally together. The chin can still settle onto the
+            // paws a little later without pulling the body sideways.
+            let target = chin + bed;
+            let lowered = head.mix(target, nap);
+            // Facing the opposite way, lower the forequarters first and
+            // bring the chin around the front of the rump.
+            let turn = (-f.0).max(0.) * 4. * rest * (1. - rest);
+            (
+                hips.mix(rump + bed, rest) - Y * (5. * turn),
+                shoulder.mix(chest + bed, rest) + Y * (2. * turn),
+                V(
+                    head.0 + (target.0 - head.0) * rest,
+                    lowered.1,
+                    lowered.2 + 9. * turn,
+                ),
+                bed,
+            )
+        } else {
+            (hips, shoulder, head, V::default())
+        };
         // Hip -> shoulder -> head. The front legs move with the shoulder,
         // while the rear legs and tail remain attached to the hip.
         let (head, shoulder) = if arch == 0. {
@@ -596,7 +629,7 @@ impl Volume {
         let waist = hips.mix(shoulder, 0.48)
             - Y * (1.77 + 3.18 * flex + 0.36 * breath + 0.89 * ripple + 12.5 * c.arch)
             - right * (1.85 * cycle.bank + 0.64 * run * (a - 0.8).sin() - 5.1 * c.turn);
-        let waist = waist.mix(V(-1., 2.5 + 0.54 * breath, -11.), rest);
+        let waist = waist.mix(V(-1., 2.5 + 0.54 * breath, -11.) + bed, rest);
         let rib =
             10.08 + 1.02 * flex - 0.85 * p.stretch + 0.34 * breath + 1.4 * c.arch + 1.6 * rest;
         let rump = 11.37 - 0.65 * stride + 1.6 * rest;
@@ -684,7 +717,7 @@ impl Volume {
                 } else {
                     V(2. + s * 4.2, 12., 16.)
                 };
-                foot = foot.mix(folded, rest);
+                foot = foot.mix(folded + bed, rest);
                 foot = foot.mix(
                     root + Y * (14. * legs) + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
                     grip,
@@ -734,7 +767,7 @@ impl Volume {
 
         // Integrate a travelling bend, not a changing end point. Each
         // link keeps its length as the tail uncurls into the slipstream.
-        let root = (hips - hind * 6.6 - Y * 3.5).mix(V(-16., 4., -2.), rest);
+        let root = (hips - hind * 6.6 - Y * 3.5).mix(V(-16., 4., -2.) + bed, rest);
         let mut prev = root;
         let mut radius = 5.9;
         if GUIDE {
@@ -996,6 +1029,105 @@ impl Volume {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    fn skeleton(p: &Pose, body: f32) -> [V; 42] {
+        let mut points = [[0.; 3]; 42];
+        Volume::skeleton(p, &[body, 1., 1., 0., 0., 0., 0., 0.], &mut points);
+        points.map(|[x, y, z]| V(x, y, z))
+    }
+
+    #[test]
+    fn sleep_silhouette_stays_near_its_standing_center() {
+        let mut volume = Volume::default();
+        let mut frame = Pixmap::new(192, 192).unwrap();
+        let mut centroid = |p: &Pose| {
+            frame.data_mut().fill(0);
+            volume.draw(&mut frame.as_mut(), p, 96., 96., false);
+            let mut moment = 0.;
+            let mut area = 0.;
+            for (i, pixel) in frame.pixels().iter().enumerate() {
+                let alpha = f64::from(pixel.alpha());
+                moment += ((i % 192) as f64 - 95.5) * alpha;
+                area += alpha;
+            }
+            moment / area
+        };
+        // Include the startup stance above and to the left of the cursor.
+        let headings = (0..32).map(|i| i as f64 * std::f64::consts::TAU / 32.);
+        for angle in headings.chain([0.55]) {
+            let mut p = Pose {
+                scale: 1.,
+                face: angle,
+                spine: angle,
+                tail: angle,
+                time: 3.,
+                ..Pose::default()
+            };
+            let start = centroid(&p);
+            for k in 1..=32 {
+                p.nap = k as f64 / 32.;
+                p.time = 3. + p.nap * 1.1;
+                let shift = (centroid(&p) - start).abs();
+                // The tail wraps around the feet and changes the outline
+                // most in mid-turn. Test the silhouette as well as joints.
+                let limit = if k == 32 { 1.3 } else { 3. };
+                assert!(shift < limit, "angle {angle}, sample {k}, shift {shift}");
+            }
+        }
+    }
+
+    #[test]
+    fn sleep_and_wake_fold_around_the_same_horizontal_support() {
+        for body in [0.75, 1., 1.25] {
+            for heading in 0..32 {
+                let angle = heading as f64 * std::f64::consts::TAU / 32.;
+                let mut p = Pose {
+                    face: angle,
+                    spine: angle,
+                    tail: angle,
+                    ..Pose::default()
+                };
+                let stance = skeleton(&p, body);
+                let anchor = horizontal_support(stance[0], stance[4], stance[5]);
+                for step in 1..=120 {
+                    let u = step as f64 / 60.;
+                    p.nap = 1. - (u - 1.).abs();
+                    p.time = 1.7 + u;
+                    let points = skeleton(&p, body);
+                    let support = horizontal_support(points[0], points[4], points[5]);
+                    assert!((support - anchor).abs() < 1e-5, "{body} {angle} {step}");
+                    // Even during a half-turn, the two girdles stay apart.
+                    let spine = points[4] - points[0];
+                    assert!(spine.dot(spine) > 7. * 7., "{body} {angle} {step}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn head_tilt_rotates_the_ears_without_tipping_the_body() {
+        for angle in [0.55, 2.51, 4.2, 5.3] {
+            let mut p = Pose {
+                face: angle,
+                spine: angle,
+                tail: angle,
+                wash: 0.7,
+                ..Pose::default()
+            };
+            let sample = |p: &Pose| {
+                let mut points = [[0.; 3]; 42];
+                Volume::skeleton(p, &[1., 1., 1., 0., 0., 0., 0., 0.], &mut points);
+                points
+            };
+            let before = sample(&p);
+            p.cat.head_tilt = 0.2;
+            let after = sample(&p);
+            assert_ne!(before[7], after[7]);
+            assert_ne!(before[8], after[8]);
+            assert_eq!(&before[..6], &after[..6]);
+            assert_eq!(&before[11..], &after[11..]);
+        }
+    }
 
     #[test]
     fn a_glance_turns_the_head_and_curls_only_the_tip_at_every_heading() {

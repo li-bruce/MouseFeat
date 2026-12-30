@@ -32,7 +32,7 @@ impl Bend {
             .clamp(-1., 1.);
         let nap = p.nap as f32;
         Self {
-            heading: p.spine as f32 + 0.87 * (p.tail - p.spine).sin() as f32,
+            heading: p.spine as f32 + 0.87 * (p.tail - p.spine).sin() as f32 + c.tail_sweep,
             hook,
             counter: 0.81 * bank + 0.31 * p.tail_sway + 0.6 * p.lean as f32,
             flick,

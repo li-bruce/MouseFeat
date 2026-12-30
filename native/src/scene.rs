@@ -651,7 +651,14 @@ impl Rest {
         } else {
             to.face
         };
-        self.orient(p, heading, to.face, frame);
+        // A safe corner (or a fade in place) can coincide with the exact
+        // current pose. Don't manufacture a turn or a wake-up in that case.
+        let in_place = (to.x, to.y, to.face) == (from.x, from.y, from.face);
+        if in_place {
+            (p.face, p.spine, p.tail) = (from.face, from.spine, from.tail);
+        } else {
+            self.orient(p, heading, to.face, frame);
+        }
         p.bank = self.last.bank * (-12. * frame).exp();
         // The invisible follower is still responding to the pointer. Its
         // acceleration and dodge clock must not animate the resting tail.
@@ -660,8 +667,7 @@ impl Rest {
         p.tail_sway = self.last.tail_sway * decay;
         p.pass_age = 1.;
         p.speed = speed;
-        let stride = (speed / 125.).min(1.);
-        p.run = stride * stride * (3. - 2. * stride);
+        p.run = crate::motion::gait_weight(speed);
         p.step = (self.last.step + std::f64::consts::TAU * crate::motion::cadence(speed) * frame)
             % std::f64::consts::TAU;
         p.grip = 0.;
@@ -676,7 +682,11 @@ impl Rest {
         // A new insertion point can move a sleeping pet without a mouse
         // wake-up. Uncurl from the visible pose before taking a full stride.
         let wake = (self.elapsed / 0.225).min(1.);
-        let uncurl = from.nap * (1. - wake * wake * (3. - 2. * wake));
+        let uncurl = if in_place && from.nap > 0. {
+            from.nap + (1. - from.nap) * (self.elapsed / 1.1).min(1.)
+        } else {
+            from.nap * (1. - wake * wake * (3. - 2. * wake))
+        };
         p.nap = uncurl.max(1. - (-4. * (self.elapsed - self.flight - sleep).max(0.)).exp());
         p.blink = p.nap.max(1. - (p.time % 4.71 - 2.16).abs() / 0.095);
         self.last = *p;

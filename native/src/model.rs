@@ -7,9 +7,13 @@ pub const STATES: [&str; 15] = [
 ];
 
 /// Cat-only animation channels shared by both renderers. All amounts are
-/// normalized except signed turn curvature and the ball's local X coordinate.
+/// normalized except angles in radians, turn curvature and the ball's X.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CatPose {
+    // Local joints. A cheek rub or a swishing tail must not rotate the
+    // ground plane or steer the hind legs of a resting cat.
+    pub head_tilt: f32,
+    pub tail_sweep: f32,
     pub coil: f32,
     pub turn: f32,
     pub probe: f32,

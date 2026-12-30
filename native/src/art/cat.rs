@@ -573,7 +573,8 @@ impl Gait {
             + 11. * cat.turn)
             * (1. - nap)
             + 17. * nap
-            + 1.5 * p.attention.head.0;
+            + 1.5 * p.attention.head.0
+            + cat.head_tilt.to_degrees();
         let stride = (24. * bulk + run * 5.) * (1. - 0.60 * tuck) * (1. - 0.32 * cat.coil);
         let lengthening = 5.4 * extension + 0.95 * run * (phase * 2. - 1.1).sin() + 5. * p.stretch;
         // The shoulder line turns into a corner before the pelvis. Rotate

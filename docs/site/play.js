@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=v0142";
-import { showcase } from "./showcase.js?v=v0142";
-import { gestures } from "./gestures.js?v=v0142";
-import { reader } from "./reading.js?v=v0142";
+import { connect } from "./channel.js?v=v0144";
+import { showcase } from "./showcase.js?v=v0144";
+import { gestures } from "./gestures.js?v=v0144";
+import { reader } from "./reading.js?v=v0144";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -212,10 +212,14 @@ function showPose(next) {
   }
   if (guide.checked) drawGuide();
   const z = zoom, dir = Math.cos(pose.spine), depth = Math.sin(pose.spine);
-  const x = clamp(pose.x * unit * (1 - pivot) + (w * .5 + 14 * dir * z) * pivot,
-    z * (26 + Math.max(0, dir) * 30), w - z * (26 + Math.max(0, -dir) * 30));
-  const floor = clamp(pose.y * unit * (1 - pivot) + (h * .5 + (8 + 11 * depth) * z) * pivot,
-    z * (42 + 16 * Math.max(0, depth)), h - z * (30 + 10 * Math.max(0, -depth)));
+  // Reserve room for either facing. A glance must never change the
+  // viewport limits under planted feet. Only the orbit camera recentres.
+  const side = Math.min(w / 2, 56 * unit);
+  const vertical = Math.min(unit, h / (58 + 40));
+  const x = clamp(pose.x * unit, side, w - side) * (1 - pivot) +
+    (w * .5 + 14 * dir * z) * pivot;
+  const floor = clamp(pose.y * unit, 58 * vertical, h - 40 * vertical) * (1 - pivot) +
+    (h * .5 + (8 + 11 * depth) * z) * pivot;
   const y = Math.max(z * 37, floor - (advice?.height || 0));
   const lift = Math.max(pose.lift, advice?.lift || 0);
   const size = z * 172;

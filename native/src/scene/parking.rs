@@ -89,6 +89,8 @@ fn settle(anchor: Pose, age: f64) -> Pose {
     p.wash *= k as f32;
     p.stretch *= k as f32;
     let c = &mut p.cat;
+    c.head_tilt *= k as f32;
+    c.tail_sweep *= k as f32;
     c.back *= k as f32;
     c.probe *= k as f32;
     c.turn *= k as f32;

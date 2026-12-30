@@ -25,8 +25,18 @@ fn length(x: f64, y: f64) -> f64 {
 // the distance the body travels during contact.
 #[inline]
 pub(crate) fn cadence(speed: f64) -> f64 {
-    let stride = 52. + 49. * speed.powi(2) / (speed.powi(2) + 185. * 185.);
+    // A short adjustment needs a short stride. Otherwise the whole
+    // correction can finish before the next paw leaves the ground.
+    let stride =
+        22. + 30. * ease((speed - 22.) / 54.) + 49. * speed.powi(2) / (speed.powi(2) + 185. * 185.);
     (speed / stride).min(4.35) * ease((speed - 5.) / 16.)
+}
+
+/// Bring the walking pose in early on genuine steps. Keep the floor
+/// completely still during subpixel braking and pointer noise.
+#[inline]
+pub(crate) fn gait_weight(speed: f64) -> f64 {
+    ease(speed / 125.).max(0.36 * ease((speed - 6.) / 28.))
 }
 
 // The signed shortest arc. Like Math.IEEERemainder, keep the sign of an exact half-turn.
@@ -349,6 +359,16 @@ impl Motion {
     /// A paragraph may disappear mid-step. Continue from the visible
     /// tangent instead of re-launching from a standstill.
     pub fn leave_path(&mut self, p: Pose, velocity: (f64, f64)) {
+        // A paragraph may simply have registered an already safe spot.
+        // Re-seeding the controller on exit would turn a harmless click
+        // into a fresh target a few pixels away from the original one.
+        if self.settled()
+            && (p.x, p.y, p.face, p.scale)
+                == (self.pose.x, self.pose.y, self.pose.face, self.pose.scale)
+            && velocity == (0., 0.)
+        {
+            return;
+        }
         self.resume_from(p);
         let (vx, vy) = velocity;
         let scale = p.scale.max(0.1) as f64;
@@ -482,8 +502,8 @@ impl Motion {
         if !self.started {
             self.pose = Pose {
                 face: 0.55,
-                spine: 0.24,
-                tail: 0.42,
+                spine: 0.55,
+                tail: 0.55,
                 paw: 1,
                 pass_age: 1.0,
                 x: x - gap * 0.55_f64.cos(),
@@ -513,9 +533,14 @@ impl Motion {
             || self.pose.x > bounds.right - pad
             || self.pose.y < bounds.top + pad
             || self.pose.y > bounds.bottom - pad;
-        // A drag, monitor change or explicit resize always wins. A preview
-        // slider can also change the radius without rebuilding the scene.
-        let reset = outside || resized || down || self.held || self.pose.pass_age < PASS_DURATION;
+        // Button edges aren't movement. A planted actor keeps its original
+        // centre through clicks and short selections. A drag crossing the
+        // boundary uses the same exit test as an unpressed pointer.
+        let planted_before_input = self.settled();
+        let reset = outside
+            || resized
+            || ((down || self.held) && !planted_before_input)
+            || self.pose.pass_age < PASS_DURATION;
         let departed = if !reset && self.zone.radius > 0. {
             (self.zone.radius, self.zone.outer) = radii;
             self.zone.departed(raw, elapsed)
@@ -621,13 +646,13 @@ impl Motion {
         }
         let just_pressed = down && !self.held;
         if just_pressed {
-            self.press_x = x;
-            self.press_y = y;
+            (self.press_x, self.press_y) = raw;
         }
         self.held = down;
         let pulling = opt.gestures
             && down
-            && (self.pose.grip > 0.15 || length(x - self.press_x, y - self.press_y) > 4.0 * scale);
+            && (self.pose.grip > 0.15
+                || length(raw.0 - self.press_x, raw.1 - self.press_y) > 4.0 * scale);
         self.pose.grip = mix(self.pose.grip, if pulling { 1.0 } else { 0.0 }, 22.0, dt);
         self.pose.hit = ease(self.hit_age / 0.065) * (1.0 - ease((self.hit_age - 0.07) / 0.23));
         // Coalesce wheel bursts, and complete the present roll before reversing.
@@ -685,7 +710,7 @@ impl Motion {
         let radius = length(cx - a, cy - b) / unit;
         let can_land =
             !outside && !down && p.pass_age >= PASS_DURATION && p.hit == 0. && p.grip < 0.01;
-        if !can_land {
+        if !can_land && !planted_before_input {
             self.landing = None;
         }
         let (dx, dy) = if self.landing.is_some() {
@@ -838,8 +863,12 @@ impl Motion {
         } else {
             9.5 + 4.0 * p.lift
         };
-        p.spine = turn(p.spine, body, spine_rate, dt);
-        p.tail = turn(p.tail, p.spine, 6.4 + 3.0 * p.lift, dt);
+        // These two bearings also position the hips, unlike the local
+        // head and tail animations. Once planted they are ground contacts.
+        if !planted {
+            p.spine = turn(p.spine, body, spine_rate, dt);
+            p.tail = turn(p.tail, p.spine, 6.4 + 3.0 * p.lift, dt);
+        }
         // The cursor's monitor can change long before the pet crosses the
         // seam. Allow the old position while travelling towards that screen.
         let bound = |v: f64, old: f64, low: f64, high: f64| {
@@ -878,7 +907,7 @@ impl Motion {
         self.gait_vx += (vx * limit - self.gait_vx) * blend;
         self.gait_vy += (vy * limit - self.gait_vy) * blend;
         let after = length(self.gait_vx, self.gait_vy);
-        p.run = mix(p.run, ease(after / 125.0), 22.0, dt);
+        p.run = mix(p.run, gait_weight(after), 22.0, dt);
         p.step = (p.step + (cadence(before) + cadence(after)) * PI * dt) % TAU;
         *p
     }

@@ -74,7 +74,10 @@ impl Handoff {
                         $(c.$channel += f*(d.cat.$channel-c.$channel);)+
                     };
                 }
-                gesture!(coil, turn, probe, back, arch, jaw, lick, tongue, ball, bat);
+                gesture!(
+                    head_tilt, tail_sweep, coil, turn, probe, back, arch, jaw, lick, tongue, ball,
+                    bat
+                );
             }
         } else {
             // Initial playback has no prior pose to fade out.

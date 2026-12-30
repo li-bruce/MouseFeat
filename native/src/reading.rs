@@ -290,8 +290,13 @@ impl Texture {
 
     fn corner(&self, f: Input, p: &Pose, b: Block) -> Option<Advice> {
         use std::f64::consts::PI;
+        const MAX_RISK: f64 = 0.013;
         let (s, dpi) = (p.scale as f64, f.dpi as f64);
         let gap = 30. * s + 6. * dpi;
+        let clearance = 25. * s + 16. * dpi;
+        // Leave the full head radius and a 3 DIP gutter even at the
+        // innermost point of the accepted region.
+        let tolerance = gap - (25. * s + 3. * dpi);
         let a = self.area;
         // A clipped edge tells us nothing about the actual corner. Prefer
         // a verified outer gutter over a perch directly above the first line.
@@ -318,16 +323,36 @@ impl Texture {
                     38.,
                 ),
             ] {
-                if (x - f.x as f64).hypot(y - f.y as f64) < 25. * s + 16. * dpi {
+                let distance = (x - p.x).hypot(y - p.y);
+                // A detected edge can shift by a few pixels between reads.
+                // Keep planted feet in place while retaining the block for
+                // exit detection. Check both the visible and resting spine.
+                if distance <= tolerance
+                    && p.speed <= 5.
+                    && (p.x - f.x as f64).hypot(p.y - f.y as f64) >= clearance
+                    && [p.spine, p.face].into_iter().all(|angle| {
+                        self.risk(p.x, p.y, s, angle, true)
+                            .is_some_and(|risk| risk <= MAX_RISK)
+                    })
+                {
+                    return Some(Advice {
+                        x: p.x,
+                        y: p.y,
+                        alpha: 1.,
+                        block: Some(b),
+                        face: p.face,
+                    });
+                }
+                if (x - f.x as f64).hypot(y - f.y as f64) < clearance {
                     continue;
                 }
                 let Some(risk) = self.risk(x, y, s, face, true) else {
                     continue;
                 };
-                if risk > 0.013 {
+                if risk > MAX_RISK {
                     continue;
                 }
-                let score = (x - p.x).hypot(y - p.y) / dpi + penalty + risk * 1400.;
+                let score = distance / dpi + penalty + risk * 1400.;
                 if score < cost {
                     best = Some(Advice {
                         x,
@@ -664,6 +689,64 @@ mod tests {
                 assert_eq!(a.alpha, 1.);
             }
         }
+    }
+
+    #[test]
+    fn a_safe_pose_near_either_corner_keeps_its_exact_anchor_and_facing() {
+        let (f, mut p) = setup();
+        let area = Area::around(f, &p).unwrap();
+        for (left, right, side) in [(128, 341, -1.), (8, 216, 1.)] {
+            let page = paragraph(
+                |x, y| (left..right).contains(&x) && (80..188).contains(&y),
+                false,
+            );
+            let t = analyze(page.dc, area).unwrap();
+            let b = t.block(f).unwrap();
+            let edge = if side < 0. { b.left } else { b.right };
+            p.x = edge + side * 31.75;
+            p.y = b.top + 3.25;
+            p.face = if side < 0. {
+                0.35
+            } else {
+                std::f64::consts::PI - 0.35
+            };
+            p.spine = p.face;
+            let advice = t.choose(f, &p, false).unwrap();
+            assert_eq!((advice.x, advice.y, advice.face), (p.x, p.y, p.face));
+            assert!(advice.block.unwrap().contains(f.x, f.y, 0.));
+            assert_eq!(advice.alpha, 1.);
+
+            // The same anchor with the torso pointing into the lines is unsafe.
+            p.spine = std::f64::consts::PI - p.face;
+            let shift = t.choose(f, &p, false).unwrap();
+            assert_ne!((shift.x, shift.y), (p.x, p.y));
+        }
+    }
+
+    #[test]
+    fn a_nearby_corner_does_not_relax_cursor_clearance() {
+        let (mut f, mut p) = setup();
+        let area = Area::around(f, &p).unwrap();
+        let t = Texture::new(area, &vec![0xffffff; W * H]);
+        let block = Block {
+            left: 134.,
+            right: 240.,
+            top: 116.,
+            bottom: 200.,
+            ink: false,
+        };
+        (p.x, p.y) = (102., 119.);
+        (f.x, f.y) = (141, 119);
+        let advice = t.corner(f, &p, block).unwrap();
+        assert_eq!((advice.x, advice.y), (98., 119.));
+
+        // The same pose is safe when the caret moves into the field.
+        f.x += 10;
+        let advice = t.corner(f, &p, block).unwrap();
+        assert_eq!((advice.x, advice.y), (p.x, p.y));
+        p.speed = 40.;
+        let advice = t.corner(f, &p, block).unwrap();
+        assert_eq!((advice.x, advice.y), (98., 119.));
     }
 
     #[test]

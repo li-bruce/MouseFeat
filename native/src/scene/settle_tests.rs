@@ -52,6 +52,124 @@ fn angular(a: f64, b: f64) -> f64 {
 }
 
 #[test]
+fn repeated_wake_groom_and_look_cycles_keep_the_same_support() {
+    // The problem appears well after the initial arrival. Alternate the
+    // two multi-stroke gestures deterministically, including timer wakes.
+    for hz in RATES {
+        for mode in ["", "laser", "parked"] {
+            let mut s = Scene::restore(
+                Path::new("."),
+                Options {
+                    cat_3d: true,
+                    scene: if mode == "laser" {
+                        mode.into()
+                    } else {
+                        String::new()
+                    },
+                    distance: 12,
+                    scene_distance: 15,
+                    free_mode: if mode == "parked" { 2 } else { 1 },
+                    sleep: 12,
+                    free_delay: 5,
+                    free_interval: 9,
+                    look_weight: 1,
+                    groom_weight: 1,
+                    stretch_weight: 0,
+                    play_weight: 0,
+                    arch_weight: 0,
+                    ball_weight: 0,
+                    lick_weight: 0,
+                    focus_weight: 0,
+                    economy: true,
+                    ..Default::default()
+                },
+                &mut Controls::default(),
+                false,
+            );
+            s.play.reading = false;
+            let f = pointer(960, 540);
+            let mut anchor = None;
+            let mut now = 0.;
+            let mut rate = hz as u32;
+            let mut sleeps = 0;
+            let mut gestures = [0; 2];
+            while now < 180. {
+                let dt = 1. / f64::from(rate);
+                let p = s.resident_pose(f, dt, now, false);
+                let base = s.play.last.unwrap();
+                assert!(base.x < 960. && base.y < 540.);
+                let support = (p.x, base.y, p.spine, p.tail, p.step, p.roll);
+                assert_eq!(support, *anchor.get_or_insert(support), "{hz} {mode} {now}");
+                assert_eq!((p.run, p.speed), (0., 0.));
+                if p.cat.head_tilt.abs() > 0.01 && p.cat.tail_sweep.abs() > 0.01 {
+                    gestures[usize::from(p.state == "groom")] += 1;
+                }
+                rate = s.hz(&p, now, hz as u32);
+                if rate == 0 {
+                    assert_eq!(p.nap, 1.);
+                    sleeps += 1;
+                    now = s.next_free_action().unwrap();
+                    rate = hz as u32;
+                } else {
+                    now += 1. / f64::from(rate);
+                }
+            }
+            assert!(sleeps >= 12 && gestures.iter().all(|n| *n > 10));
+        }
+    }
+}
+
+#[test]
+fn taps_and_small_selections_do_not_rebase_the_quiet_circle() {
+    for hz in RATES {
+        for dpi in [1., 1.25, 1.5, 2.] {
+            let (mut s, _) = scene();
+            s.play.reading = false;
+            let dt = 1. / hz as f64;
+            let point = |dx: f32, down| Input {
+                dpi,
+                down,
+                ..pointer(960 + (dx * dpi).round() as i32, 540)
+            };
+            for _ in 0..2 * hz {
+                s.pose(point(0., false), dt);
+            }
+            let base = s.play.last.unwrap();
+            let step = |s: &mut Scene, dx, down| {
+                let p = s.pose(point(dx, down), dt);
+                assert_eq!(s.motion.quiet_center(), Some((960., 540.)));
+                assert!(s.motion.settled() && !s.motion.chasing());
+                assert_eq!((p.x, p.y, p.step), (base.x, base.y, base.step));
+                p
+            };
+            for sign in [1., -1., 1.] {
+                for _ in 0..hz / 3 {
+                    assert!(step(&mut s, sign * 12., true).grip < 0.01);
+                }
+                for _ in 0..hz {
+                    step(&mut s, sign * 12., false);
+                }
+            }
+            step(&mut s, 12., true);
+            // Gesture recognition still measures travel from the real
+            // press, independently of the circle's frozen centre.
+            for _ in 0..hz / 3 {
+                step(&mut s, 3., true);
+            }
+            assert!(step(&mut s, 3., true).grip > 0.9);
+            for _ in 0..hz {
+                step(&mut s, 3., false);
+            }
+            s.pose(point(3., true), dt);
+            for _ in 0..hz / 2 {
+                s.pose(point(180., true), dt);
+            }
+            assert!(!s.motion.settled() && s.play.last.unwrap().x > base.x + 10.);
+        }
+    }
+}
+
+#[test]
 fn quiet_gaze_leads_the_skull_and_settles_without_moving_the_body() {
     for hz in RATES {
         for dpi in [1., 1.25, 1.5, 2.] {
@@ -71,7 +189,6 @@ fn quiet_gaze_leads_the_skull_and_settles_without_moving_the_body() {
                     )
                 };
                 let q = s.resident_pose(f, dt, now, false);
-                // Residual spine/tail relaxation also runs on a still mouse.
                 // Compare at identical times, down to the last bit.
                 let r = baseline.resident_pose(
                     Input {

@@ -190,14 +190,48 @@ fn leaving_text_cannot_reveal_a_hidden_gesture_for_one_frame() {
         ..p
     };
     f.x = 90;
-    assert!(rest.apply(f, &mut hidden, 1. / 60., true, true, 9., |_, _, _| {
-        unreachable!()
-    }));
+    assert!(
+        rest.apply(f, &mut hidden, 1. / 60., true, true, 9., |_, _, _| {
+            unreachable!()
+        })
+    );
     assert_eq!((hidden.x, hidden.y, hidden.time), (to.x, to.y, 4.1));
     assert_eq!(
         (hidden.lift, hidden.tuck, hidden.dizzy, hidden.blink),
         (0., 0., 0., p.blink)
     );
+}
+
+#[test]
+fn registering_and_leaving_an_already_safe_margin_does_not_recalibrate() {
+    let (mut f, _, mut to) = paragraph();
+    let mut scene = Scene::new(Options::default(), Appearance::model(""));
+    let dt = 1. / 60.;
+    scene.opt.sleep = 3;
+    for _ in 0..360 {
+        scene.pose(f, dt);
+    }
+    let mut p = scene.play.last.unwrap();
+    assert!(scene.motion.settled() && p.nap == 1.);
+    let base = (p.x, p.y, p.face, p.spine, p.tail);
+    let centre = scene.motion.quiet_center();
+    (to.x, to.y, to.face) = (p.x, p.y, p.face);
+    let rest = &mut scene.play.rest;
+    rest.anchor = Some((f.x, f.y));
+    rest.quiet = 1.;
+    for _ in 0..60 {
+        rest.apply(f, &mut p, dt, true, false, 3., |_, _, _| Some(to));
+        assert_eq!((p.x, p.y, p.face, p.spine, p.tail), base);
+        assert_eq!(p.nap, 1.);
+    }
+    assert!(rest.resting_at_margin());
+    f.x += 9;
+    for tick in 0..120 {
+        f.down = tick < 5;
+        let q = scene.pose(f, dt);
+        assert_eq!(scene.motion.quiet_center(), centre);
+        assert_eq!((q.x, q.y, q.face, q.spine, q.tail), base);
+    }
 }
 
 #[test]

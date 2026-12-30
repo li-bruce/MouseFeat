@@ -233,6 +233,8 @@ impl Release {
         p.stretch = k as f32 * next.stretch;
         let k = k as f32;
         p.attention = p.attention.mix(next.attention, k);
+        p.cat.head_tilt = k * next.cat.head_tilt;
+        p.cat.tail_sweep = k * next.cat.tail_sweep;
         p.cat.arch = k * next.cat.arch;
         p.cat.jaw = k * next.cat.jaw;
         p.cat.lick = k * next.cat.lick;
@@ -262,12 +264,11 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
     let sign = if p.face.cos() < 0. { -1. } else { 1. };
     match p.state {
         "look" => {
-            // A head turn leads the shoulder, then the tail catches up.
+            // The head turns first. Swivel the tail independently of the hips.
             let glance = |t: f64| 1.1 * ease(t / 0.24) - 1.85 * ease((t - 0.38) / 0.27);
             p.face += w * sign * glance(phase);
-            p.spine += w * sign * 0.27 * glance(phase - 0.08);
-            p.tail -= w * sign * 0.52 * glance(phase - 0.17);
-            p.roll += w * sign * 0.09 * (phase * TAU).sin();
+            p.cat.tail_sweep = (-w * sign * 0.45 * glance(phase - 0.17)) as f32;
+            p.cat.head_tilt = (w * sign * 0.09 * (phase * TAU).sin()) as f32;
             p.y -= w * scale * 1.6;
             p.blink = p.blink.max(arc(phase, 0.41, 0.50));
         }
@@ -277,7 +278,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             p.face += sign * w * 0.36;
             p.y += scale * 3.8 * p.stretch as f64;
             p.squash = 0.43 * w;
-            p.tail -= sign * 0.37 * w;
+            p.cat.tail_sweep = (-sign * 0.32 * w) as f32;
             p.lean = sign * 0.25 * w;
             p.blink = p.blink.max(0.93 * w);
         }
@@ -286,9 +287,9 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             let brush = arc(phase, 0.18, 0.48) + arc(phase, 0.50, 0.83);
             p.cat.tongue = (arc(phase, 0.10, 0.24) + arc(phase, 0.44, 0.57)) as f32;
             p.wash = (w * (0.48 + 0.52 * brush)) as f32;
-            p.roll += w * sign * (0.16 + 0.09 * brush);
+            p.cat.head_tilt = (w * sign * (0.16 + 0.09 * brush)) as f32;
             p.face += w * sign * (0.49 - 0.36 * brush);
-            p.tail += 0.21 * w * (TAU * phase).sin();
+            p.cat.tail_sweep = (0.18 * w * (TAU * phase).sin()) as f32;
             p.blink = p.blink.max(w * (0.40 + 0.60 * brush));
             p.y += scale * 1.6 * w * (1. - 0.76 * brush);
         }
@@ -302,7 +303,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             p.hit = arc(phase, 0.35, 0.81);
             p.paw = if sign > 0. { 1 } else { -1 };
             p.lean = sign * 0.65 * w * (phase * TAU).sin();
-            p.tail += sign * 0.63 * w * (phase * TAU - 0.73).sin();
+            p.cat.tail_sweep = (sign * 0.54 * w * (phase * TAU - 0.73).sin()) as f32;
         }
         "arch" => {
             // Push up through the shoulders, then part the jaws. The tail
@@ -313,7 +314,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             p.cat.jaw = (call * (0.94 + 0.06 * (phase * TAU * 5.).sin())) as f32;
             p.y -= scale * (2.3 * tension + 1.4 * call);
             p.face -= sign * 0.28 * call;
-            p.tail += sign * 0.44 * w;
+            p.cat.tail_sweep = (sign * 0.38 * w) as f32;
             p.blink = p.blink.max(arc(phase, 0.73, 0.82));
         }
         "ball" => {
@@ -338,7 +339,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
                 .sum::<f64>() as f32;
             p.squash = 0.36 * w;
             p.y += scale * w * (1. + 0.9 * p.cat.bat as f64);
-            p.tail += sign * 0.36 * w * (TAU * 2.2 * phase).sin();
+            p.cat.tail_sweep = (sign * 0.31 * w * (TAU * 2.2 * phase).sin()) as f32;
         }
         "lick" => {
             // Chin dips into the bib before each short tongue stroke.
@@ -348,7 +349,7 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
                 (arc(phase, 0.20, 0.34) + arc(phase, 0.44, 0.58) + arc(phase, 0.70, 0.84)) as f32;
             p.blink = p.blink.max(w * (0.55 + 0.45 * dip));
             p.y += scale * 1.6 * dip;
-            p.tail += 0.17 * w * (phase * TAU).sin();
+            p.cat.tail_sweep = (0.15 * w * (phase * TAU).sin()) as f32;
         }
         "focus" => {
             // A deliberate fixation, distinct from scanning the room. Even
@@ -476,6 +477,8 @@ mod tests {
                     p.lift,
                     p.squash,
                     p.tail,
+                    p.cat.head_tilt as f64,
+                    p.cat.tail_sweep as f64,
                     p.wash as f64,
                     p.stretch as f64,
                 ] {

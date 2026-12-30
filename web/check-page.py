@@ -230,8 +230,33 @@ def page_gestures(browser):
     wait = p.wait_for_function
     def seen(cmd):
         wait("n => track.codes.includes(n)", arg=cmd)
-    mouse.move(22, 430)
+    # When the head is outside both safe margins, turning the spine
+    # must not move the entire canvas. Check the DOM, not just Motion.
+    def anchor():
+        return p.locator(".field .cat").evaluate("""cat => {
+          const b = cat.getBoundingClientRect();
+          return [b.left + b.width/2, b.top + b.height/2];
+        }""")
+    mouse.move(22, 22)
     wait("track.page > 2")
+    wait("track.last.quietRadius && !track.last.busy")
+    planted = anchor()
+    spine = p.evaluate("track.last.spine")
+    # A glance now moves the head without steering the spine. Check both
+    # that planted pose and a real turn which changes the facing.
+    p.locator('[data-action="12"]').evaluate("button=>button.click()")
+    wait("track.codes.includes(12) && track.last.busy")
+    wait("!track.last.busy")
+    assert max(abs(a-b) for a,b in zip(planted, anchor())) < .02
+    p.locator('[data-action="3"]').evaluate("button=>button.click()")
+    wait("s => track.last.busy && Math.abs(track.last.spine-s) > .24", arg=spine)
+    turned = anchor()
+    assert max(abs(a-b) for a,b in zip(planted, turned)) < .02, (planted, turned)
+    wait("!track.last.busy")
+    # The subsequent wheel test must observe its own command.
+    p.evaluate("track.codes.length = 0")
+    mouse.move(22, 430)
+    wait("track.last.speed > 50")
     wait("track.last.quietRadius && !track.last.busy")
     base = p.evaluate("[track.last.x, track.last.y]")
     mouse.move(33, 426)
