@@ -37,12 +37,13 @@ namespace MouseFeat
             var cards=s.Get<WrapPanel>("Cards").Children.Cast<Button>();
             Click(cards.Single(b=>AutomationProperties.GetAutomationId(b)==id));
         }
-        static void SaveScene(Studio s,int pointer,int distance,int weight)
+        static void SaveScene(Studio s,int pointer,int distance,int weight,int radius)
         {
             var before=s.DraftOptions.Copy();
             Tap(s,"FollowTab");
             s.Get<StackPanel>("Sliders").Children.OfType<Slider>()
                 .Single(x=>AutomationProperties.GetName(x)=="额外间距").Value=distance;
+            s.Get<Slider>("QuietRadiusSlider").Value=radius;
             Tap(s,"ActivityTab");
             var row=s.Get<StackPanel>("ActivityRows").Children.OfType<DockPanel>().First();
             row.Children.OfType<Slider>().Single().Value=weight;
@@ -60,17 +61,19 @@ namespace MouseFeat
             Tap(s,"SaveCurrentScene");
             var after=s.DraftOptions;
             Checks.Require(!s.AtHome && after.Scene==before.Scene && after.Cat3D==before.Cat3D &&
+                after.EffectiveQuietRadius==radius && after.QuietRadius==before.QuietRadius &&
                 after.SceneName==before.SceneName && after.SceneDistance==distance && after.LookWeight==weight,
                 "saving current scene stays in the same project");
             // Leaving the just-saved project must not prompt to discard it.
             Tap(s,"PetsTab");
             Checks.Require(s.AtHome,"saved scene returns without an unsaved edit");
         }
-        static void CheckScene(Studio s,string pointer,int prop,int distance,int weight,int arrivalSpin=2)
+        static void CheckScene(Studio s,string pointer,int prop,int distance,int weight,int arrivalSpin=2,int radius=18)
         {
             var opt=s.DraftOptions;
             Checks.Require(opt.ScenePointer==pointer && opt.SceneDistance==distance && opt.LookWeight==weight &&
-                opt.ArrivalSpinWeight==arrivalSpin &&
+                opt.ArrivalSpinWeight==arrivalSpin && opt.EffectiveQuietRadius==radius &&
+                s.Get<Slider>("QuietRadiusSlider").Value==radius &&
                 s.PreviewPointer==prop && s.Get<ComboBox>("ScenePointer").SelectedIndex==prop-1,
                 "restore saved controls and preview for "+opt.Scene+" "+opt.SceneName);
             s.TestFrame();
@@ -94,6 +97,14 @@ namespace MouseFeat
                 Tap(s,"PetsTab");Tap(s,"SwitchStudio");Card(s,"PetCard0");
                 Checks.Require(!s.Is3D && !s.DraftOptions.Cat3D && !File.Exists(Path.Combine(root,"options.json")),
                     "browsing the 2D ink cat cannot replace the initial 3D selection");
+                Tap(s,"FollowTab");
+                s.Get<Slider>("QuietRadiusSlider").Value=32;
+                Tap(s,"Apply");
+            }
+            using(var s=Reopen()){
+                Tap(s,"ManageDesktop");
+                Checks.Require(!s.Is3D && s.DraftOptions.Scene=="" && s.DraftOptions.QuietRadius==32 &&
+                    s.Get<Slider>("QuietRadiusSlider").Value==32,"an ordinary pet restores its applied radius on restart");
             }
         }
         static void CheckLegacyAndGlobal(string root)
@@ -121,15 +132,17 @@ namespace MouseFeat
                 Global(s,0,"KeepMode");
                 int notice=0;
                 s.Notify=code=>notice=code;
-                SaveScene(s,3,37,9);
+                SaveScene(s,3,37,9,43);
                 var active=Packs.LoadOptions();
                 Checks.Require(notice==4 && active.Scene=="laser" && active.SceneName=="" && active.Cat3D &&
                     active.ScenePointer=="none" && active.SceneDistance==37 && active.LookWeight==9 && active.ArrivalSpinWeight==9 &&
+                    active.SceneQuietRadius==43 && active.QuietRadius==18 &&
                     LocalScenes.All().Length==0,"update current scene without creating a copy");
                 // Read the independent case record even though the same project
                 // is still the active desktop. The live selection must not mask it.
                 var stored=CasePreferences.Open(Packs.BuiltIns()[0],false,"laser",null,true,new Options());
-                Checks.Require(stored.ScenePointer=="none" && stored.SceneDistance==37 && stored.LookWeight==9 && stored.ArrivalSpinWeight==9,
+                Checks.Require(stored.ScenePointer=="none" && stored.SceneDistance==37 && stored.LookWeight==9 && stored.ArrivalSpinWeight==9 &&
+                    stored.EffectiveQuietRadius==43,
                     "active scene also has a durable case record");
             }
         }
@@ -143,28 +156,28 @@ namespace MouseFeat
                 s.Notify=code=>{if(code==4)reloaded=true;};
                 Checks.Require(!s.Settings.HideProps,"global pointer visible after restart");
                 Tap(s,"BrowsePets");Card(s,"LaserCard");
-                CheckScene(s,"none",4,37,9,9);
+                CheckScene(s,"none",4,37,9,9,43);
                 Tap(s,"PetsTab");Tap(s,"SwitchStudio");Card(s,"LaserCard");
                 CheckScene(s,"laser",1,15,4);
-                SaveScene(s,2,48,6);
+                SaveScene(s,2,48,6,16);
                 Card(s,"FishCard");CheckScene(s,"bait",2,6,4);
-                SaveScene(s,3,14,7);
+                SaveScene(s,3,14,7,6);
                 Tap(s,"SwitchStudio");Tap(s,"Mine");
                 Click(s.Get<WrapPanel>("Cards").Children.Cast<Button>().Single());
                 Checks.Require(s.DraftOptions.SceneName=="追羽毛" && s.PreviewPointer==3,"personal prop independent");
-                SaveScene(s,3,24,5);
+                SaveScene(s,3,24,5,21);
                 Checks.Require(!reloaded && File.ReadAllText(file)==original && LocalScenes.All().Length==1,
                     "saving inactive 2D, fish and named projects never replaces the desktop or duplicates a card");
             }
             using(var s=Reopen()){
                 Tap(s,"BrowsePets");Tap(s,"Mine");
                 Click(s.Get<WrapPanel>("Cards").Children.Cast<Button>().Single());
-                CheckScene(s,"none",4,24,5,5);
+                CheckScene(s,"none",4,24,5,5,21);
                 Tap(s,"PetsTab");Tap(s,"SwitchStudio");Card(s,"FishCard");
-                CheckScene(s,"none",4,14,7);
-                Tap(s,"PetsTab");Card(s,"LaserCard");CheckScene(s,"wand",3,48,6,6);
+                CheckScene(s,"none",4,14,7,radius:6);
+                Tap(s,"PetsTab");Card(s,"LaserCard");CheckScene(s,"wand",3,48,6,6,16);
                 Tap(s,"PetsTab");Tap(s,"SwitchStudio");Card(s,"LaserCard");
-                CheckScene(s,"none",4,37,9,9);
+                CheckScene(s,"none",4,37,9,9,43);
             }
         }
         static void CheckStartup()
@@ -177,7 +190,7 @@ namespace MouseFeat
                 Global(s,3,"KeepMode");
                 Checks.Require(Packs.LoadOptions().StartupMode=="off","keep mode preserves explicit off");
                 Tap(s,"StartPlay");
-                SaveScene(s,3,39,8);
+                SaveScene(s,3,39,8,27);
                 Checks.Require(Packs.LoadOptions().StartupMode=="off","save in place preserves explicit off");
                 Global(s,0,"Enable");
                 Checks.Require(Packs.LoadOptions().StartupMode=="on","explicit enable survives restart");
@@ -185,7 +198,7 @@ namespace MouseFeat
             using(var s=Reopen()){
                 Global(s,1,"KeepMode");
                 Checks.Require(Packs.LoadOptions().StartupMode=="on","keep mode preserves explicit on");
-                Tap(s,"StartPlay");CheckScene(s,"none",4,39,8,8);
+                Tap(s,"StartPlay");CheckScene(s,"none",4,39,8,8,27);
                 Tap(s,"Apply");
                 var active=Packs.LoadOptions();
                 Checks.Require(active.StartupMode=="" && active.ScenePointer=="none" && active.Cat3D,

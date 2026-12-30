@@ -38,6 +38,15 @@ namespace MouseFeat
         public string Bindings = "";
         public string Grouping = "";
         public int SceneResponse = -1, SceneDistance = -1;
+        internal const int MinQuietRadius = 4, DefaultQuietRadius = 18, MaxQuietRadius = 48;
+        // Keep the ordinary pet's radius when a laser or fish scene is active.
+        // Persist the requested DIP value; the renderer applies its own scale and gap limit.
+        public int QuietRadius = DefaultQuietRadius, SceneQuietRadius = DefaultQuietRadius;
+        internal int EffectiveQuietRadius
+        {
+            get { return Scene == "" ? QuietRadius : SceneQuietRadius; }
+            set { if (Scene == "") QuietRadius = value; else SceneQuietRadius = value; }
+        }
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
         public bool Outline = true, Gestures = true, Economy = true, Cat3D = false;
         public bool ChasePlay = false;
@@ -190,6 +199,8 @@ namespace MouseFeat
                 }
                 if (map.ContainsKey("SceneResponse")) value.SceneResponse = Field<int>(map, "SceneResponse");
                 if (map.ContainsKey("SceneDistance")) value.SceneDistance = Field<int>(map, "SceneDistance");
+                value.SceneQuietRadius = ReadSavedRadius(map, "SceneQuietRadius");
+                value.QuietRadius = ReadSavedRadius(map, "QuietRadius");
                 if (map.ContainsKey("Size")) value.Size = Field<int>(map, "Size");
                 if (map.ContainsKey("Distance")) value.Distance = Field<int>(map, "Distance");
                 if (map.ContainsKey("Response")) value.Response = Field<int>(map, "Response");
@@ -207,6 +218,15 @@ namespace MouseFeat
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             return new Options();
+        }
+
+        // Match the resident when opening an edited options.json. An old or
+        // damaged radius should not reset an otherwise valid desktop selection.
+        private static int ReadSavedRadius(IDictionary<string,object> map, string key)
+        {
+            object raw;
+            if (!map.TryGetValue(key, out raw) || !(raw is int)) return Options.DefaultQuietRadius;
+            return Math.Max(Options.MinQuietRadius, Math.Min(Options.MaxQuietRadius, (int)raw));
         }
 
         public static void SaveOptions(Options value)
@@ -249,6 +269,9 @@ namespace MouseFeat
             if (value.ScenePointer != "" && value.ScenePointer != "laser" &&
                 value.ScenePointer != "bait" && value.ScenePointer != "wand" && value.ScenePointer != "none")
                 throw new InvalidDataException("未知场景道具。");
+            if (value.QuietRadius < Options.MinQuietRadius || value.QuietRadius > Options.MaxQuietRadius ||
+                value.SceneQuietRadius < Options.MinQuietRadius || value.SceneQuietRadius > Options.MaxQuietRadius)
+                throw new InvalidDataException("识别区半径应为 " + Options.MinQuietRadius + "–" + Options.MaxQuietRadius + " 个逻辑像素。");
             if (value.Size < 60 || value.Size > 200 || value.Sleep < 3 || value.Sleep > 120 ||
                 value.SceneDistance < -1 || value.SceneDistance > 80 || value.SceneResponse < -1 || value.SceneResponse > 100)
                 throw new InvalidDataException("桌宠设置超出了可选范围，请检查尺寸、距离、速度和休眠时间。");

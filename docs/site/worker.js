@@ -1,4 +1,4 @@
-import { renderer } from "./renderer.js?v=v0140";
+import { renderer } from "./renderer.js?v=v0141";
 
 let draw;
 self.onmessage = async ({ data }) => {

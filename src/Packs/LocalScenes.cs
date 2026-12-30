@@ -11,7 +11,7 @@ namespace MouseFeat
         private sealed class SceneRecord
         {
             public string Scene, SceneName, ScenePointer, Bindings, Grouping;
-            public int SceneResponse, SceneDistance, Size, Sleep;
+            public int SceneResponse, SceneDistance, SceneQuietRadius, Size, Sleep;
             public bool Outline, Economy, Cat3D;
             public int BoostPercent, PortalClicks;
             public string CatRig;
@@ -59,6 +59,8 @@ namespace MouseFeat
                         Economy = Packs.Field<bool>(map, "Economy"),
                         Cat3D = map.ContainsKey("Cat3D") && Packs.Field<bool>(map, "Cat3D")
                     };
+                    if (map.ContainsKey("SceneQuietRadius"))
+                        opt.SceneQuietRadius = Packs.Field<int>(map, "SceneQuietRadius");
                     Packs.ReadChase(opt,map);
                     if (opt.Scene != "laser") {opt.Cat3D = false;opt.CatRig="";}
                     if (string.Equals(file, Validate(opt), StringComparison.OrdinalIgnoreCase))
@@ -82,6 +84,7 @@ namespace MouseFeat
                 Scene = opt.Scene, SceneName = opt.SceneName, ScenePointer = opt.ScenePointer,
                 Bindings=opt.Bindings,Grouping=opt.Grouping,
                 SceneResponse = opt.SceneResponse, SceneDistance = opt.SceneDistance,
+                SceneQuietRadius = opt.SceneQuietRadius,
                 Size = opt.Size, Sleep = opt.Sleep, Outline = opt.Outline, Economy = opt.Economy,
                 Cat3D = opt.Scene == "laser" && opt.Cat3D,
                 FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,

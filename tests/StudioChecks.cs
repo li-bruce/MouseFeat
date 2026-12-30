@@ -219,6 +219,60 @@ namespace MouseFeat
                 bottom.X<=shelf.ActualWidth+1 && bottom.Y<=shelf.ActualHeight+1,
                 "all built-ins fit on the first screen in three columns");
         }
+        static void QuietZoneControls(Studio studio,bool render)
+        {
+            var radius=studio.Get<Slider>("QuietRadiusSlider");
+            var value=studio.Get<TextBlock>("QuietRadiusValue");
+            var show=studio.Get<CheckBox>("ShowQuietZone");
+            var controls=studio.Get<StackPanel>("Sliders").Children.OfType<Slider>().ToArray();
+            Func<string,Slider> slider=name=>controls.Single(s=>System.Windows.Automation.AutomationProperties.GetName(s)==name);
+            var size=slider("桌宠大小");
+            var distance=slider("额外间距");
+            double initial=studio.QuietGuideRadius;
+            Checks.Require(radius.Minimum==4 && radius.Maximum==48 && radius.Value==18 && initial>0 &&
+                show.IsChecked==true && studio.ShowingQuietZone && value.Text=="18 px","quiet radius starts at the installed default");
+            radius.Value=48;
+            studio.TestFrame();
+            Checks.Require(studio.DraftOptions.QuietRadius==48 && value.Text.Contains("生效") &&
+                Stage.EffectiveQuietRadius(studio.DraftOptions,0)==23.5 && studio.QuietGuideRadius>initial,
+                "show capped radius without replacing the request");
+            distance.Value=80;
+            Checks.Require(value.Text=="48 px","increasing the gap restores the requested radius");
+            size.Value=60;
+            studio.TestFrame();
+            Checks.Require(studio.QuietGuideRadius+8*1.625/Math.Sqrt(.60)<140,
+                "the full outer ring fits even at minimum pet size and maximum radius");
+            size.Value=100;
+            Click(studio.Get<Button>("PauseDemo"));
+            studio.TestFrame();
+            double wide=studio.QuietGuideRadius;
+            radius.Value=4;
+            studio.TestFrame();
+            Checks.Require(studio.QuietGuideRadius>0 && studio.QuietGuideRadius<wide,
+                "paused previews redraw the guide while the radius slider moves");
+            radius.Value=48;
+            Click(studio.Get<Button>("PauseDemo"));
+            size.Value=150;
+            Checks.Require(value.Text.Contains("50 px"),"pet size updates the effective radius");
+            show.IsChecked=false;
+            studio.TestFrame();
+            Checks.Require(!studio.ShowingQuietZone && studio.QuietGuideRadius==0 &&
+                studio.DraftOptions.QuietRadius==48 && Packs.LoadOptions().QuietRadius==18,
+                "hiding the preview does not change the draft radius or apply the draft");
+            show.IsChecked=true;
+            Click(studio.Get<Button>("SkinTab"));
+            studio.TestFrame();
+            Checks.Require(!studio.ShowingQuietZone && studio.QuietGuideRadius==0,"guide stays out of unrelated tools");
+            Click(studio.Get<Button>("FollowTab"));
+            Click(studio.Get<Button>("Reset"));
+            Checks.Require(radius.Value==18 && value.Text=="18 px" && distance.Value==12 && size.Value==100,
+                "reset restores radius, gap and size");
+            studio.TestFrame();
+            Checks.Require(studio.ShowingQuietZone && Math.Abs(studio.QuietGuideRadius-initial)<.01,
+                "returning to the follow panel restores its preview guide");
+            if(render)Capture(studio,"quiet-zone");
+            Console.WriteLine("PASS quiet radius controls, gap cap, size adjustment, preview and reset");
+        }
         static void SettingsFromCase(Studio studio,bool render)
         {
             int notice=0;
@@ -363,6 +417,7 @@ namespace MouseFeat
                     Card(first,0);
                     Checks.Require(first.Is3D && first.DraftName=="墨团" &&
                         first.Get<TextBlock>("PetType").Text=="3D 关节","first card is the ordinary 3D ink cat");
+                    QuietZoneControls(first,render);
                     Console.WriteLine("PASS clean install, 3D workshop and first library card");
                 }
                 LibraryIndexChecks.Run();
@@ -374,7 +429,7 @@ namespace MouseFeat
                 Checks.Require(Clips.Check(Import.RenamedZip(folder))=="测试鸟","renamed pack");
                 string kit=Import.ExportKit(tmp);
                 foreach(string guide in new[]{"STUDIO.md","AI.md","studio-home.png","studio-create.png","studio-learn.png",
-                    "studio-library.png","studio-actions.png","studio-frame.png","rig-edit.png"})
+                    "studio-library.png","studio-actions.png","quiet-zone.png","studio-frame.png","rig-edit.png"})
                     Checks.Require(File.Exists(Path.Combine(kit,"docs",guide)),"missing editor guide "+guide);
                 WorkshopChecks.Run(kit,pets,(studio,name)=>{if(render)Capture(studio,name);});
                 MeshChecks.Run(kit,pets,(studio,name)=>{if(render)Capture(studio,name);});
@@ -568,6 +623,7 @@ namespace MouseFeat
                     Card(studio,1);
                     Checks.Require(!studio.Is3D && studio.Get<TextBlock>("PetName").Text=="枫糖" &&
                         Packs.LoadOptions().Cat3D,"2D browsing leaves 3D resident alone");
+                    Checks.Require(studio.ShowingQuietZone && studio.QuietGuideRadius>0,"2D follow guide");
                     Home(studio);
                     Card(studio,0);
                     studio.Apply();
@@ -582,6 +638,7 @@ namespace MouseFeat
                             studio.Get<Button>("RuleTab").Visibility==(index==4?Visibility.Visible:Visibility.Collapsed),
                             "scene navigation shows only applicable tools");
                         for(int n=0;n<8;n++)studio.TestFrame();
+                        Checks.Require(studio.ShowingQuietZone && studio.QuietGuideRadius>0,"laser and fish follow guides");
                         if(render) Capture(studio,"studio-"+scene);
                         Click(studio.Get<Button>("Replay"));
                         studio.Apply();

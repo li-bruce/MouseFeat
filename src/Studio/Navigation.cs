@@ -154,7 +154,7 @@ namespace MouseFeat
         }
         void ConfigureWorkspace()
         {
-            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.14.0";
+            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.14.1";
             Label("WorkspaceTitle").Text=ModeName+" 工坊";
             Btn("SwitchStudio").ToolTip="切换到 "+(is3D?"2D":"3D")+" 工坊";
             Label("ImportTitle").Text=workspace.ImportTitle;
@@ -195,6 +195,7 @@ namespace MouseFeat
 
         void Section(string key)
         {
+            stage.ShowQuietZone=key=="FollowTab" && Get<CheckBox>("ShowQuietZone").IsChecked==true;
             foreach(Button tab in Panel("Navigation").Children.OfType<Button>()){
                 SelectSection(tab,tab.Name==key);
             }

@@ -119,9 +119,12 @@ fn the_stationary_aim_preserves_caret_sampling_and_actual_cursor_protection() {
         assert_eq!(s.guard.prev, Some((q.x, q.y)));
         assert_eq!(s.guard.projection, (0., 0.));
         assert!(!s.guard.settling);
-        assert!(s.can_hold_frame(pointer(q.x - 5, q.y)));
+        assert!(s.can_hold_frame(pointer(q.x - dx.signum() * 5, q.y)));
         assert!(!s.can_hold_frame(pointer(q.x - 15, q.y)));
     }
+    // The last mask covers the adjacent pixel. We still need an update
+    // there to start timing a possible exit from the core.
+    assert!(!s.can_hold_frame(pointer(f.x + 19, f.y)));
     s.play.pointer = "laser".into();
     assert!(!s.can_hold_frame(pointer(f.x + 16, f.y)));
     for event in [
@@ -132,12 +135,62 @@ fn the_stationary_aim_preserves_caret_sampling_and_actual_cursor_protection() {
         assert!(!s.quiet_pointer(event));
     }
     // The circle is fixed at the original aim, even after a sample on
-    // its circumference. A diagonal exits before either axis reaches 18.
+    // its circumference. A diagonal enters the band before either axis
+    // reaches 18 and must stay there before it can disturb the caret.
     let moved = pointer(f.x + 13, f.y + 13);
-    assert!(!s.quiet_pointer(moved));
+    for _ in 0..18 {
+        assert!(s.quiet_pointer(moved));
+        s.pose(moved, dt);
+        assert!(s.resolving_boundary());
+        assert_eq!(s.play.rest.caret, Some((f.x, f.y)));
+        assert!(s.play.rest.checked);
+    }
     s.pose(moved, dt);
+    assert!(!s.resolving_boundary());
     assert!(s.play.rest.caret.is_none());
     assert!(!s.play.rest.checked);
+}
+
+#[test]
+fn core_edge_noise_keeps_sleep_and_a_confirmed_exit_wakes_without_more_input() {
+    for hz in RATES {
+        let dt = 1. / hz as f64;
+        for dpi in [1., 1.25, 1.5, 2.] {
+            let (mut s, _) = scene();
+            s.play.reading = false;
+            s.opt.sleep = 3;
+            let point = |dx: i32| Input {
+                dpi,
+                ..pointer(810 + (dx as f32 * dpi).round() as i32, 400)
+            };
+            for _ in 0..6 * hz {
+                s.pose(point(0), dt);
+            }
+            let planted = s.pose(point(0), dt);
+            assert_eq!(planted.nap, 1.);
+            for i in 0..3 * hz {
+                let drift = if i % (hz / 8) == 0 { 16 } else { 20 };
+                let f = point(drift);
+                assert!(s.quiet_pointer(f));
+                let p = s.pose(f, dt);
+                assert_eq!(s.resolving_boundary(), drift == 20);
+                assert_eq!(
+                    (p.nap, p.x, p.y, p.face),
+                    (1., planted.x, planted.y, planted.face)
+                );
+                assert_eq!((p.lift, p.dizzy), (0., 0.));
+            }
+            s.pose(point(0), dt);
+            let before = s.pose(point(20), 2.);
+            assert!(s.resolving_boundary() && before.nap == 1.);
+            for _ in 0..hz {
+                s.pose(point(20), dt);
+            }
+            let after = s.pose(point(20), dt);
+            assert_eq!(after.nap, 0.);
+            assert!((after.x - planted.x).hypot(after.y - planted.y) > 4. * dpi as f64);
+        }
+    }
 }
 
 #[test]

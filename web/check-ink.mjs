@@ -200,6 +200,35 @@ arrival(60, 8192, 23);
 arrival(144, 16383, 24);
 arrival(240, 2, 22);
 
+// Test a user-adjusted radius against the shipped player's real timer.
+// Crossing the edge several times must not accumulate a release.
+{
+  const actor = new WebAssembly.Instance(module).exports;
+  const tick = x => actor.draw(1 / 60, x, 120, 1, 16, 16, 0, 0);
+  for (let i = 0; i < 90; i++) tick(300);
+  actor.set_quiet_radius(6);
+  tick(300);
+  assert.equal(actor.quiet_radius(), 6);
+  assert.equal(actor.quiet_outer_radius(), 9);
+  const foot = actor.anchor_x();
+  for (let cycle = 0; cycle < 16; cycle++) {
+    for (let j = 0; j < 6; j++) tick(307);
+    assert.equal(actor.quiet_pending(), 1);
+    tick(305);
+    assert.equal(actor.quiet_pending(), 0);
+    assert.equal(actor.quiet_x(), 300);
+    assert.ok(Math.abs(actor.anchor_x() - foot) < .01);
+  }
+  for (let j = 0; j < 11; j++) tick(307);
+  assert.equal(actor.quiet_pending(), 0);
+  assert.notEqual(actor.quiet_x(), 300);
+  actor.set_quiet_radius(48);
+  for (let j = 0; j < 120; j++) tick(307);
+  assert.equal(actor.quiet_radius(), 11);
+  tick(325);
+  assert.equal(actor.quiet_radius(), 0);
+}
+
 function roam() {
   // A sprint is a bounded speed increase, not a position shortcut.
   frame(-1);

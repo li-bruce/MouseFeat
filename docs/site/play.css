@@ -42,6 +42,15 @@
 .field { position:absolute; inset:0; overflow:hidden; pointer-events:none }
 .expanded .field { pointer-events:auto }
 .field:focus { outline:none }
+.quiet-ring,.quiet-ring::before { border-radius:50%; position:absolute }
+.quiet-ring { transform-origin:0 0; border:1px solid #b83c1c; background:#dc61241a; box-shadow:0 0 0 1px #fffe }
+.quiet-ring::before { content:""; inset:var(--edge); border:1px dashed #af4021 }
+.expanded .radius-control { display:none }
+.radius-control { display:flex; align-items:center; gap:7px; width:100%; font-size:13px }
+.radius-control label { display:flex; align-items:center; gap:4px; white-space:nowrap; cursor:pointer }
+.radius-control input { margin:0; accent-color:var(--link); cursor:pointer }
+.radius-control [type=range] { min-width:0; flex:1 }
+.radius-control output { min-width:2em; font-weight:600; font-variant-numeric:tabular-nums }
 .field .target { transition:opacity .15s }
 .field .point { width:10px; height:8px; box-shadow:0 0 5px 2px #ff4b1c8c }
 .field .yarn { width:45px }

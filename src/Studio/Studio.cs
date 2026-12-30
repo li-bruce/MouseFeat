@@ -32,6 +32,8 @@ namespace MouseFeat
         static readonly string[] Props={"laser","bait","wand","none"};
         static readonly string[] PropTitles={"激光点","鱼饵","逗猫棒","仅系统指针"};
         internal int PreviewPointer {get{return stage.PointerCode(PreviewOptions.ScenePointer);}}
+        internal bool ShowingQuietZone {get{return stage.ShowQuietZone;}}
+        internal double QuietGuideRadius {get{return stage.QuietGuideRadius;}}
         bool SceneSuspended {get{return committed.Scene!="" && committed.StartupMode=="off";}}
         string DesktopSummary {get{return SceneSuspended?"普通跟随   "+committed.Selected+"  ·  场景已关闭":
             SavedName+"  ·  "+(Active3D()?"3D":"2D");}}
@@ -165,6 +167,7 @@ namespace MouseFeat
                     options.Economy=defaults.Economy;options.Gestures=defaults.Gestures;options.Outline=defaults.Outline;
                     options.Distance=defaults.Distance;options.Response=defaults.Response;
                     options.SceneDistance=defaults.SceneDistance;options.SceneResponse=defaults.SceneResponse;
+                    options.EffectiveQuietRadius=defaults.EffectiveQuietRadius;
                 }
                 Sync();SyncView();
                 Note("当前页已重置，其他修改已保留。");
@@ -179,10 +182,14 @@ namespace MouseFeat
             };
             InitializeRail();
             var sliders=Panel("Sliders");
-            SliderRow(sliders,"桌宠大小",60,200,"%",()=>options.Size,v=>options.Size=v,false);
-            SliderRow(sliders,"额外间距",0,80," px",()=>scene==0?options.Distance:options.SceneDistance,v=>{if(scene==0)options.Distance=v;else options.SceneDistance=v;},false);
+            SliderRow(sliders,"桌宠大小",60,200,"%",()=>options.Size,v=>{options.Size=v;ShowRadiusValue();},false);
+            SliderRow(sliders,"额外间距",0,80," px",()=>scene==0?options.Distance:options.SceneDistance,v=>{
+                if(scene==0)options.Distance=v;else options.SceneDistance=v;
+                ShowRadiusValue();
+            },false);
             SliderRow(sliders,"跟随响应",0,100,"%",()=>scene==0?options.Response:options.SceneResponse,v=>{if(scene==0)options.Response=v;else options.SceneResponse=v;},false);
             SliderRow(sliders,"静止后入睡",3,120," 秒",()=>options.Sleep,v=>options.Sleep=v,false);
+            SetupQuietZone();
             var outline=Get<CheckBox>("Outline"); var gestures=Get<CheckBox>("Gestures");
             var economy=Get<CheckBox>("Economy");
             economy.Click+=(s,e)=>options.Economy=economy.IsChecked==true;
@@ -242,6 +249,35 @@ namespace MouseFeat
             frame.Text=stage.Counter;
             if(stage.InspectStrip)Label("DemoLabel").Text=frame.Text;
             playPause.Content=stage.Frozen?"继续":"暂停";
+        }
+        void SetupQuietZone()
+        {
+            var radius=Get<Slider>("QuietRadiusSlider");
+            radius.Maximum=Options.MaxQuietRadius;
+            radius.Minimum=Options.MinQuietRadius;
+            radius.ValueChanged+=(s,e)=>{
+                if(loading)return;
+                options.EffectiveQuietRadius=(int)Math.Round(radius.Value);
+                ShowRadiusValue();
+            };
+            refresh.Add(()=>{
+                radius.Value=options.EffectiveQuietRadius;
+                ShowRadiusValue();
+            });
+            // A visual aid belongs to this editor session. Toggling it must
+            // neither dirty the project nor disable the desktop behaviour.
+            var show=Get<CheckBox>("ShowQuietZone");
+            show.Checked+=(s,e)=>stage.ShowQuietZone=true;
+            show.Unchecked+=(s,e)=>stage.ShowQuietZone=false;
+        }
+        void ShowRadiusValue()
+        {
+            // Preserve the requested radius when the current gap limits it.
+            // Increasing the gap can restore the full setting without re-entry.
+            int requested=options.EffectiveQuietRadius;
+            double actual=Stage.EffectiveQuietRadius(options,scene);
+            Label("QuietRadiusValue").Text=requested+" px"+
+                (Math.Abs(actual-requested)<.05?"":"  ·  生效 "+actual.ToString("0.#")+" px");
         }
         void SliderRow(StackPanel panel,string title,int lo,int hi,string unit,Func<int> read,Action<int> write,bool skin)
         {

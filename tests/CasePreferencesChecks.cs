@@ -28,14 +28,15 @@ namespace MouseFeat
                 ActivityPolicy.Copy(legacy,new Options());
                 Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3}),"default feline weights");
                 // Simulate an existing installation with only options.json.
-                var flat=new Options{Size=149,Distance=76,Response=29,FreeMode=2,LookWeight=9,
+                var flat=new Options{Size=149,Distance=76,Response=29,QuietRadius=26,FreeMode=2,LookWeight=9,
                     ArrivalPounceWeight=0,ArrivalSpinWeight=0,ArrivalProbeWeight=0,
                     ArchWeight=5,BallWeight=7,LickWeight=9,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
                 Packs.SaveOptions(flat);
                 var model=CasePreferences.Open(cat,false,"",null,true,flat);
                 Checks.Require(model.Cat3D && model.Size==100 && model.FreeMode==1 && model.ScenePointer=="" &&
-                    model.Distance==12 && model.Response==70 && model.Economy,"3D opens with its own defaults");
+                    model.Distance==12 && model.Response==70 && model.QuietRadius==18 && model.Economy,"3D opens with its own defaults");
                 model.Size=74;
+                model.EffectiveQuietRadius=33;
                 model.CatRig="{\"version\":1,\"body\":1.05}";
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,flat).Size==100 &&
                     !Directory.Exists(Path.Combine(temp,"Cases")) && Packs.LoadOptions().Size==149,
@@ -44,6 +45,7 @@ namespace MouseFeat
                 var active=Packs.LoadOptions();
                 var restored=CasePreferences.Open(cat,false,"",null,false,active);
                 Checks.Require(restored.Size==149 && restored.FreeMode==2 && restored.LookWeight==9 &&
+                    restored.EffectiveQuietRadius==26 && active.EffectiveQuietRadius==33 &&
                     ActivityPolicy.ArrivalWeights(restored).Sum()==0 && ActivityPolicy.ArrivalWeights(active).Sum()==10 &&
                     restored.ArchWeight==5 && restored.BallWeight==7 && restored.LickWeight==9 &&
                     restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
@@ -52,14 +54,20 @@ namespace MouseFeat
                 var laser=CasePreferences.Open(cat,false,"laser",null,true,active);
                 Checks.Require(laser.Cat3D && laser.CatRig=="" && laser.Size==100 && laser.SceneDistance==15,
                     "3D laser does not inherit ink-cat rig or size");
-                laser.ScenePointer="wand";laser.SceneDistance=32;laser.FreeDelay=17;
+                laser.ScenePointer="wand";laser.SceneDistance=32;laser.FreeDelay=17;laser.EffectiveQuietRadius=12;
                 CasePreferences.Apply(active,laser);
+                var savedLaser=Packs.LoadOptions();
+                Checks.Require(savedLaser.EffectiveQuietRadius==12,"scene radius is active");
+                savedLaser.Scene="";
+                Checks.Require(savedLaser.EffectiveQuietRadius==33,"leaving a scene restores the pet radius");
                 var laser2D=CasePreferences.Open(cat,false,"laser",null,false,Packs.LoadOptions());
-                Checks.Require(!laser2D.Cat3D && laser2D.ScenePointer=="laser" && laser2D.SceneDistance==15,
+                Checks.Require(!laser2D.Cat3D && laser2D.ScenePointer=="laser" && laser2D.SceneDistance==15 &&
+                    laser2D.EffectiveQuietRadius==18 && laser2D.QuietRadius==33,
                     "2D laser defaults independent of 3D");
                 CasePreferences.Apply(laser,laser2D);
                 var laser3D=CasePreferences.Open(cat,false,"laser",null,true,Packs.LoadOptions());
-                Checks.Require(laser3D.ScenePointer=="wand" && laser3D.SceneDistance==32 && laser3D.FreeDelay==17,
+                Checks.Require(laser3D.ScenePointer=="wand" && laser3D.SceneDistance==32 && laser3D.FreeDelay==17 &&
+                    laser3D.EffectiveQuietRadius==12 && laser3D.QuietRadius==33,
                     "3D laser settings return after switching");
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,laser2D).CatRig==model.CatRig,
                     "3D ink-cat rig survives a roundtrip");
@@ -70,21 +78,27 @@ namespace MouseFeat
                 Checks.Require(ActivityPolicy.ArrivalWeights(LocalScenes.All().Single()).SequenceEqual(new[]{7,0,8}),
                     "personal scenes carry arrival gestures");
                 var custom=CasePreferences.Open(cat,false,"laser",preset,true,laser2D);
-                custom.SceneResponse=66;
+                custom.SceneResponse=66;custom.EffectiveQuietRadius=44;
                 CasePreferences.Apply(laser2D,custom);
                 CasePreferences.Apply(custom,flat);
                 Checks.Require(CasePreferences.Open(cat,false,"laser",preset,true,flat).SceneResponse==66 &&
+                    CasePreferences.Open(cat,false,"laser",preset,true,flat).EffectiveQuietRadius==44 &&
+                    CasePreferences.Open(cat,false,"laser",preset,true,flat,true).EffectiveQuietRadius==12 &&
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).SceneResponse==34 &&
                     LocalScenes.All().Single().SceneResponse==34 && LocalScenes.All().Single().BallWeight==9,
                     "named scene keeps both original and applied settings");
 
                 var project=ProjectProfile.Snapshot(cat,model,"自制墨团");
                 Packs.Save(project);
-                var personal=CasePreferences.Open(project,false,"",null,true,flat);
+                var personal=CasePreferences.Open(Packs.Custom().Single(),false,"",null,true,flat);
+                Checks.Require(personal.EffectiveQuietRadius==33,"exported project keeps its authored quiet radius");
+                personal.EffectiveQuietRadius=7;
                 personal.Size=82;personal.GroomWeight=10;
                 CasePreferences.Apply(flat,personal);
                 CasePreferences.Apply(personal,flat);
                 Checks.Require(CasePreferences.Open(project,false,"",null,true,flat).GroomWeight==10 &&
+                    CasePreferences.Open(project,false,"",null,true,flat).EffectiveQuietRadius==7 &&
+                    CasePreferences.Open(project,true,"",null,true,flat).EffectiveQuietRadius==33 &&
                     CasePreferences.Open(project,true,"",null,true,flat).GroomWeight==2,
                     "fresh imports never inherit archived preferences");
                 string source=Path.Combine(Packs.Folder,"pet-"+project.Name+".pet.json");

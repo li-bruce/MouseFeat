@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=v0140", import.meta.url);
+  const url = new URL("ink.wasm?v=v0141", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());
@@ -16,7 +16,7 @@ export async function renderer(canvas) {
   const context = canvas.getContext("2d", { alpha:true });
   if (!context) throw new Error("No canvas context");
   let data, reactions = false;
-  return ({dt, x, y, resolution, command, coat, yaw, interactive=false, gestures=false, selecting=false, lift=0, tilt=0}) => {
+  return ({dt, x, y, resolution, command, coat, yaw, interactive=false, gestures=false, selecting=false, lift=0, tilt=0, radius=11}) => {
     const start = performance.now();
     const side = Math.round(172 * resolution);
     if (canvas.width !== side) canvas.width = canvas.height = side;
@@ -26,6 +26,7 @@ export async function renderer(canvas) {
       reactions = true;
     }
     model.orbit(yaw);
+    if (interactive) model.set_quiet_radius(radius);
     model.gestures(selecting ? -1 : Number(gestures));
     model.vault(lift, tilt);
     const ptr = model.draw(dt, x, y, resolution, side, side, command, coat);
@@ -39,6 +40,7 @@ export async function renderer(canvas) {
       nap:model.nap(), lift:model.lift(), pass:model.pass(), speed:model.speed(),
       boost:model.boost(), portal:model.portal(), grip:model.grip(), dizzy:model.dizzy(),
       quietX:model.quiet_x(), quietY:model.quiet_y(), quietRadius:model.quiet_radius(),
+      quietOuter:model.quiet_outer_radius(), quietPending:model.quiet_pending() !== 0,
       reaction:model.reaction(),
       busy:model.busy() !== 0, cost:performance.now() - start };
   };

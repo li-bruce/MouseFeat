@@ -439,6 +439,22 @@ pub extern "C" fn reactions(seed: u32) {
     PLAYER.with_borrow_mut(|p| p.arrival = Some(arrival::Arrival::seeded(seed)));
 }
 
+/// The web actor keeps a smaller gap than the Windows companion.
+#[no_mangle]
+pub extern "C" fn set_quiet_radius(value: i32) {
+    PLAYER.with_borrow_mut(|p| p.options.quiet_radius = value.clamp(4, GAP / 2));
+}
+
+#[no_mangle]
+pub extern "C" fn quiet_outer_radius() -> f64 {
+    PLAYER.with_borrow(|p| p.motion.quiet_outer_radius())
+}
+
+#[no_mangle]
+pub extern "C" fn quiet_pending() -> i32 {
+    PLAYER.with_borrow(|p| p.motion.quiet_pending() as i32)
+}
+
 /// The same fixed circle controls the page idle clock and the native gait.
 #[no_mangle]
 pub extern "C" fn quiet_radius() -> f64 {

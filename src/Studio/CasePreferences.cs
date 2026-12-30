@@ -28,7 +28,7 @@ namespace MouseFeat
         sealed class Record
         {
             public string Source, ScenePointer, CatRig, Bindings, Grouping;
-            public int Version, Size, Sleep, Distance, Response, BoostPercent, PortalClicks;
+            public int Version, Size, Sleep, Distance, Response, QuietRadius, BoostPercent, PortalClicks;
             public bool Outline, Gestures, Economy, ChasePlay;
             public int FreeMode, FreeDelay, FreeInterval, LookWeight, StretchWeight, GroomWeight, PlayWeight;
             public int ArchWeight, BallWeight, LickWeight;
@@ -60,11 +60,11 @@ namespace MouseFeat
             opt.StartupMode=""; // A desktop preference must not leak into a draft.
             if(!opt.Cat3D)opt.CatRig="";
             if(scene!=""){
-                // The resident uses Selected, Distance and Response when the
-                // temporary "return to ordinary pet" shortcut is pressed.
+                // Keep the ordinary pet's follow settings for its shortcut.
                 opt.Selected=active.Selected;
                 opt.Distance=active.Distance;
                 opt.Response=active.Response;
+                opt.QuietRadius=active.QuietRadius;
                 opt.ChasePlay=false;
                 opt.Gestures=true;
                 bool laser=scene=="laser";
@@ -121,6 +121,7 @@ namespace MouseFeat
                 value.Economy=Packs.Field<bool>(map,"Economy");
                 value.ChasePlay=Packs.Field<bool>(map,"ChasePlay");
                 value.ScenePointer=Packs.Field<string>(map,"ScenePointer");
+                if(map.ContainsKey("QuietRadius"))value.EffectiveQuietRadius=Packs.Field<int>(map,"QuietRadius");
                 int distance=Packs.Field<int>(map,"Distance"),response=Packs.Field<int>(map,"Response");
                 if(value.Scene==""){
                     if(distance<0 || distance>80 || response<0 || response>100)return basis;
@@ -151,6 +152,7 @@ namespace MouseFeat
                 Version=1,Source=stamp,Size=value.Size,Sleep=value.Sleep,
                 Distance=value.Scene==""?value.Distance:value.SceneDistance,
                 Response=value.Scene==""?value.Response:value.SceneResponse,
+                QuietRadius=value.EffectiveQuietRadius,
                 Outline=value.Outline,Gestures=value.Gestures,Economy=value.Economy,
                 ChasePlay=value.ChasePlay,ScenePointer=value.ScenePointer,
                 Bindings=value.Bindings,Grouping=value.Grouping,

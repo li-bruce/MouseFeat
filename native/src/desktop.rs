@@ -1208,6 +1208,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 now - last
             };
             let t0 = Instant::now();
+            let pending_before = scene.resolving_boundary();
             scene.control(&mut win.ctl, probe);
             if std::mem::take(&mut hidden) {
                 scene.resume();
@@ -1234,6 +1235,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                     event || caret_event.is_some() || e.display,
                 )
             };
+            if pending_before && !scene.resolving_boundary() && !scene.quiet_pointer(f) {
+                // Confirmation itself can start the next approach, even
+                // without a second mouse event to wake the frame budget.
+                activity = now;
+            }
             let side = scene.extent(pose.scale);
             if surface.as_ref().is_none_or(|s| s.side != side) {
                 surface = Some(Surface::new(side)?)
@@ -1265,7 +1271,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 }
             }
             win.show(true);
-            let demand = scene.hz(&pose, now - activity, display.refresh);
+            // A single move into the release band may be the last OS event.
+            // Advance its short confirmation timer even on a sleeping overlay.
+            let mut demand = scene.hz(&pose, now - activity, display.refresh);
+            if scene.resolving_boundary() {
+                demand = demand.max(30.min(display.refresh));
+            }
             if demand == display.refresh && hz > 0 && dt < 0.25 {
                 pacer.observe(now, dt, work.min(u32::MAX as u128) as u32);
             } else {

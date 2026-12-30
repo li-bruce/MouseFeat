@@ -77,7 +77,17 @@ def exercise(browser, w, h):
     toolbar = p.locator(".toolbar").bounding_box()
     assert 0 <= toolbar["x"] and toolbar["x"] + toolbar["width"] <= w + 1
     assert p.locator(".controller").evaluate("e=>e.scrollWidth<=e.clientWidth")
+    # Calibrate only this actor, with no writes to the user's desktop.
+    assert p.locator(".quiet-ring").is_hidden()
+    p.locator("#guide").check()
+    p.locator("#radius").fill("6")
+    assert p.locator(".radius-control output").inner_text() == "6"
+    p.locator(".quiet-ring").wait_for()
+    p.wait_for_function("() => parseFloat(document.querySelector('.quiet-ring').style.width) < 25")
     capture(p, f"panel-{w}")
+    p.locator("#radius").fill("11")
+    p.locator("#guide").uncheck()
+    assert p.locator(".quiet-ring").is_hidden()
     for tool, coat in [("ball", 1), ("wand", 2), ("laser", 0)]:
         p.locator(f'[data-tool="{tool}"]').click()
         p.locator(f'.field .target[data-toy="{tool}"]').wait_for(state="attached")
@@ -255,8 +265,17 @@ def page_gestures(browser):
         p.wait_for_timeout(65)
     assert p.evaluate("track.page") == start
     assert p.evaluate("track.last.nap === 1 && !track.codes.includes(8)")
-    mouse.move(1404, 470)
+    # At this viewport a world unit is 1440 / 810 CSS px. Cross the
+    # inner 11-unit circle repeatedly, with no spurious wake-up.
+    for _ in range(4):
+        mouse.move(1382, 430)
+        p.wait_for_timeout(52)
+        mouse.move(1392, 430)
+        p.wait_for_timeout(65)
+    assert p.evaluate("track.last.nap === 1 && !track.codes.includes(8)")
+    mouse.move(1382, 430)
     seen(8)
+    mouse.move(1404, 470)
     mouse.down()
     for y in range(480, 760, 30):
         mouse.move(1404, y)

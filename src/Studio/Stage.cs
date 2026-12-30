@@ -16,6 +16,41 @@ namespace MouseFeat
     internal sealed class Stage : IDisposable
     {
         readonly Image host;
+        readonly QuietZoneGuide zoneGuide=new QuietZoneGuide();
+        bool showZone;
+        public bool ShowQuietZone {
+            get { return showZone; }
+            set {
+                if(showZone==value)return;
+                showZone=value;
+                if(!showZone)zoneGuide.Hide();
+                redraw=true;
+            }
+        }
+        internal double QuietGuideRadius {get{return zoneGuide.Radius;}}
+        // Match motion::quiet_radii at 96 DPI, including the half-gap cap.
+        // Live previews use the actual native anchor and radii below.
+        public static double EffectiveQuietRadius(Options opt,int scene)
+        {
+            double size=opt.Size/100.0;
+            int distance=scene==0?opt.Distance:opt.SceneDistance;
+            if(distance<0)distance=scene==1?15:6;
+            int requested=scene==0?opt.QuietRadius:opt.SceneQuietRadius;
+            return Math.Min(requested-4+4*size,(20*size+15+distance)*.5);
+        }
+        void GuideExample(Options opt)
+        {
+            // Use the live camera scale, not the enlarged portrait scale:
+            // even the largest radius must fit at the smallest pet size.
+            double r=EffectiveQuietRadius(opt,demo);
+            double zoom=(demo==0?1.625:1.175)/Math.Sqrt(opt.Size/100.0);
+            double outer=(r+Math.Min(8,Math.Max(3,.30*r)))*zoom;
+            var still=Paused && nativeView!=null ? nativeView.LastGuide : new NativePreview.Guide();
+            if(still.Inner>0)
+                zoneGuide.Place(still.X*.5,still.Y*.5,r*zoom,outer);
+            else
+                zoneGuide.Place(Math.Min(374,478-outer),151,r*zoom,outer);
+        }
         readonly Stopwatch clock=Stopwatch.StartNew();
         Bitmap frame;
         Graphics g;
@@ -61,6 +96,7 @@ namespace MouseFeat
         public Stage(Image image)
         {
             host=image;
+            ((System.Windows.Controls.Grid)host.Parent).Children.Add(zoneGuide);
             host.MouseMove+=(s,e)=>{if(Interactive && !Paused && !Frozen)live=true;};
             host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;ClearInput();motion=new Motion();guard=new CursorGuard();};
             host.MouseDown+=(s,e)=>{
@@ -181,6 +217,8 @@ namespace MouseFeat
         }
         public void Render(Options opt,bool force=false)
         {
+            if(showZone && (Paused || Frozen || DirectFrames || nativeView==null || nativeView.LastGuide.Inner==0))
+                GuideExample(opt);
             if(Paused)return;
             double now=Paused?pausedAt:clock.Elapsed.TotalSeconds, elapsed=now-last;
             bool moving=live || now<animateUntil || demo!=0 || (art!=null && art.Player!=null) || (action!=0 && action!=7);
@@ -204,9 +242,12 @@ namespace MouseFeat
             gestureSession=gestures && (gestureSession || edgeCount>0 || wheel!=0);
             bool audition=(action>=11 && action<=20) || (action>=22 && action<=24);
             bool recognize=gestures && (!audition || gestureSession);
-            if(recognize && nativeView==null)nativeView=new NativePreview(pet,0);
+            // Frame packs use the desktop movement engine for live tracking,
+            // while retaining the managed player for frame-by-frame editing.
+            bool track=live && !DirectFrames && !Frozen && !audition;
+            if((recognize || track) && nativeView==null)nativeView=new NativePreview(pet,0);
             if(!recognize)edgeCount=0;
-            if(nativeView!=null && !DirectFrames && (art==null || action>=8 || recognize)){
+            if(nativeView!=null && !DirectFrames && (art==null || action>=8 || recognize || track)){
                 nativeView.Rig(cat3D?opt.CatRig:"");
                 var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
                 var state=new NativePreview.Frame {
@@ -231,12 +272,19 @@ namespace MouseFeat
                 if(recognize)nativeView.Input(edges,edgeCount,unchecked((uint)Environment.TickCount),
                     (int)Math.Round(cursor.X),(int)Math.Round(cursor.Y),wheel);
                 clicked=wheel=releases=edgeCount=0;
-                host.Opacity=nativeView.Draw(target,state);
+                host.Opacity=nativeView.Draw(target,state,opt.EffectiveQuietRadius);
+                if(showZone){
+                    var guide=nativeView.LastGuide;
+                    if(guide.Inner>0)
+                        zoneGuide.Place(guide.X*.5,guide.Y*.5,guide.Inner*.5,guide.Outer*.5);
+                    else GuideExample(opt);
+                }
                 double work=Math.Min(.100,clock.Elapsed.TotalSeconds-now);
                 drawBudget+=(work*1.14-drawBudget)*(work>drawBudget?.24:.12);
                 return;
             }
             if(nativeView!=null){nativeView.BindEvents(null);nativeView.InvalidateSurface();}
+            if(showZone)GuideExample(opt);
             float scale=5.4f*(float)Math.Sqrt(opt.Size/100f);
             if(!String.IsNullOrEmpty(pet.Animation)) scale*=1.1f;
             g.Clear(Color.Transparent);
@@ -327,6 +375,7 @@ namespace MouseFeat
         {
             Release();
             host.Source=null;
+            zoneGuide.Hide();
             target=null;
             pet=null;
             ClipSeconds=0;

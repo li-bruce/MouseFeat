@@ -107,7 +107,7 @@ namespace MouseFeat
             public bool Cat3D, ChasePlay;
             public string CatRig, Pointer;
             public string Bindings;
-            public int Size, Distance, Response, Sleep;
+            public int Size, Distance, Response, Sleep, QuietRadius;
             public bool Gestures, Economy, Outline;
         }
 
@@ -122,6 +122,7 @@ namespace MouseFeat
             result.ActionBook=ActionIndex.Open(result,opt.Cat3D,names).Write();
             var profile=new Record {
                 Bindings=opt.Bindings,Size=opt.Size,Distance=opt.Distance,Response=opt.Response,Sleep=opt.Sleep,
+                QuietRadius=opt.EffectiveQuietRadius,
                 Gestures=opt.Gestures,Economy=opt.Economy,Outline=opt.Outline,
                 Version=1, Cat3D=opt.Cat3D, CatRig=opt.Cat3D?RigJson(opt.CatRig):"",
                 Pointer=opt.ScenePointer, ChasePlay=opt.ChasePlay, BoostPercent=opt.BoostPercent,
@@ -148,6 +149,7 @@ namespace MouseFeat
             opt.Cat3D=Packs.Field<bool>(fields,"Cat3D");
             opt.ScenePointer=Packs.Field<string>(fields,"Pointer");
             opt.ChasePlay=Packs.Field<bool>(fields,"ChasePlay");
+            if(fields.ContainsKey("QuietRadius"))opt.QuietRadius=Packs.Field<int>(fields,"QuietRadius");
             if(fields.ContainsKey("Size")){
                 opt.Size=Packs.Field<int>(fields,"Size");
                 opt.Distance=Packs.Field<int>(fields,"Distance");

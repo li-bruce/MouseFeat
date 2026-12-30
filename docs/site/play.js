@@ -1,11 +1,14 @@
-import { connect } from "./channel.js?v=v0140";
-import { showcase } from "./showcase.js?v=v0140";
-import { gestures } from "./gestures.js?v=v0140";
-import { reader } from "./reading.js?v=v0140";
+import { connect } from "./channel.js?v=v0141";
+import { showcase } from "./showcase.js?v=v0141";
+import { gestures } from "./gestures.js?v=v0141";
+import { reader } from "./reading.js?v=v0141";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
 const field = get(".field");
+const radius = get("#radius");
+const guide = get("#guide");
+const ring = get(".quiet-ring");
 const panel = get(".controller");
 const summon = get(".summon");
 const target = get(".target");
@@ -40,8 +43,9 @@ const chasing = () => !!pose && !pose.reaction && (pose.speed > 68 ||
   (!advice && Math.hypot(pose.x - px / unit, pose.y - py / unit + 9) > 90));
 // Use Rust's planted aim, never the previous DOM event. Slow intentional
 // movement has to escape the same circle as one large movement.
+const offsetFromAim = () => Math.hypot(px / unit - pose.quietX, py / unit - 9 - pose.quietY);
 const quiet = () => !advice && !pressed && !dragging && !selecting && pose?.quietRadius > 0 &&
-  Math.hypot(px / unit - pose.quietX, py / unit - 9 - pose.quietY) <= pose.quietRadius;
+  offsetFromAim() <= pose.quietOuter;
 const maxQuality = () => clamp(Math.ceil(zoom * Math.min(devicePixelRatio * 1.18, 1.6)), 2, 8);
 
 function message(text, duration = 1550) {
@@ -165,18 +169,45 @@ function frame(now) {
   redraw = false;
   frameTime = dt;
   pending = true;
-  send({dt, x, y, command, coat, yaw, resolution:quality, interactive:true,
+  send({dt, x, y, command, coat, yaw, resolution:quality, interactive:true, radius:radius.valueAsNumber,
     gestures:!orbiting && !advice && !pinned && (!pressed || dragging),
     selecting:selecting && !dragging && !orbiting && !pinned,
     lift:advice?.lift, tilt:advice?.tilt});
 }
 
+// A guide is a preview only. It shares the native anchor even when the
+// live toy moves or oscillates around that point.
+function drawGuide() {
+  ring.hidden = !guide.checked || !pose || !playing || !!advice || pinned || orbiting || dragging;
+  if (ring.hidden) return;
+  const locked = pose.quietRadius > 0;
+  const r = locked ? pose.quietRadius : radius.valueAsNumber;
+  const outer = locked ? pose.quietOuter : r + Math.max(3, .30 * r);
+  const x = locked ? pose.quietX * unit : tx;
+  const y = locked ? (pose.quietY + 9) * unit : ty;
+  ring.style.width = ring.style.height = 2 * r * unit + "px";
+  ring.style.setProperty("--edge", ((r - outer) * unit - 1) + "px");
+  ring.style.transform = "translate(" + (x - r * unit) + "px," + (y - r * unit) + "px)";
+}
+radius.addEventListener("input", () => {
+  get(".radius-control output").value = radius.value;
+  ask(true);
+});
+guide.addEventListener("change", drawGuide);
+
 function showPose(next) {
   pending = false;
+  const confirmed = pose?.quietPending && !next.quietRadius;
   // Give a real rest between the end of an arrival and the first idle.
   if (pose?.busy && !next.busy) lastInput = performance.now();
   pose = next;
   if (!playing || !active()) return;
+  if (confirmed && !pinned && !pressed && !dragging && !selecting && !advice && !edges.length) {
+    // A single pointer event can be the last one before the timer fires.
+    if (sleeping) action(8, false);
+    else idle();
+  }
+  if (guide.checked) drawGuide();
   const z = zoom, dir = Math.cos(pose.spine), depth = Math.sin(pose.spine);
   const x = clamp(pose.x * unit * (1 - pivot) + (w * .5 + 14 * dir * z) * pivot,
     z * (26 + Math.max(0, dir) * 30), w - z * (26 + Math.max(0, -dir) * 30));
@@ -221,8 +252,8 @@ function showPose(next) {
   const shifting = pivot !== Number(orbiting) || angle !== yaw || (!orbiting && z !== unit);
   const moving = pose.busy || shifting || Math.abs(px - tx) + Math.abs(py - ty) > .3;
   if (redraw || moving || edges.length || advice?.lift) ask();
-  else if (pose.nap < .999) {
-    timer = setTimeout(() => { timer = 0; ask(); }, Math.max(0, 46 - pose.cost));
+  else if (pose.nap < .999 || pose.quietPending) {
+    timer = setTimeout(() => { timer = 0; ask(); }, Math.max(0, (pose.quietPending ? 30 : 46) - pose.cost));
   }
 }
 
@@ -300,7 +331,8 @@ function move(x, y, element, link = false) {
   room.classList.toggle("is-link", overLink || selecting);
   if (quiet()) {
     // Keep showing the live toy. A sleeping cat needs no redraw.
-    if (!sleeping) ask();
+    if (pose.quietPending || offsetFromAim() > pose.quietRadius) ask(true);
+    else if (!sleeping) ask();
     return;
   }
   if (avoid && !scrollTimer && !expanded && !pressed && !dragging) reading.point(element, px, py);

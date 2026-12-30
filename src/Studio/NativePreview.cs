@@ -37,7 +37,14 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v7(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink);
+        static extern int mf_preview_frame_v8(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink,int radius,out Guide guide);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Guide
+        {
+            internal double X,Y,Inner,Outer;
+        }
+        internal Guide LastGuide {get;private set;}
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Ink
@@ -147,14 +154,16 @@ namespace MouseFeat
         }
         protected override bool ReleaseHandle(){mf_preview_free(handle); return true;}
 
-        internal double Draw(WriteableBitmap target, Frame frame)
+        internal double Draw(WriteableBitmap target, Frame frame,int radius=Options.DefaultQuietRadius)
         {
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
                 Ink ink;
-                int alpha=mf_preview_frame_v7(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink);
+                Guide guide;
+                int alpha=mf_preview_frame_v8(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink,radius,out guide);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
+                LastGuide=guide;
                 // Erase the last silhouette too. A different renderer may
                 // have used this bitmap between two native playback passes.
                 var dirty=previousTarget==target?ink.Union(previous):new Int32Rect(0,0,w,h);

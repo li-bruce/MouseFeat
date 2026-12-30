@@ -76,7 +76,7 @@ if (Test-Path 'templates') {
 if (Test-Path 'docs\ANIMATION.md') { $refs += '/resource:docs\ANIMATION.md,kit/docs/ANIMATION.md' }
 foreach ($guide in @('EDITORS.md','TEMPLATES.md','FELINE.md','BINDINGS.md','STUDIO.md','AI.md','COAT.md',
     'studio-home.png','studio-create.png','studio-learn.png','studio-library.png','studio-actions.png',
-    'studio-assistant.png','studio-frame.png','rig-edit.png','coat-editor.png')) {
+    'studio-assistant.png','quiet-zone.png','studio-frame.png','rig-edit.png','coat-editor.png')) {
   if(Test-Path "docs\$guide") { $refs += "/resource:docs\$guide,kit/docs/$guide" }
 }
 $source = @((Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File -Recurse).FullName)

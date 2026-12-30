@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
   Width="1224" Height="803" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterScreen"
-  Title="MouseFeat · 桌宠工坊  v0.14.0" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#262830"
+  Title="MouseFeat · 桌宠工坊  v0.14.1" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#262830"
   Background="#F8F8F6" AllowDrop="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
     <SolidColorBrush x:Key="Leaf" Color="#B94327"/>
@@ -249,7 +249,7 @@
             <Border Background="#EBEAE7" Height="1" Margin="10,0,10,10"/>
             <Button Name="Pause" Content="暂停跟随" Tag="M10 1.8 A8.2 8.2 0 1 0 10 18.2 A8.2 8.2 0 1 0 10 1.8 M8 7 V13 M12 7 V13" Style="{StaticResource Section}"/>
             <Button Name="Interactions" Content="全局设置" Tag="M2 5 H5 M9 5 H18 M2 15 H11 M15 15 H18 M7 2.7 A2.3 2.3 0 1 0 7 7.3 A2.3 2.3 0 1 0 7 2.7 M13 12.7 A2.3 2.3 0 1 0 13 17.3 A2.3 2.3 0 1 0 13 12.7" Style="{StaticResource Section}"/>
-            <TextBlock Margin="15,10,0,0" FontSize="11" FontFamily="Segoe UI" Foreground="#898A91" Text="MouseFeat    /    v0.14.0"/>
+            <TextBlock Margin="15,10,0,0" FontSize="11" FontFamily="Segoe UI" Foreground="#898A91" Text="MouseFeat    /    v0.14.1"/>
           </StackPanel>
         </Grid>
       </Border>
@@ -679,6 +679,26 @@
                 <Grid Margin="0,1,2,0">
                   <StackPanel Name="Follow" Margin="0">
                     <StackPanel Name="Sliders"/>
+                    <Border Background="#FBF6F1" CornerRadius="9" Padding="12,9,12,5" Margin="0,2,0,9">
+                      <StackPanel>
+                        <DockPanel>
+                          <TextBlock Name="QuietRadiusValue" DockPanel.Dock="Right" Foreground="#B94327" FontWeight="SemiBold"/>
+                          <TextBlock Text="停稳识别区半径" FontWeight="SemiBold"/>
+                        </DockPanel>
+                        <Slider Name="QuietRadiusSlider" Margin="0,4,0,0" AutomationProperties.Name="停稳识别区半径"
+                            ToolTip="鼠标在圈内轻微移动，桌宠继续休息。半径按逻辑像素设置，实际范围会随桌宠大小和跟随间距调整。"/>
+                        <CheckBox Name="ShowQuietZone" IsChecked="True" AutomationProperties.Name="在预览中显示范围"
+                            ToolTip="实线内安心休息。短暂越过实线不会打断动作，移出虚线立即恢复跟随。仅在此页显示。">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="预览范围" VerticalAlignment="Center"/>
+                            <Ellipse Width="13" Height="13" Stroke="#B83C1C" StrokeThickness="1.5" Margin="20,0,5,0"/>
+                            <TextBlock Text="停稳" VerticalAlignment="Center" FontSize="12" Foreground="#686B72"/>
+                            <Ellipse Width="16" Height="16" Stroke="#AF4021" StrokeThickness="1.5" StrokeDashArray="2 1.5" Margin="14,0,5,0"/>
+                            <TextBlock Text="缓冲" VerticalAlignment="Center" FontSize="12" Foreground="#686B72"/>
+                          </StackPanel>
+                        </CheckBox>
+                      </StackPanel>
+                    </Border>
                     <Border BorderBrush="#EDF0EA" BorderThickness="0,1,0,0" Padding="0,10,0,0">
                       <StackPanel>
                         <CheckBox Name="Outline" Content="浅色描边"/>

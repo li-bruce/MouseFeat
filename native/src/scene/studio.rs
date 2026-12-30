@@ -43,8 +43,20 @@ pub struct Frame {
     arrival_probe_weight: i32,
 }
 
+/// Coordinates in the same raster as the pet. A zero radius means that
+/// this frame is a clip, with no simulated pointer for the editor to track.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Guide {
+    x: f64,
+    y: f64,
+    inner: f64,
+    outer: f64,
+}
+
 pub struct Preview {
     scene: Scene,
+    guide: Guide,
     live: bool,
     pursuit: bool,
     transition: Handoff,
@@ -103,6 +115,7 @@ fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
     }
     Box::into_raw(Box::new(Preview {
         scene,
+        guide: Guide::default(),
         live: false,
         pursuit: false,
         transition: Handoff::default(),
@@ -306,6 +319,69 @@ pub unsafe extern "C" fn mf_preview_free(ptr: *mut Preview) {
 mod input_tests {
     use super::*;
     use std::ptr::null;
+
+    #[test]
+    fn guide_tracks_native_anchor_limits_and_legacy_callers() {
+        assert_eq!(std::mem::size_of::<Frame>(), 152);
+        assert_eq!(std::mem::size_of::<Guide>(), 32);
+        let (w, h) = (620, 400);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        for mode in [0, 1, 2] {
+            let mut args = Frame {
+                size: 100,
+                distance: 12,
+                response: 70,
+                live: 1,
+                x: 365,
+                y: 205,
+                delta: 1. / 60.,
+                prop: 4,
+                ..Frame::default()
+            };
+            let mut guide = Guide::default();
+            let mut bounds = [0; 4];
+            let scale = if mode == 0 { 3.25 } else { 2.35 };
+            unsafe {
+                let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, mode);
+                assert!(!view.is_null());
+                // Enter live mode before waiting for the anchor. Entering
+                // the simulation deliberately clears the previous clip.
+                let mut tick = |radius, dx| {
+                    args.x = 365 + dx;
+                    args.time += args.delta;
+                    assert!(
+                        mf_preview_frame_v8(
+                            view,
+                            pixels.as_mut_ptr(),
+                            w,
+                            h,
+                            w * 4,
+                            &args,
+                            &mut bounds,
+                            radius,
+                            &mut guide
+                        ) >= 0
+                    );
+                    guide
+                };
+                for _ in 0..48 {
+                    tick(8, 0);
+                }
+                let guide = tick(8, 5);
+                assert_eq!((guide.x, guide.y), (365., 205.));
+                assert!((guide.inner - 8. * scale as f64).abs() < 0.001);
+                assert!((guide.outer - 11. * scale as f64).abs() < 0.001);
+                let guide = tick(48, 5);
+                assert!((guide.inner - 23.5 * scale as f64).abs() < 0.001);
+                assert!(
+                    mf_preview_frame_v7(view, pixels.as_mut_ptr(), w, h, w * 4, &args, &mut bounds)
+                        >= 0
+                );
+                assert_eq!((*view).scene.opt.quiet_radius, 18);
+                mf_preview_free(view);
+            }
+        }
+    }
 
     #[test]
     fn arrival_buttons_show_distinct_clips_in_both_workshops_even_over_a_laser_scene() {
@@ -667,6 +743,7 @@ pub unsafe extern "C" fn mf_preview_skeleton_v1(
 
 impl Preview {
     fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame, smooth: bool) -> u8 {
+        self.guide = Guide::default();
         // A prop-free preview still runs the full movement simulation.
         // Suppress the scripted target too, not just the interactive cursor.
         let hide_prop = args.prop == 4
@@ -753,6 +830,7 @@ impl Preview {
                 scene.play.pointer.push_str(pointer);
             }
             tuned.distance = opt.distance;
+            tuned.quiet_radius = opt.quiet_radius;
             tuned.response = opt.response;
             tuned.size = size;
             tuned.sleep = opt.sleep;
@@ -998,6 +1076,27 @@ impl Preview {
         } else {
             scene.pose(f, dt)
         };
+        if !scene.play.parked {
+            self.guide = if let Some((x, y)) = scene.motion.quiet_center() {
+                Guide {
+                    x,
+                    y,
+                    inner: scene.motion.quiet_radius(),
+                    outer: scene.motion.quiet_outer_radius(),
+                }
+            } else {
+                let (inner, outer) = crate::motion::quiet_radii(
+                    scene.play.tuned.as_ref().unwrap_or(&scene.opt),
+                    scale,
+                );
+                Guide {
+                    x: x as f64,
+                    y: y as f64,
+                    inner,
+                    outer,
+                }
+            };
+        }
         self.transition.apply(&mut pose, changed || switch_clip, dt);
         if props {
             let prop = match args.prop {
@@ -1114,6 +1213,33 @@ pub unsafe extern "C" fn mf_preview_frame_v7(
     args: *const Frame,
     bounds: *mut [i32; 4],
 ) -> i32 {
+    mf_preview_frame_v8(
+        ptr,
+        pixels,
+        w,
+        h,
+        stride,
+        args,
+        bounds,
+        18,
+        std::ptr::null_mut(),
+    )
+}
+
+/// Keep v7's Frame (including its alignment padding) unchanged. The guide
+/// is drawn separately by the editor and never baked into a pet or export.
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame_v8(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+    bounds: *mut [i32; 4],
+    radius: i32,
+    guide: *mut Guide,
+) -> i32 {
     let (Some(view), Some(input)) = (ptr.as_mut(), args.as_ref()) else {
         return -1;
     };
@@ -1130,7 +1256,11 @@ pub unsafe extern "C" fn mf_preview_frame_v7(
     let Some(mut dst) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else {
         return -1;
     };
+    view.scene.opt.quiet_radius = radius.clamp(4, 48);
     let alpha = view.render(&mut dst, input, !bounds.is_null());
+    if !guide.is_null() {
+        guide.write(view.guide);
+    }
     let ink = crate::surface::windows_pixels(bytes, w as usize);
     if !bounds.is_null() {
         bounds.write(ink.map(|v| v as i32));

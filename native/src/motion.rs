@@ -170,40 +170,70 @@ struct Landing {
     planted: bool,
 }
 
+fn follow_gap(opt: &Options, scale: f32) -> f64 {
+    (20.0 * scale) as f64
+        + ((15 + opt.distance) as f32 * scale * 100.0 / opt.size.max(1) as f32) as f64
+}
+
+/// Physical pixels, shared by the live actor and the Studio overlay. Four
+/// units of the requested radius scale with the body. The rest scale with
+/// the display. The quiet core must leave at least half the stand-off clear.
+pub(crate) fn quiet_radii(opt: &Options, scale: f32) -> (f64, f64) {
+    let dpi = scale as f64 * 100. / opt.size.max(1) as f64;
+    let requested = (opt.quiet_radius.clamp(4, 48) - 4) as f64 * dpi + 4. * scale as f64;
+    let radius = requested.min(0.5 * follow_gap(opt, scale));
+    let margin = (0.30 * radius).clamp(3. * dpi, 8. * dpi);
+    (radius, radius + margin)
+}
+
 /// The destination, never the cat's head or an animated paw, owns the
-/// stationary area. Keep the centre fixed until the *raw* cursor leaves.
+/// stationary area. Keep the centre fixed until a departure is confirmed.
 /// A few quiet samples on the way in also give us an aim for the final
 /// stride if the hand starts trembling before the feet have settled.
 #[derive(Default)]
 struct QuietZone {
     center: (f64, f64),
     radius: f64,
+    outer: f64,
     dwell: f64,
+    leaving: Option<f64>,
 }
 impl QuietZone {
-    fn contains(&self, x: f64, y: f64) -> bool {
-        self.radius > 0.
-            && (x - self.center.0).powi(2) + (y - self.center.1).powi(2)
-                <= self.radius * self.radius
+    fn contains(&self, x: f64, y: f64, radius: f64) -> bool {
+        radius > 0. && (x - self.center.0).powi(2) + (y - self.center.1).powi(2) <= radius * radius
     }
 
-    fn update(&mut self, point: (f64, f64), radius: f64, dt: f64, near: bool) {
+    /// Ignore short trips across the inner edge. Time spent inside the
+    /// circle or asleep *before* the first excursion never counts. A
+    /// single intentional move beyond the outer edge still wins at once.
+    fn departed(&mut self, (x, y): (f64, f64), elapsed: f64) -> bool {
+        if self.contains(x, y, self.radius) {
+            self.leaving = None;
+            return false;
+        }
+        if !self.contains(x, y, self.outer) {
+            return true;
+        }
+        let age = self.leaving.map_or(0., |t| t + elapsed);
+        self.leaving = Some(age);
+        age >= 0.150 - 1e-9
+    }
+
+    fn update(&mut self, point: (f64, f64), radii: (f64, f64), dt: f64, near: bool) {
         let delta = length(point.0 - self.center.0, point.1 - self.center.1);
         let limit = if self.dwell >= 0.12 {
-            radius
+            radii.0
         } else {
-            0.2 * radius
+            0.2 * radii.0
         };
         if delta > limit || self.dwell == 0. {
             self.center = point;
             self.dwell = 0.;
         }
         self.dwell += dt;
-        self.radius = if self.dwell >= 0.12 && near {
-            radius
-        } else {
-            0.
-        };
+        if self.dwell >= 0.12 && near {
+            (self.radius, self.outer) = radii;
+        }
     }
 }
 
@@ -263,8 +293,28 @@ impl Motion {
         self.zone.radius
     }
 
+    pub fn quiet_outer_radius(&self) -> f64 {
+        self.zone.outer
+    }
+
+    pub fn quiet_pending(&self) -> bool {
+        self.zone.leaving.is_some()
+    }
+
+    pub fn quiet_center(&self) -> Option<(f64, f64)> {
+        (self.zone.radius > 0.).then_some(self.zone.center)
+    }
+
+    pub fn in_quiet_core(&self, x: f64, y: f64) -> bool {
+        self.zone.contains(x, y, self.zone.radius)
+    }
+
     pub fn quiet_target(&self, x: f64, y: f64) -> Option<(f64, f64)> {
-        self.zone.contains(x, y).then_some(self.zone.center)
+        if self.zone.contains(x, y, self.quiet_outer_radius()) {
+            self.quiet_center()
+        } else {
+            None
+        }
     }
 
     pub fn moved_while_held(&self, slop: f64) -> bool {
@@ -337,7 +387,10 @@ impl Motion {
         let hy = self.pose.y - self.old_y;
         let along = (hx * dx + hy * dy) / distance;
         let side = (hx * dy - hy * dx).abs() / distance;
-        if along < 10.0 * scale
+        // In a compact playfield a confirmed sweep may leave the outer
+        // ring less than ten units from the nose. Preserve the runway for
+        // that crossing without reducing the desktop's normal threshold.
+        if along < (10.0 * scale).min(0.30 * gap)
             || side > 22.0 * scale
             || side > along * 0.68
             || along > distance + (approach / distance).min(distance / dt) * 0.115 + 16.0 * scale
@@ -423,8 +476,8 @@ impl Motion {
             1. / 24.
         });
         let first = !self.started;
-        let gap = (20.0 * scale) as f64
-            + ((15 + opt.distance) as f32 * scale * 100.0 / opt.size as f32) as f64;
+        let gap = follow_gap(opt, scale);
+        let radii = quiet_radii(opt, scale);
         if !self.started {
             self.pose = Pose {
                 face: 0.55,
@@ -459,24 +512,33 @@ impl Motion {
             || self.pose.x > bounds.right - pad
             || self.pose.y < bounds.top + pad
             || self.pose.y > bounds.bottom - pad;
-        // 18 DIP at normal size. Keep a margin for a small body or a
-        // compact playfield. An actual drag or display change always wins.
-        let dpi = scale * 100. / opt.size.max(1) as f64;
-        let zone_radius = (14. * dpi + 4. * scale).min(0.5 * gap);
-        if outside
-            || resized
-            || down
-            || self.held
-            || self.pose.pass_age < PASS_DURATION
-            || self.zone.radius > 0. && !self.zone.contains(x, y)
-        {
+        // A drag, monitor change or explicit resize always wins. A preview
+        // slider can also change the radius without rebuilding the scene.
+        let reset = outside || resized || down || self.held || self.pose.pass_age < PASS_DURATION;
+        let departed = if !reset && self.zone.radius > 0. {
+            (self.zone.radius, self.zone.outer) = radii;
+            self.zone.departed(raw, elapsed)
+        } else {
+            false
+        };
+        if reset || departed {
             self.landing = None;
             self.zone = QuietZone::default();
         }
-        if self.zone.radius == 0. && !down && !outside && self.pose.pass_age >= PASS_DURATION {
+        // The low-pass follower can briefly look stationary while a pen
+        // is still travelling one pixel at a time. After a release, wait
+        // for the raw tangent to decay or reverse before locking again.
+        let progressing = self.zone.radius == 0.
+            && !self.pursuit.active
+            && dx * self.aim_vx + dy * self.aim_vy >= 0.
+            && length(self.aim_vx, self.aim_vy) > 6. * scale;
+        if progressing {
+            self.zone.dwell = 0.;
+        } else if self.zone.radius == 0. && !down && !outside && self.pose.pass_age >= PASS_DURATION
+        {
             let near =
                 self.pursuit.active && length(x - self.pose.x, y - self.pose.y) < gap + 24. * scale;
-            self.zone.update(raw, zone_radius, dt, near);
+            self.zone.update(raw, radii, dt, near);
         }
         // Gate the input *before* predicting passes, shakes and idle time.
         // Retain the physical sample separately so leaving the zone at one
@@ -488,6 +550,10 @@ impl Motion {
         // useful tangent; it must not arm a dodge on the next small move.
         if first || resumed {
             self.follow_target = (x, y);
+        }
+        if first || resumed || departed {
+            // Discard the stale input filter when a new position is
+            // accepted. Keep the feet and their velocity continuous.
             self.pointer_center = (x, y);
         }
         if down || self.held || travel > (4. + 2400. * dt) * scale {
@@ -521,12 +587,17 @@ impl Motion {
         } else {
             elapsed
         };
-        self.idle =
-            if resumed || (travel > 0.1 && quiet.is_none()) || down || clicks != 0 || wheel != 0 {
-                0.0
-            } else {
-                self.idle + elapsed
-            };
+        self.idle = if resumed
+            || departed
+            || (travel > 0.1 && quiet.is_none())
+            || down
+            || clicks != 0
+            || wheel != 0
+        {
+            0.0
+        } else {
+            self.idle + elapsed
+        };
         // A drag can contain many reversals, especially while selecting
         // text. Don't bank them for a shake on the first free sample.
         if down || self.held || quiet.is_some() || !opt.gestures {
@@ -659,6 +730,7 @@ impl Motion {
             target = turn(target, edge_y.atan2(edge_x), 1.0, 5.0 * edge);
         }
         if self.landing.is_none()
+            && !progressing
             && can_land
             && length(dx, dy) < 4. * dt * unit
             && (offset < 3.2 || radius < 2.4 && offset < 5.)
@@ -668,7 +740,7 @@ impl Motion {
         {
             if self.zone.radius == 0. {
                 self.zone.center = raw;
-                self.zone.radius = zone_radius;
+                (self.zone.radius, self.zone.outer) = radii;
             }
             self.landing = Some(Landing {
                 face: target,
@@ -822,6 +894,111 @@ mod tests {
         bottom: 1000.0,
     };
     const RATES: [i32; 5] = [30, 60, 120, 144, 240];
+
+    #[test]
+    fn quiet_radii_scale_and_follow_live_changes_without_disturbing_the_feet() {
+        let mut opt = Options::default();
+        assert_eq!(quiet_radii(&opt, 1.), (18., 23.4));
+        assert_eq!(quiet_radii(&opt, 2.), (36., 46.8));
+        opt.quiet_radius = 48;
+        opt.distance = 80;
+        assert_eq!(quiet_radii(&opt, 1.), (48., 56.));
+        opt.size = 150;
+        assert_eq!(quiet_radii(&opt, 3.), (100., 116.));
+
+        let mut m = Motion::new();
+        let pose = |m: &mut Motion, opt: &Options| {
+            m.advance(-750., 350., SCREEN, 1. / 60., 1.5, opt, 0, 0, false, false)
+        };
+        for _ in 0..120 {
+            pose(&mut m, &opt);
+        }
+        let planted = pose(&mut m, &opt);
+        assert_eq!(m.quiet_radius(), 50.);
+        opt.distance = 0;
+        pose(&mut m, &opt);
+        assert_eq!(m.quiet_radius(), 22.5);
+        opt.quiet_radius = 4;
+        let after = pose(&mut m, &opt);
+        assert_eq!((m.quiet_radius(), m.quiet_outer_radius()), (6., 9.));
+        assert_eq!(m.quiet_center(), Some((-750., 350.)));
+        assert_eq!((after.x, after.y), (planted.x, planted.y));
+        assert!(m.settled() && !m.chasing());
+    }
+
+    #[test]
+    fn slow_subpixel_departure_does_not_relock_during_the_pull() {
+        let opt = Options {
+            distance: -13,
+            response: 18,
+            ..Options::default()
+        };
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            let sample = |m: &mut Motion, x: f64, y: f64| {
+                m.advance(x, y, SCREEN, dt, 1., &opt, 0, 0, false, false)
+            };
+            sample(&mut m, -800., 0.);
+            for _ in 0..3 * hz {
+                sample(&mut m, -450., 90.);
+            }
+            assert_eq!(m.quiet_radius(), 11.);
+            for i in 1..=70 {
+                sample(&mut m, -450. + 0.5 * i as f64, 90.);
+                if (30..70).contains(&i) {
+                    assert_eq!(m.quiet_radius(), 0., "{hz} Hz, step {i}");
+                }
+            }
+            for _ in 0..2 * hz {
+                sample(&mut m, -415., 90.);
+            }
+            assert_eq!(m.quiet_center(), Some((-415., 90.)));
+            assert!(m.pose.x > -440., "{hz} Hz: x = {}", m.pose.x);
+        }
+    }
+
+    #[test]
+    fn jitter_on_the_old_rim_cannot_relaunch_a_short_confirmed_step() {
+        let opt = Options::default();
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            m.resume_from(Pose {
+                x: -767.,
+                y: 450.,
+                scale: 1.,
+                ..Default::default()
+            });
+            let sample = |m: &mut Motion, dx: f64| {
+                m.advance(-720. + dx, 450., SCREEN, dt, 1., &opt, 0, 0, false, false)
+            };
+            for _ in 0..hz {
+                sample(&mut m, 0.);
+            }
+            for _ in 0..=(hz as f64 * 0.15).ceil() as i32 {
+                sample(&mut m, 20.);
+            }
+            assert!(!m.settled() && !m.quiet_pending());
+            let mut backtrack = 0.;
+            let mut before = m.pose.x;
+            for i in 0..4 * hz {
+                let p = sample(&mut m, if (i * 4 / hz) % 2 == 0 { 14. } else { 22. });
+                backtrack += (before - p.x).max(0.);
+                before = p.x;
+                assert_eq!((p.lift, p.dizzy), (0., 0.));
+                assert!(!m.chasing());
+            }
+            assert!(
+                m.settled() && backtrack < 0.1,
+                "{hz} Hz: backtrack {backtrack}, settled {}",
+                m.settled()
+            );
+            assert!(m.pose.x > -755.);
+            sample(&mut m, 220.);
+            assert!(m.chasing() && m.quiet_radius() == 0.);
+        }
+    }
 
     #[test]
     fn wake_after_suspension_preserves_the_first_uncurl_frames() {

@@ -163,7 +163,7 @@ namespace MouseFeat
                     key=="kit/examples/cat-3d.pet.json" || key=="kit/docs/MODELS.md" || key.EndsWith(".rig.json",StringComparison.Ordinal);
                 bool shared=key=="kit/templates/model-spec.json" || key=="kit/templates/action-book.json" ||
                     key=="kit/docs/FELINE.md" || key=="kit/docs/STUDIO.md" || key=="kit/docs/COAT.md" ||
-                    key=="kit/docs/coat-editor.png" || key=="kit/docs/BINDINGS.md" ||
+                    key=="kit/docs/quiet-zone.png" || key=="kit/docs/coat-editor.png" || key=="kit/docs/BINDINGS.md" ||
                     key=="kit/docs/AI.md" || key.StartsWith("kit/docs/studio-",StringComparison.Ordinal) ||
                     key=="kit/docs/EDITORS.md" || key=="kit/docs/rig-edit.png";
                 if(is3D.HasValue && !shared && is3D.Value!=model)continue;

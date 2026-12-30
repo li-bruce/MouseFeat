@@ -163,8 +163,15 @@ namespace MouseFeat
             File.WriteAllText(Path.Combine(scratch,"options.json"),"{\"Selected\":\"墨团\",\"StartupMode\":\"off\"}");
             var old=Packs.LoadOptions();
             Check(!old.Cat3D && old.Selected=="墨团" && old.StartupMode=="off","legacy 2D selection survives upgrade");
+            Check(old.QuietRadius==18 && old.SceneQuietRadius==18,"legacy quiet radius defaults");
+            File.WriteAllText(Path.Combine(scratch,"options.json"),
+                "{\"Selected\":\"B\",\"Scene\":\"fish\",\"QuietRadius\":2,\"SceneQuietRadius\":82}");
+            var bounded=Packs.LoadOptions();
+            Check(bounded.Selected=="B" && bounded.QuietRadius==4 && bounded.EffectiveQuietRadius==48,
+                "clamping an edited local radius keeps the desktop selection");
             opt.Size = 60;
             opt.Distance = 80;
+            opt.EffectiveQuietRadius = 48;
             opt.Response = 0;
             opt.Sleep = 120;
             opt.Outline = false;
@@ -174,7 +181,21 @@ namespace MouseFeat
             Packs.SaveOptions(opt);
             Options copy = Packs.LoadOptions();
             Check(copy.Size == 60 && copy.Distance == 80 && copy.Response == 0 && copy.Sleep == 120 &&
+                copy.QuietRadius == 48 && copy.SceneQuietRadius == 18 &&
                 !copy.Outline && !copy.Gestures && copy.Cat3D && copy.Selected == "B", "settings round trip");
+            foreach (int invalid in new[] { 3, 49 })
+            {
+                Reject(() => Packs.SaveOptions(new Options { QuietRadius = invalid }));
+                Reject(() => LocalScenes.Save(new Options { Scene = "fish", SceneName = "pond", SceneQuietRadius = invalid }));
+            }
+            var project=ProjectProfile.Snapshot(Packs.BuiltIns()[1],new Options{QuietRadius=31},"Fox");
+            string profile=project.Profile;
+            project.Profile=profile.Replace("\"QuietRadius\":31","\"QuietRadius\":88");
+            Reject(() => ProjectProfile.Read(project,new Options()));
+            project.Profile=profile.Replace("\"QuietRadius\":31,", "").Replace(",\"QuietRadius\":31", "");
+            var legacy=new Options();
+            ProjectProfile.Read(project,legacy);
+            Check(legacy.EffectiveQuietRadius==18,"older projects use the default radius");
             opt.Size = 201;
             Reject(() => Packs.SaveOptions(opt));
             Check(Packs.LoadOptions().Size == 60, "preserve settings");
@@ -194,18 +215,21 @@ namespace MouseFeat
             opt.ScenePointer = "wand";
             opt.SceneResponse = 100;
             opt.SceneDistance = 0;
+            opt.QuietRadius = 35;
+            opt.EffectiveQuietRadius = 4;
             opt.Size = 155;
             opt.Sleep = 45;
             opt.Outline = opt.Economy = opt.Gestures = false;
             Packs.SaveOptions(opt);
             Options active = Packs.LoadOptions();
             Check(active.SceneName == "Lake" && active.ScenePointer == "wand" && active.SceneResponse == 100 &&
+                active.QuietRadius == 35 && active.EffectiveQuietRadius == 4 &&
                 active.SceneDistance == 0 && active.Response == 18 && active.Distance == 48, "active scene overrides");
             LocalScenes.Save(active);
             string dir = Path.Combine(scratch, "Scenes");
             string path = Path.Combine(dir, "scene-Lake.json");
             string saved = File.ReadAllText(path);
-            foreach (string key in new[] { "Selected", "Gestures", "Distance", "Response" })
+            foreach (string key in new[] { "Selected", "Gestures", "Distance", "Response", "QuietRadius", "EffectiveQuietRadius" })
                 Check(!saved.Contains("\"" + key + "\""), "scene excludes global " + key);
             Reject(() => LocalScenes.Save(new Options { Scene = "laser", SceneName = "lake" }));
             Check(File.ReadAllText(path) == saved, "duplicate scene preserves original");
@@ -227,9 +251,12 @@ namespace MouseFeat
                 saved.Replace("Lake", "unknown").Replace("{", "{\"Selected\":\"B\","));
             Options scene = LocalScenes.All().Single();
             Check(scene.Scene == "fish" && scene.SceneName == "Lake" && scene.ScenePointer == "wand" &&
+                scene.EffectiveQuietRadius == 4 && scene.QuietRadius == 18 &&
                 scene.SceneResponse == 100 && scene.SceneDistance == 0 && scene.Size == 155 && scene.Sleep == 45 &&
                 !scene.Outline && !scene.Economy && scene.Gestures && scene.Response == 70 && scene.Distance == 12,
                 "scene round trip and damaged file isolation");
+            File.WriteAllText(path, saved.Replace("\"SceneQuietRadius\":4,", "").Replace(",\"SceneQuietRadius\":4", ""));
+            Check(LocalScenes.All().Single().EffectiveQuietRadius == 18, "legacy personal scene radius");
             LocalScenes.Save(new Options { Scene = "laser", SceneName = "Arc", Cat3D = true });
             Check(LocalScenes.All().Select(x => x.SceneName).SequenceEqual(new[] { "Arc", "Lake" }), "scene order");
             LocalScenes.Remove("Lake");

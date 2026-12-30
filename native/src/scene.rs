@@ -787,7 +787,10 @@ fn chase_options(opt: &Options, mode: Mode) -> Option<Options> {
     let mut tuned = opt.clone();
     tuned.distance = distance;
     tuned.response = response;
+    // Temporary shortcuts must not inherit another pet's calibrated radius.
+    tuned.quiet_radius = 18;
     if opt.scene == name {
+        tuned.quiet_radius = opt.scene_quiet_radius.clamp(4, 48);
         if (0..=80).contains(&opt.scene_distance) {
             tuned.distance = opt.scene_distance;
         }
@@ -830,6 +833,7 @@ impl Scene {
         opt.sleep = opt.sleep.clamp(3, 120);
         opt.response = opt.response.clamp(0, 100);
         opt.distance = opt.distance.clamp(0, 80);
+        opt.quiet_radius = opt.quiet_radius.clamp(4, 48);
         Self::restore(base, opt, c, probe)
     }
     fn restore(base: &Path, opt: Options, c: &mut Controls, probe: bool) -> Self {
@@ -1255,7 +1259,13 @@ impl Scene {
             && self.motion.quiet_target(f.x as f64, f.y as f64).is_some()
     }
     pub fn can_hold_frame(&self, f: Input) -> bool {
-        !self.has_pointer() && self.guard.covered(f)
+        !self.has_pointer()
+            && self.guard.covered(f)
+            && self.motion.in_quiet_core(f.x as f64, f.y as f64)
+            && !self.motion.quiet_pending()
+    }
+    pub fn resolving_boundary(&self) -> bool {
+        !self.play.parked && self.motion.quiet_pending()
     }
     /// Raw mouse traffic outside the pinned overlay cannot change pixels.
     /// Always allow one last repaint to erase a previous cursor cutout.
@@ -1918,7 +1928,8 @@ mod tests {
             let saved = serde_json::json!({
                 "Scene": name, "SceneName": "自定义追逐", "ScenePointer": pointer,
                 "SceneDistance": distance, "SceneResponse": response,
-                "Distance": 19, "Response": 64
+                "Distance": 19, "Response": 64,
+                "QuietRadius": 9, "SceneQuietRadius": 21
             });
             let opt: Options = serde_json::from_value(saved).unwrap();
             assert_eq!(opt.scene_name, "自定义追逐");
@@ -1926,6 +1937,7 @@ mod tests {
             assert_eq!(scene.play.pointer, pointer);
             let tuned = scene.play.tuned.as_ref().unwrap();
             assert_eq!((tuned.distance, tuned.response), (distance, response));
+            assert_eq!(tuned.quiet_radius, 21);
             c.cycle();
             for _ in 0..3 {
                 scene.control(&mut c, false);
@@ -1936,10 +1948,12 @@ mod tests {
             scene.control(&mut c, false);
             let tuned = scene.play.tuned.as_ref().unwrap();
             assert_eq!((tuned.distance, tuned.response), defaults);
+            assert_eq!(tuned.quiet_radius, 18);
             c.switch(Mode::Off);
             scene.control(&mut c, false);
             assert!(scene.play.tuned.is_none());
             assert_eq!((scene.opt.distance, scene.opt.response), (19, 64));
+            assert_eq!(scene.opt.quiet_radius, 9);
         }
     }
 
