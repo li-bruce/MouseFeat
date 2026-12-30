@@ -1,4 +1,4 @@
-import { renderer } from "./renderer.js?v=v0141";
+import { renderer } from "./renderer.js?v=v0142";
 
 // Each actor has its own Wasm state and a single consumer of its canvas.
 // Playback and page input decide when to send the next frame independently.
@@ -44,7 +44,7 @@ export function connect(canvas, { ready, pose, fail }) {
   restore();
   if (canvas.transferControlToOffscreen && typeof Worker === "function") {
     try {
-      worker = new Worker(new URL("./worker.js?v=v0141", import.meta.url), { type:"module" });
+      worker = new Worker(new URL("./worker.js?v=v0142", import.meta.url), { type:"module" });
       worker.onmessage = ({data}) => {
         if (!worker) return;
         if (data.ready) ready(job => {

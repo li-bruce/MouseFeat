@@ -142,19 +142,6 @@ namespace MouseFeat
             return name;
         }
 
-        static void SetWeight(Options opt,string id,int weight)
-        {
-            switch(id){
-                case "look":opt.LookWeight=weight;break;
-                case "stretch":opt.StretchWeight=weight;break;
-                case "groom":opt.GroomWeight=weight;break;
-                case "play":opt.PlayWeight=weight;break;
-                case "arch":opt.ArchWeight=weight;break;
-                case "ball":opt.BallWeight=weight;break;
-                case "lick":opt.LickWeight=weight;break;
-            }
-        }
-
         internal static string Import(Pet pet,Options opt,string json)
         {
             // Work on copies until the payload, target catalog, and event
@@ -200,7 +187,7 @@ namespace MouseFeat
             if(!item.Custom)item.Label=r.Label;
             next.ActionBook=index.Write();
             if(r.Events.Length>0)foreach(var key in r.Events.Split(','))PetBindings.Set(settings,key,id);
-            SetWeight(settings,id,r.Weight);
+            if(slot>=FirstWeight)ActivityPolicy.SetWeight(settings,id,r.Weight);
             Packs.ValidateSceneSettings(settings);
             pet.ActionBook=next.ActionBook;
             pet.MotionLibrary=next.MotionLibrary;

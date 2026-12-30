@@ -13,10 +13,9 @@ namespace MouseFeat
         enum ToolPage { None, Activity, Templates, Mesh, Catalog, Bindings, Assistant }
         ToolPage toolPage;
         FrameworkElement activityPanel,templatePanel,meshPanel;
-        // Slots 15–17 are transport commands, not importable animation clips.
-        static readonly int[] ActivityIds={11,12,13,14,18,19,20};
-        static readonly string[] ActivityKeys=Clips.FreeStates.Concat(new[]{"arch","ball","lick"}).ToArray();
-        static readonly string[] ActivityNames=Clips.FreeTitles.Concat(new[]{"弓背吼叫","玩球","舔毛"}).ToArray();
+        static readonly int[] ActivityIds=Enumerable.Range(11,Clips.FreeStates.Length).Concat(ActionIndex.FelinePreviews).ToArray();
+        static readonly string[] ActivityKeys=Clips.FreeStates.Concat(ActionIndex.FelineSlots).ToArray();
+        static readonly string[] ActivityNames=Clips.FreeTitles.Concat(ActionIndex.FelineTitles).ToArray();
         // Arrival gestures are procedural preview commands. They have their
         // own weights and never take a portable clip or an idle timer slot.
         static readonly int[] ArrivalIds={22,23,24};
@@ -28,7 +27,7 @@ namespace MouseFeat
         bool showingArrival;
         bool Feline {get{return scene==1 || (scene==0 && pet!=null && !pet.IsMesh && !CustomPicture(pet) &&
             (is3D || (pet.Ears=="point" && pet.Tail=="curve")));}}
-        string SequenceTitle {get{return Feline?"七项连播":"四项连播";}}
+        string SequenceTitle {get{return Feline?"八项连播":"四项连播";}}
         bool fillingActivity;
         Options PreviewOptions {get {
             if(alternatePreview!=null)return alternatePreview;
@@ -147,6 +146,7 @@ namespace MouseFeat
                 Foreground=Color("#B94327"),TextAlignment=TextAlignment.Right};
             var weight=Identify(new Slider{Minimum=0,Maximum=10,IsSnapToTickEnabled=true,TickFrequency=1,
                 VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,0,0)},"Weight_"+key);
+            if(key=="focus")button.ToolTip=weight.ToolTip="停稳后偶尔注视鼠标。固定休息或停在文字旁时跳过。";
             System.Windows.Automation.AutomationProperties.SetName(weight,(arrival?"抵达鼠标":"原地停留")+name+"权重");
             weight.ValueChanged+=(s,e)=>ActivityChanged();
             panel.Children.Add(button);DockTo(panel,value,Dock.Right);panel.Children.Add(weight);
@@ -239,15 +239,9 @@ namespace MouseFeat
             if(fillingActivity || options==null)return;
             options.FreeDelay=(int)Get<Slider>("Delay").Value;
             options.FreeInterval=(int)Get<Slider>("Interval").Value;
-            options.LookWeight=idleRows[0].Value; options.StretchWeight=idleRows[1].Value;
-            options.GroomWeight=idleRows[2].Value; options.PlayWeight=idleRows[3].Value;
-            if(Feline){
-                options.ArchWeight=idleRows[4].Value;options.BallWeight=idleRows[5].Value;
-                options.LickWeight=idleRows[6].Value;
-                options.ArrivalPounceWeight=arrivalRows[0].Value;
-                options.ArrivalSpinWeight=arrivalRows[1].Value;
-                options.ArrivalProbeWeight=arrivalRows[2].Value;
-            }
+            int count=Feline?idleRows.Length:Clips.FreeStates.Length;
+            for(int i=0;i<count;i++)ActivityPolicy.SetWeight(options,ActivityKeys[i],idleRows[i].Value);
+            if(Feline)for(int i=0;i<arrivalRows.Length;i++)ActivityPolicy.SetWeight(options,ArrivalKeys[i],arrivalRows[i].Value);
             Label("DelayLabel").Text=options.FreeDelay+" 秒";
             Label("IntervalLabel").Text=options.FreeInterval+" 秒";
             Get<DockPanel>("DelayRow").IsEnabled=options.FreeMode==1;
@@ -257,7 +251,6 @@ namespace MouseFeat
                 "关闭自动播放。手动固定时仍会随机休息。",
                 "停稳后自己玩，在文字边角休息时也会触发。",
                 "固定休息，按 Ctrl + Alt + F 召回。"}[options.FreeMode];
-            int count=Feline?idleRows.Length:Clips.FreeStates.Length;
             int enabled=idleRows.Take(count).Count(w=>w.Value>0);
             int arrivals=arrivalRows.Count(w=>w.Value>0);
             foreach(var row in idleRows.Concat(arrivalRows))row.Amount.Text=row.Value==0?"关":row.Value.ToString();
@@ -267,11 +260,13 @@ namespace MouseFeat
             Btn("DisableArrival").IsEnabled=arrivals>0;
             Label("ActivityCount").Text="启用 "+enabled+" / "+count;
             Label("ActivityHint").Text=enabled==0?"已关闭停留动作。":
+                Feline && options.FocusWeight>0?"固定休息或停在文字旁时，跳过「注视指针」。":
                 scene==2?"鱼群沿用游动姿态，动作效果会随角色改变。":
                 Sprite(pet)?"未单独绘制的动作会沿用已有画稿。":
                 "默认双击中键固定休息，再双击解除。";
-            Btn("PreviewRandom").IsEnabled=showingArrival?arrivals>0:enabled>0;
-            if(!showingArrival && enabled==0 && stage.Playing==15)PreviewActivity(0);
+            bool canDraw=ActivityPolicy.CanDrawIdle(options,Feline);
+            Btn("PreviewRandom").IsEnabled=showingArrival?arrivals>0:canDraw;
+            if(!showingArrival && !canDraw && stage.Playing==15)PreviewActivity(0);
         }
 
         void PreviewActivity(int action)

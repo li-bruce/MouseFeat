@@ -60,7 +60,7 @@ impl<'de> Deserialize<'de> for Frame {
     }
 }
 
-// Keep the 15 portable frame/GLB slots stable. Append the cat's three
+// Keep the 15 portable frame/GLB slots stable. Append the cat's optional
 // leisure tracks using the same indices as the desktop scheduler.
 const TRACK_COUNT: usize = leisure::FIRST + leisure::COUNT;
 fn track_index(name: &str) -> Option<usize> {
@@ -235,7 +235,9 @@ impl Rig {
             // Follow the actual gate phase across frames skipped while the
             // actor is fully hidden, including a fallback click clip.
             _ if p.state == "portal" && p.gate > 0. => p.gate,
-            "look" | "stretch" | "groom" | "play" | "arch" | "ball" | "lick" => p.free_phase,
+            "look" | "stretch" | "groom" | "play" | "arch" | "ball" | "lick" | "focus" => {
+                p.free_phase
+            }
             "walk" | "run" | "chase" | "boost" => p.step / std::f64::consts::TAU,
             "idle" => age / 2.,
             "sleep" => age / 3.,
@@ -332,8 +334,8 @@ mod tests {
     #[test]
     fn cat_tracks_follow_leisure_phase_and_keep_portable_indices_stable() {
         assert_eq!(NAMES.len(), 15);
-        assert_eq!(TRACK_COUNT, 18);
-        for (i, name) in ["arch", "ball", "lick"].iter().enumerate() {
+        assert_eq!(TRACK_COUNT, 19);
+        for (i, name) in ["arch", "ball", "lick", "focus"].iter().enumerate() {
             let data =
                 format!(r#"{{"version":1,"clips":{{"{name}":[{{"head":-4}},{{"head":12}}]}}}}"#);
             let mut rig = Rig::parse(&data).unwrap();

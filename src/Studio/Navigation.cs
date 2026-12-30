@@ -154,7 +154,7 @@ namespace MouseFeat
         }
         void ConfigureWorkspace()
         {
-            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.14.1";
+            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.14.2";
             Label("WorkspaceTitle").Text=ModeName+" 工坊";
             Btn("SwitchStudio").ToolTip="切换到 "+(is3D?"2D":"3D")+" 工坊";
             Label("ImportTitle").Text=workspace.ImportTitle;

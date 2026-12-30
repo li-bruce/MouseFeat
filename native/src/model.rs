@@ -27,8 +27,34 @@ impl CatPose {
     pub const BALL_Y: f32 = 21.5;
 }
 
+/// Visual offsets in screen space. The follow controller and collision
+/// mask must never use the skull or the pupil as a position target.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Attention {
+    pub eyes: (f32, f32),
+    pub head: (f32, f32),
+    pub tip: f32,
+}
+impl Attention {
+    pub fn mix(self, other: Self, amount: f32) -> Self {
+        let blend = |a: f32, b: f32| a + (b - a) * amount;
+        Self {
+            eyes: (
+                blend(self.eyes.0, other.eyes.0),
+                blend(self.eyes.1, other.eyes.1),
+            ),
+            head: (
+                blend(self.head.0, other.head.0),
+                blend(self.head.1, other.head.1),
+            ),
+            tip: blend(self.tip, other.tip),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pose {
+    pub attention: Attention,
     pub cat: CatPose,
     pub state: &'static str,
     pub boost: f64,
@@ -102,6 +128,7 @@ pub struct Options {
     pub arch_weight: i32,
     pub ball_weight: i32,
     pub lick_weight: i32,
+    pub focus_weight: i32,
     pub arrival_pounce_weight: i32,
     pub arrival_spin_weight: i32,
     pub arrival_probe_weight: i32,
@@ -147,6 +174,13 @@ impl Options {
             if map.get("LickWeight").is_none() {
                 opt.lick_weight = 0;
             }
+            if opt.arch_weight == 0
+                && opt.ball_weight == 0
+                && opt.lick_weight == 0
+                && map.get("FocusWeight").is_none()
+            {
+                opt.focus_weight = 0;
+            }
         }
         Some(opt)
     }
@@ -171,6 +205,7 @@ impl Default for Options {
             arch_weight: 1,
             ball_weight: 2,
             lick_weight: 3,
+            focus_weight: 2,
             arrival_pounce_weight: 4,
             arrival_spin_weight: 2,
             arrival_probe_weight: 4,

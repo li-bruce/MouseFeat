@@ -31,7 +31,7 @@ namespace MouseFeat
             public int Version, Size, Sleep, Distance, Response, QuietRadius, BoostPercent, PortalClicks;
             public bool Outline, Gestures, Economy, ChasePlay;
             public int FreeMode, FreeDelay, FreeInterval, LookWeight, StretchWeight, GroomWeight, PlayWeight;
-            public int ArchWeight, BallWeight, LickWeight;
+            public int ArchWeight, BallWeight, LickWeight, FocusWeight;
             public int ArrivalPounceWeight, ArrivalSpinWeight, ArrivalProbeWeight;
         }
 
@@ -161,7 +161,7 @@ namespace MouseFeat
                 FreeMode=value.FreeMode,FreeDelay=value.FreeDelay,FreeInterval=value.FreeInterval,
                 LookWeight=value.LookWeight,StretchWeight=value.StretchWeight,
                 GroomWeight=value.GroomWeight,PlayWeight=value.PlayWeight,
-                ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight,
+                ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight,FocusWeight=value.FocusWeight,
                 ArrivalPounceWeight=value.ArrivalPounceWeight,ArrivalSpinWeight=value.ArrivalSpinWeight,
                 ArrivalProbeWeight=value.ArrivalProbeWeight
             });

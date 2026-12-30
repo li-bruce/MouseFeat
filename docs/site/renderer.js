@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=v0141", import.meta.url);
+  const url = new URL("ink.wasm?v=v0142", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());
@@ -41,7 +41,7 @@ export async function renderer(canvas) {
       boost:model.boost(), portal:model.portal(), grip:model.grip(), dizzy:model.dizzy(),
       quietX:model.quiet_x(), quietY:model.quiet_y(), quietRadius:model.quiet_radius(),
       quietOuter:model.quiet_outer_radius(), quietPending:model.quiet_pending() !== 0,
-      reaction:model.reaction(),
+      reaction:model.reaction(), tracking:model.tracking() !== 0,
       busy:model.busy() !== 0, cost:performance.now() - start };
   };
 }

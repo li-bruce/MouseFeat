@@ -1,4 +1,5 @@
 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="19,16">
+  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="40"/></Grid.RowDefinitions>
   <StackPanel>
     <DockPanel Height="31">
       <Button Name="ResetActivity" Content="本组恢复默认" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,1" FontSize="12"/>
@@ -53,7 +54,7 @@
       <TextBlock Name="ArrivalHint" FontSize="12" Foreground="#686B72" Margin="0,10,0,0"/>
     </StackPanel>
   </StackPanel>
-  <Grid Height="40" VerticalAlignment="Bottom">
+  <Grid Grid.Row="1">
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="1.3*"/></Grid.ColumnDefinitions>
     <Button Name="PreviewRandom" Content="随机试播" Padding="2" Margin="0,0,4,0" ToolTip="为方便检查，试播会缩短实际等待时间。"/>
     <Button Grid.Column="1" Name="PreviewSequence" Content="四项连播" Padding="2" Margin="2,0,4,0" ToolTip="按顺序查看全部动作，包括已停用的动作。"/>

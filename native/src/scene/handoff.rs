@@ -54,6 +54,7 @@ impl Handoff {
                 p.blink = (p.blink + k * d.blink).clamp(0., 1.);
                 p.roll += k * d.roll;
                 let f = k as f32;
+                p.attention = p.attention.mix(d.attention, f);
                 macro_rules! mix {
                     ($amount:expr,$($channel:ident),+) => {
                         $(p.$channel += $amount*(d.$channel-p.$channel);)+

@@ -67,6 +67,20 @@ namespace MouseFeat
             b.CopyPixels(buffer,b.PixelWidth*4,0);
             return buffer;
         }
+        // With the original seven weights at zero, only v9's trailing argument
+        // can produce movement beyond the usual breathing and blink animation.
+        static int[] RandomPreview(int weight,int mode)
+        {
+            var canvas=new WriteableBitmap(420,310,96,96,System.Windows.Media.PixelFormats.Pbgra32,null);
+            using(var view=new NativePreview(Packs.BuiltIns()[0],0)){
+                foreach(double t in new[]{0.0,0.4,1.48})
+                    view.Draw(canvas,new NativePreview.Frame{Size=70,Cat3D=1,Action=15,Time=t,Delta=1.0/60,
+                        FreeDelay=2,FreeMode=mode},18,weight);
+            }
+            var pixels=new int[canvas.PixelWidth*canvas.PixelHeight];
+            canvas.CopyPixels(pixels,canvas.PixelWidth*4,0);
+            return pixels;
+        }
         static void CheckClips(Studio s)
         {
             var buttons=Clips.AllStates.Select(id=>s.MotionRow(id)).ToArray();
@@ -128,6 +142,9 @@ namespace MouseFeat
                     System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArrivalPounceWeight").ToInt32()==136 &&
                     System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArrivalProbeWeight").ToInt32()==144,
                     "native preview v7 layout");
+                var baseline=RandomPreview(0,1);
+                Checks.Require(!baseline.SequenceEqual(RandomPreview(10,1)) && baseline.SequenceEqual(RandomPreview(10,2)),
+                    "v9 focus weight changes the idle preview only while unpinned");
                 CheckGuide(kit);
                 double scheduled=0;
                 int draws=0;
@@ -148,7 +165,7 @@ namespace MouseFeat
                     var profile=new Options();
                     ProjectProfile.Read(sample,profile);
                     Checks.Require(profile.Cat3D==three && profile.BallWeight==2 && profile.ArchWeight==1 &&
-                        profile.LickWeight==3 && File.Exists(Path.Combine(folder,"docs/FELINE.md")) &&
+                        profile.LickWeight==3 && profile.FocusWeight==2 && File.Exists(Path.Combine(folder,"docs/FELINE.md")) &&
                         !File.Exists(Path.Combine(folder,three?"examples/cat-2d.pet.json":"examples/cat-3d.pet.json")),
                         "feline examples import into their own workshop with shared poses");
                 }
@@ -166,7 +183,7 @@ namespace MouseFeat
                     capture(s,"activity");
                     Tap(s,"ModeFree");s.Get<Slider>("Delay").Value=3;s.Get<Slider>("Interval").Value=17;
                     var rows=s.Get<StackPanel>("ActivityRows").Children.Cast<DockPanel>().ToArray();
-                    Checks.Require(rows.Length==7 && rows.All(r=>r.Visibility==Visibility.Visible),"seven feline actions");
+                    Checks.Require(rows.Length==8 && rows.All(r=>r.Visibility==Visibility.Visible) && Weight(s,7).Value==2,"eight feline actions");
                     var shell=s.Get<Grid>("Shell");
                     shell.Measure(new Size(shell.Width,shell.Height));shell.Arrange(new Rect(0,0,shell.Width,shell.Height));shell.UpdateLayout();
                     var hint=s.Get<TextBlock>("ActivityHint");
@@ -179,8 +196,14 @@ namespace MouseFeat
                         Weight(s,i).Value=0;
                     }
                     Checks.Require(!s.Get<Button>("PreviewRandom").IsEnabled,"empty random list");
+                    Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="注视指针","focus has its own idle preview");
                     Tap(s,"PreviewSequence");
-                    Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="七项连播","sequence works even at zero weight");
+                    Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="八项连播","sequence works even at zero weight");
+                    Weight(s,7).Value=9;
+                    Checks.Require(!s.Get<Button>("PreviewRandom").IsEnabled,"pin excludes focus without changing the slider");
+                    Tap(s,"ModeAuto");
+                    Checks.Require(s.Get<Button>("PreviewRandom").IsEnabled && Weight(s,7).Value==9,"resume enables focus");
+                    Tap(s,"ModeFree");
                     Weight(s,2).Value=7;
                     Weight(s,4).Value=6;Weight(s,5).Value=5;Weight(s,6).Value=4;
                     Tap(s,"PreviewRandom");
@@ -189,7 +212,7 @@ namespace MouseFeat
                     var settings=Packs.LoadOptions();
                     Checks.Require(settings.FreeMode==2 && settings.FreeInterval==17 && settings.FreeDelay==3 &&
                         settings.GroomWeight==7 && settings.LookWeight==0 &&
-                        settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4 &&
+                        settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4 && settings.FocusWeight==9 &&
                         ActivityPolicy.ArrivalWeights(settings).SequenceEqual(new[]{0,8,0}),"activity policy persistence");
                     Tap(s,"PetsTab");Tap(s,"CreateNav");Tap(s,"ExampleCard");
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"2D coverage");
@@ -209,8 +232,9 @@ namespace MouseFeat
                     Tap(s,"GoldCoat");
                     capture(s,"cat-coat");
                     Tap(s,"ActivityTab");
-                    Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==7,"3D procedural cats share all actions");
+                    Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==8,"3D procedural cats share all actions");
                     Weight(s,5).Value=8;
+                    Weight(s,7).Value=6;
                     Press(s.MotionRow("arrivalPounce"));s.TestFrame();
                     Checks.Require(s.Get<StackPanel>("ArrivalActivities").Visibility==Visibility.Visible &&
                         s.Get<TextBlock>("NowPlaying").Text=="扑击","arrival rail opens the selected gesture");
@@ -233,7 +257,7 @@ namespace MouseFeat
                     var profile=new Options();
                     ProjectProfile.Read(exported,profile);
                     Checks.Require(exported.Body=="#D88A43" && exported.Inner=="#F5B29A" && exported.Iris=="#6FCFB0" &&
-                        profile.Cat3D && profile.BallWeight==8 && profile.ArrivalPounceWeight==7,
+                        profile.Cat3D && profile.BallWeight==8 && profile.FocusWeight==6 && profile.ArrivalPounceWeight==7,
                         "portable feline colors and activities");
                     Tap(s,"UseProject");
                     Tap(s,"PetsTab");Tap(s,"LibraryPageNav");Tap(s,"Mine");capture(s,"personal-library");
@@ -241,7 +265,7 @@ namespace MouseFeat
                     Checks.Require(copies.Length==2 && ProjectProfile.IsModel(copies.Single(p=>p.Name=="立体习作")),"named models");
                     var active=Packs.LoadOptions();
                     Checks.Require(active.Cat3D && active.Selected=="立体习作" && active.ScenePointer=="wand" &&
-                        active.BallWeight==8 && copies.Single(p=>p.Name=="立体习作").Body==exported.Body &&
+                        active.BallWeight==8 && active.FocusWeight==6 && copies.Single(p=>p.Name=="立体习作").Body==exported.Body &&
                         RigEditor.FrameCounts(active.CatRig).All(n=>n>0),"apply 3D with pointer");
                     s.Open(test);
                     Tap(s,"SkinTab");

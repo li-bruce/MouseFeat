@@ -59,12 +59,12 @@ def check(work):
     # displace any old marker or silently add tracks to a legacy rig.
     demo = json.loads(full.read_text(encoding="utf-8-sig"))
     starts = [(name, start) for name, start, _ in mf.segments(demo)]
-    extra = ("arch", "ball", "lick")
+    extra = ("arch", "ball", "lick", "focus")
     for name in extra:
         demo["clips"][name] = [{}, {"sway": -8}, {"sway": 8}]
     partial.write_text(json.dumps(demo))
     arm = mf.import_rig(ctx, partial)
-    assert len(ctx.scene.timeline_markers) == 18
+    assert len(ctx.scene.timeline_markers) == 19
     assert [(name, start) for name, start, _ in mf.segments(demo)][:15] == starts
     for i, name in enumerate(extra):
         assert bpy.ops.mousefeat.focus(slot=mf.CLIPS.index(name)) == {"FINISHED"}
@@ -91,7 +91,7 @@ def check(work):
         else:
             raise AssertionError("invalid rig accepted")
     assert len(bpy.data.scenes) == count
-    print("PASS Blender", bpy.app.version_string, "15 + 3 clips, 5 bones, unchanged and edited round trips, sparse files and limits")
+    print("PASS Blender", bpy.app.version_string, "15 + 4 clips, 5 bones, unchanged and edited round trips, sparse files and limits")
 
 
 if __name__ == "__main__":

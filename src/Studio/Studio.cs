@@ -410,7 +410,8 @@ namespace MouseFeat
             stage.Play(n);
             Btn("PauseDemo").Content=locked?"播放":"暂停";
             string slot=arrival>=0?ArrivalKeys[arrival]:n==21?"turnRight":RigEditor.SlotForPlay(n);
-            Label("NowPlaying").Text=arrival>=0?ArrivalNames[arrival]:n==15?"随机试播":n==16?SequenceTitle:n==17?"指针道具":slot??"预览";
+            int activity=Array.IndexOf(ActivityIds,n);
+            Label("NowPlaying").Text=arrival>=0?ArrivalNames[arrival]:activity>=0?ActivityNames[activity]:n==15?"随机试播":n==16?SequenceTitle:n==17?"指针道具":slot??"预览";
             Label("DemoLabel").Text=arrival>=0?"抵达鼠标":n>=11 && n<=17?"":slot;
             HighlightMotion(editingEntry??slot);
             if(Rig!=null){

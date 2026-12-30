@@ -58,7 +58,7 @@ namespace MouseFeat
             var frames=(ComboBox)root.FindName("Keyframe");
             var head=(Slider)root.FindName("Rig_head");
             var tail=(Slider)root.FindName("Rig_tail");
-            Checks.Require(motions.Items.Count==18 && !frames.IsEnabled,"15 portable and 3 feline tracks");
+            Checks.Require(motions.Items.Count==19 && !frames.IsEnabled,"15 portable and 4 feline tracks");
             Click(root,"Example");
             Checks.Require(jsonOut.Length>0 && motion.Length>0,"embedded rig example");
             Checks.Require(((TextBlock)root.FindName("Coverage")).Text.Contains("15 / 15"),"complete 3D demo");
@@ -67,12 +67,12 @@ namespace MouseFeat
                 Checks.Require(motion==Clips.FreeStates[i] && frames.Items.Count>=4,"free pose "+motion);
                 Checks.Require(((TextBlock)root.FindName("Hint")).Text.Contains(Clips.FreeTitles[i]),"free editing hint");
             }
-            foreach(int command in new[]{-1,15,16,17,22})
+            foreach(int command in new[]{-1,15,16,17,22,23,24,26})
                 Checks.Require(RigEditor.SlotForPlay(command)==null,"transport command is not a rig slot");
             Checks.Require(RigEditor.SlotForPlay(21)=="roll","right turn uses the same roll rig");
-            for(int i=0;i<3;i++){
-                string id=new[]{"arch","ball","lick"}[i];
-                int play=18+i;
+            for(int i=0;i<4;i++){
+                string id=new[]{"arch","ball","lick","focus"}[i];
+                int play=new[]{18,19,20,25}[i];
                 motions.SelectedIndex=15+i;
                 Checks.Require(motion==id && RigEditor.PlayId(id)==play && RigEditor.SlotForPlay(play)==id,
                     "cat rig transport "+id);
@@ -86,7 +86,7 @@ namespace MouseFeat
                 Checks.Require(head.Value==9 && frames.Items.Count==3,"cat midpoint "+id);
             }
             Checks.Require(RigEditor.FrameCounts(jsonOut).Length==15 &&
-                ((TextBlock)root.FindName("Coverage")).Text.Contains("3 / 3"),"separate portable and feline counts");
+                ((TextBlock)root.FindName("Coverage")).Text.Contains("4 / 4"),"separate portable and feline counts");
             editor.Load("{\"version\":1,\"clips\":{\"stretch\":[{\"head\":8}]}}");
             Checks.Require(motion=="stretch" && head.Value==8,"standalone stretch");
             editor.SelectMotion("look");

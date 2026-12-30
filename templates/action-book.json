@@ -7,6 +7,7 @@
     {"Id":"drag","Group":"base","Label":""},
     {"Id":"sleep","Group":"rest","Label":""},
     {"Id":"look","Group":"rest","Label":""},
+    {"Id":"focus","Group":"rest","Label":""},
     {"Id":"stretch","Group":"random","Label":""},
     {"Id":"groom","Group":"random","Label":""},
     {"Id":"play","Group":"random","Label":""},

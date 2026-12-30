@@ -106,7 +106,8 @@ body:has(dialog[open]) #playground { display:none }
 .toolbar { width:100%; justify-content:space-between }
 .tricks { width:100%; flex-wrap:wrap }
 .tricks button { height:33px; font-size:13px; font-weight:500; padding:0 10px }
-#playground:not(.expanded) .tricks { display:grid; grid-template-columns:repeat(5,1fr); row-gap:4px }
+#playground:not(.expanded) .tricks { display:grid; grid-template-columns:repeat(4,1fr); row-gap:4px }
+.tricks button:disabled { opacity:.5; cursor:default }
 #playground:not(.expanded) .tricks button { background:#f7f1eb; padding:0; margin-inline:2px }
 #playground:not(.expanded) .tricks button:is(:hover,.active) { background:var(--peach) }
 .pause-cat { top:12px; right:0; position:absolute; bottom:auto; background:#fffaf0db; width:34px; height:34px; box-shadow:none; border:1px solid #e5dace; opacity:0; transition:opacity .2s }

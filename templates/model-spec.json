@@ -5,14 +5,14 @@
     "version": 1,
     "template": "templates/action-book.json",
     "required": ["idle","walk","click","drag"],
-    "groups": {"base":["idle","walk","click","drag"],"rest":["sleep","look"],"random":["stretch","groom","play","arch","ball","lick"],"chase":["run","chase","boost","portal"],"input":["roll","dizzy"],"extra":[]},
+    "groups": {"base":["idle","walk","click","drag"],"rest":["sleep","look","focus"],"random":["stretch","groom","play","arch","ball","lick"],"chase":["run","chase","boost","portal"],"input":["roll","dizzy"],"extra":[]},
     "events": ["Press","Single","Double","Triple","Hold","Right","Middle","WheelUp","WheelDown"],
     "source": "asset:<name>",
     "storage": "Store the action book as a JSON string in ActionBook, and per-project event overrides as a JSON string in Profile.Bindings. Group is independent from event routing.",
     "guide": "docs/BINDINGS.md"
   },
   "proceduralCat": {
-    "description": "Shared by the procedural 2D and 3D cats. The 3D procedural rig supports arch, ball and lick in addition to the 15 portable clips. Frame packs and GLB use the portable roles.",
+    "description": "Shared by the procedural 2D and 3D cats. The 3D procedural rig supports arch, ball, lick and focus in addition to the 15 portable clips. Frame packs and GLB use the portable roles.",
     "vector": {"Ears":"point","Tail":"curve","palette":["Body","Belly","Inner","Iris"]},
     "model": {"Cat3D":true,"palette":["Body","Inner","Iris"]},
     "gait": {"trotSpeed":100, "blendToGallop":[145,260], "unit":"pet units per second"},
@@ -34,7 +34,8 @@
     "extraLeisure": [
       {"id":"arch","title":"弓背吼叫","seconds":2.25,"setting":"ArchWeight","weight":1},
       {"id":"ball","title":"玩球","seconds":3.2,"setting":"BallWeight","weight":2,"contacts":[0.17,0.39,0.61,0.83]},
-      {"id":"lick","title":"舔毛","seconds":2.8,"setting":"LickWeight","weight":3}
+      {"id":"lick","title":"舔毛","seconds":2.8,"setting":"LickWeight","weight":3},
+      {"id":"focus","title":"注视指针","seconds":2.6,"setting":"FocusWeight","weight":2,"requires":"awakeAtPointer"}
     ]
   },
   "demo": {

@@ -17,6 +17,17 @@ namespace MouseFeat
                 ActivityPolicy.Read(legacy,new System.Collections.Generic.Dictionary<string,object>{
                     {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0}});
                 Checks.Require(ActivityPolicy.Weights(legacy).Sum()==0,"disabled legacy library stays disabled");
+                var seven=new System.Collections.Generic.Dictionary<string,object>{
+                    {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0},
+                    {"ArchWeight",0},{"BallWeight",0},{"LickWeight",0}};
+                ActivityPolicy.Read(legacy,seven);
+                Checks.Require(legacy.FocusWeight==0,"an all-off seven-action profile must stay off");
+                seven["LickWeight"]=3;
+                ActivityPolicy.Read(legacy,seven);
+                Checks.Require(legacy.FocusWeight==2,"legacy feline-only actions opt into focus");
+                seven["FocusWeight"]=0;
+                ActivityPolicy.Read(legacy,seven);
+                Checks.Require(legacy.FocusWeight==0,"explicit focus opt-out survives migration");
                 Checks.Require(ActivityPolicy.ArrivalWeights(legacy).SequenceEqual(new[]{4,2,4}),
                     "legacy files get separate arrival defaults");
                 foreach(int bad in new[]{-1,11}){
@@ -24,13 +35,17 @@ namespace MouseFeat
                     try{ActivityPolicy.Validate(new Options{ArrivalSpinWeight=bad});}
                     catch(InvalidDataException){rejected=true;}
                     Checks.Require(rejected,"reject out-of-range arrival weight");
+                    rejected=false;
+                    try{ActivityPolicy.Validate(new Options{FocusWeight=bad});}
+                    catch(InvalidDataException){rejected=true;}
+                    Checks.Require(rejected,"reject out-of-range focus weight");
                 }
                 ActivityPolicy.Copy(legacy,new Options());
-                Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3}),"default feline weights");
+                Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3,2}),"default feline weights");
                 // Simulate an existing installation with only options.json.
                 var flat=new Options{Size=149,Distance=76,Response=29,QuietRadius=26,FreeMode=2,LookWeight=9,
                     ArrivalPounceWeight=0,ArrivalSpinWeight=0,ArrivalProbeWeight=0,
-                    ArchWeight=5,BallWeight=7,LickWeight=9,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
+                    ArchWeight=5,BallWeight=7,LickWeight=9,FocusWeight=0,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
                 Packs.SaveOptions(flat);
                 var model=CasePreferences.Open(cat,false,"",null,true,flat);
                 Checks.Require(model.Cat3D && model.Size==100 && model.FreeMode==1 && model.ScenePointer=="" &&
@@ -48,6 +63,7 @@ namespace MouseFeat
                     restored.EffectiveQuietRadius==26 && active.EffectiveQuietRadius==33 &&
                     ActivityPolicy.ArrivalWeights(restored).Sum()==0 && ActivityPolicy.ArrivalWeights(active).Sum()==10 &&
                     restored.ArchWeight==5 && restored.BallWeight==7 && restored.LickWeight==9 &&
+                    restored.FocusWeight==0 && active.FocusWeight==2 &&
                     restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
                     restored.CatRig=="" && !restored.Economy,"first switch preserves the legacy 2D configuration");
 
@@ -72,7 +88,7 @@ namespace MouseFeat
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,laser2D).CatRig==model.CatRig,
                     "3D ink-cat rig survives a roundtrip");
 
-                var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;preset.BallWeight=9;
+                var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;preset.BallWeight=9;preset.FocusWeight=6;
                 preset.ArrivalPounceWeight=7;preset.ArrivalSpinWeight=0;preset.ArrivalProbeWeight=8;
                 LocalScenes.Save(preset);
                 Checks.Require(ActivityPolicy.ArrivalWeights(LocalScenes.All().Single()).SequenceEqual(new[]{7,0,8}),
@@ -85,7 +101,8 @@ namespace MouseFeat
                     CasePreferences.Open(cat,false,"laser",preset,true,flat).EffectiveQuietRadius==44 &&
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).EffectiveQuietRadius==12 &&
                     CasePreferences.Open(cat,false,"laser",preset,true,flat,true).SceneResponse==34 &&
-                    LocalScenes.All().Single().SceneResponse==34 && LocalScenes.All().Single().BallWeight==9,
+                    LocalScenes.All().Single().SceneResponse==34 && LocalScenes.All().Single().BallWeight==9 &&
+                    LocalScenes.All().Single().FocusWeight==6,
                     "named scene keeps both original and applied settings");
 
                 var project=ProjectProfile.Snapshot(cat,model,"自制墨团");

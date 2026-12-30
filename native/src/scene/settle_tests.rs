@@ -52,6 +52,168 @@ fn angular(a: f64, b: f64) -> f64 {
 }
 
 #[test]
+fn quiet_gaze_leads_the_skull_and_settles_without_moving_the_body() {
+    for hz in RATES {
+        for dpi in [1., 1.25, 1.5, 2.] {
+            let dt = 1. / hz as f64;
+            let (mut s, _) = scene();
+            let (mut baseline, _) = scene();
+            s.play.reading = false;
+            baseline.play.reading = false;
+            let mut now = 0.;
+            let mut tick = |s: &mut Scene, x: f32, y: f32| {
+                now += dt;
+                let f = Input {
+                    dpi,
+                    ..pointer(
+                        810 + (x * dpi).round() as i32,
+                        400 + (y * dpi).round() as i32,
+                    )
+                };
+                let q = s.resident_pose(f, dt, now, false);
+                // Residual spine/tail relaxation also runs on a still mouse.
+                // Compare at identical times, down to the last bit.
+                let r = baseline.resident_pose(
+                    Input {
+                        x: 810,
+                        y: 400,
+                        ..f
+                    },
+                    dt,
+                    now,
+                    false,
+                );
+                assert_eq!(
+                    (q.spine, q.tail, q.run, q.blink),
+                    (r.spine, r.tail, r.run, r.blink)
+                );
+                q
+            };
+            let mut p = Pose::default();
+            for _ in 0..2 * hz {
+                p = tick(&mut s, 0., 0.);
+            }
+            assert!(s.motion.settled());
+            let ground = |q: Pose| (q.x, q.y, q.face, q.step);
+            let start = ground(p);
+            for i in 0..hz {
+                p = tick(&mut s, if i % 2 == 0 { 1. } else { -1. }, 0.);
+                assert_eq!(p.attention, Default::default());
+                assert_eq!(ground(p), start);
+            }
+            let mut peak = 0f32;
+            for i in 0..2 * hz {
+                let before = p.attention;
+                p = tick(&mut s, 12., -8.);
+                assert_eq!(ground(p), start);
+                assert!(p.attention.head.0 >= before.head.0 - 1e-6);
+                assert!(p.attention.head.1 <= before.head.1 + 1e-6);
+                if i == hz / 10 {
+                    assert!(p.attention.eyes.0 > p.attention.head.0 + 0.08);
+                    assert_eq!(s.hz(&p, 6., 144), 144);
+                }
+                peak = peak.max(p.attention.tip.abs());
+            }
+            assert!(peak > 0.20 && p.attention.tip.abs() < 0.003);
+            assert!(p.attention.head.0 > 0.48 && p.attention.head.1 < -0.24);
+            assert_eq!(s.hz(&p, 6., 144), 18);
+            assert_eq!(s.play.last.unwrap().attention, Default::default());
+            let still = p.attention;
+            // One pixel of jitter far from the centre also stays quiet.
+            for i in 0..hz {
+                p = tick(&mut s, if i % 2 == 0 { 11. } else { 13. }, -8.);
+                assert!((p.attention.head.0 - still.head.0).abs() < 0.002);
+                assert_eq!(ground(p), start);
+            }
+            for i in 0..2 * hz {
+                let before = p.attention;
+                p = tick(&mut s, if i % 2 == 0 { 17. } else { 19. }, 0.);
+                assert_eq!(ground(p), start);
+                assert!(!s.motion.chasing());
+                if i > hz {
+                    assert!((p.attention.eyes.0 - before.eyes.0).abs() < 0.001);
+                    assert!(p.attention.tip.abs() < 0.015);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_inside_the_circle_keeps_each_random_clip_and_its_deadline() {
+    for model in [false, true] {
+        for index in 0..leisure::COUNT {
+            let (mut s, _) = scene();
+            s.play.reading = false;
+            if !model {
+                s.skin = Appearance::from_pet(CAT, "墨团").unwrap();
+            }
+            let o = &mut s.opt;
+            o.free_mode = 1;
+            o.free_delay = 2;
+            o.free_interval = 6;
+            for (i, weight) in [
+                &mut o.look_weight,
+                &mut o.stretch_weight,
+                &mut o.groom_weight,
+                &mut o.play_weight,
+                &mut o.arch_weight,
+                &mut o.ball_weight,
+                &mut o.lick_weight,
+                &mut o.focus_weight,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                *weight = i32::from(i == index);
+            }
+            let mut started = None;
+            let mut last_phase = 0.;
+            let mut ended = false;
+            for tick in 0..400 {
+                let t = tick as f64 / 60.;
+                let dx = if t < 1. {
+                    0
+                } else if tick % 60 < 30 || t >= 4. {
+                    12
+                } else {
+                    -12
+                };
+                let p = s.resident_pose(pointer(810 + dx, 400), 1. / 60., t, false);
+                if s.leisure.playing() {
+                    assert_eq!(leisure::slot(p.state), Some(leisure::FIRST + index));
+                    let first = *started.get_or_insert(t);
+                    assert!((first - 2.).abs() < 0.02);
+                    assert!(p.free_phase >= last_phase);
+                    last_phase = p.free_phase;
+                    if t - first > 0.25 && index != leisure::FOCUS {
+                        assert_eq!(p.attention, Default::default());
+                    }
+                    if index == leisure::FOCUS && (0.2..0.7).contains(&p.free_phase) {
+                        assert!(s.motion.settled() && !s.motion.chasing());
+                        assert_eq!(
+                            (p.x, p.y, p.face),
+                            s.play.last.map(|v| (v.x, v.y, v.face)).unwrap()
+                        );
+                        assert!(p.attention.head.0.abs() + p.attention.head.1.abs() > 0.01);
+                    }
+                } else if let Some(first) = started {
+                    let due = s.next_free_action().unwrap();
+                    assert!((due - first - leisure::duration(index) - 6.).abs() < 0.02);
+                    if index == leisure::FOCUS {
+                        // Finishing the clip must hand back the still-held
+                        // gaze instead of looking away and reacquiring it.
+                        assert!(p.attention.head.0 > 0.54);
+                    }
+                    ended = true;
+                }
+            }
+            assert!(ended && last_phase > 0.98, "2D/3D {model}, clip {index}");
+        }
+    }
+}
+
+#[test]
 fn tremor_does_not_move_or_wake_a_sleeping_pet() {
     for hz in RATES {
         for dpi in [1., 1.25, 1.5, 2.] {
@@ -84,6 +246,7 @@ fn tremor_does_not_move_or_wake_a_sleeping_pet() {
                 }
             }
             assert_eq!((p.nap, s.hz(&p, 9., 240)), (1., 0));
+            assert_eq!(p.attention, Default::default());
             let q = s.pose(point(116), dt);
             assert!(s.motion.chasing() && q.nap > 0.9);
         }

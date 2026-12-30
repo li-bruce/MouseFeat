@@ -12,10 +12,10 @@
   <link rel="canonical" href="https://liblog.vip/MouseFeat/">
   <title>MouseFeat · 和 3D 墨团在线玩耍 | Windows 桌宠工坊</title>
   <link rel="icon" href="site/paw.svg?v=3d" type="image/svg+xml">
-  <link rel="stylesheet" href="site/page.css?v=v0141">
-  <script defer src="site/page.js?v=v0141"></script>
-  <link rel="stylesheet" href="site/play.css?v=v0141">
-  <script type="module" src="site/play.js?v=v0141"></script>
+  <link rel="stylesheet" href="site/page.css?v=v0142">
+  <script defer src="site/page.js?v=v0142"></script>
+  <link rel="stylesheet" href="site/play.css?v=v0142">
+  <script type="module" src="site/play.js?v=v0142"></script>
   <noscript><style>.choices,.target,#playground,.legend,.pause-cat{display:none!important}</style></noscript>
 </head>
 <body>
@@ -62,10 +62,10 @@
         <h1>鼠标旁，<br>住着<em>一只猫</em>。</h1>
         <p>这是墨团，一只会追着光标跑的 3D 黑猫。<br>你停下来读字，它也会找个角落歇一会儿。</p>
         <div class="actions">
-          <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/MouseFeat-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
+          <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/MouseFeat-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
           <a class="try" href="#playground"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>在线试玩</a>
         </div>
-        <div class="edition"><a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.14.1">v0.14.1</a><span>Windows 10 / 11 x64</span><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/LICENSE">MIT 开源</a></div>
+        <div class="edition"><a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.14.2">v0.14.2</a><span>Windows 10 / 11 x64</span><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/LICENSE">MIT 开源</a></div>
       </div>
       <section id="showcase" aria-label="3D 墨团动作展示">
         <svg class="doodles" aria-hidden="true" viewBox="0 0 670 400" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -111,7 +111,7 @@
         <div class="demo-text">
           <h3>轻轻一跃，绕开文字。</h3>
           <p>指针停在段落里，墨团就去边角等你。移到文字另一侧，它会蹬地、收爪，越过段落。</p>
-          <p>手轻轻一抖，它还会留在原地。每只桌宠都能单独调整<a href="quiet-zone.png" data-zoom>停稳识别区</a>，在边缘来回移动也不会反复起步。</p>
+          <p>等它站稳，在<a href="quiet-zone.png" data-zoom>识别区</a>里轻轻挪动鼠标。眼睛先看过来，头跟着微微一转，尾巴尖也动一下。四只爪子还在原地。</p>
           <p class="hint"><kbd>Ctrl + Alt + R</kbd> 切换避让。<a href="pass.gif">看它怎么让开鼠标落点</a></p>
         </div>
       </article>
@@ -142,7 +142,7 @@
           <h3>你忙你的，它玩它的。</h3>
           <p>刚追到光标时，墨团可能探爪、扑一下，或者原地转圈。停久了，它会洗脸、舔毛、伸懒腰。</p>
           <p>两组动作可以分开设置。在段落边角休息时，它也会自己玩。按 <kbd>Ctrl + Alt + K</kbd> 固定或召回。</p>
-          <p class="hint">把示例拖进对应工坊，试着改改毛色。<br><a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/cat-2d.pet.json">奶糖 · 2D</a>　<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/cat-3d.pet.json">蜜橘 · 3D</a>　<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/FELINE.md">动作指南</a></p>
+          <p class="hint">把示例拖进对应工坊，试着改改毛色。<br><a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/cat-2d.pet.json">奶糖 · 2D</a>　<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/cat-3d.pet.json">蜜橘 · 3D</a>　<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/FELINE.md">动作指南</a></p>
         </div>
       </article>
       <article id="library" data-panel class="two-cols">
@@ -159,7 +159,7 @@
       <h3 id="rhythm"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg> Rust 驱动，轻盈流畅</h3>
       <div>
         <p>追逐时按屏幕刷新率和渲染耗时调整帧率，只更新桌宠所在的小块画面。开启节能后，停下就降频，睡熟了便停绘。</p>
-        <a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/VERIFICATION.md">查看帧耗时与内存实测 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/VERIFICATION.md">查看帧耗时与内存实测 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
     </aside>
     <section class="studios wrap" id="studios" data-tabs>
@@ -177,7 +177,7 @@
           <h3>从一只爪子开始。</h3>
           <p>在 3D 工坊选中动作，停在想改的那一帧。调整关节，保存关键帧，再慢放检查脚掌落地的时机。</p>
           <a class="watch" href="library-3d.png" data-zoom><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg>浏览 3D 桌宠库</a>
-          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <a href="rig-edit.png" class="shot" data-zoom><img src="rig-edit.png" alt="放大查看墨团的 3D 关节与时间轴" loading="lazy"><span class="zoom"><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></span></a>
       </article>
@@ -186,7 +186,7 @@
           <h3>给墨团换件新外套。</h3>
           <p>试试不同的毛色、眼睛和配饰。满意后另存为新桌宠，原来的墨团仍留在库里。</p>
           <a class="watch" href="library-2d.png" data-zoom><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg>浏览 2D 桌宠库</a>
-          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <a href="coat-editor.png" class="shot" data-zoom><img src="coat-editor.png" alt="工坊中的配色与外观预览" loading="lazy"><span class="zoom"><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></span></a>
       </article>
@@ -195,7 +195,7 @@
           <h3>见面和独处，各有一套动作。</h3>
           <p>把探爪和扑玩留给追到鼠标的那一刻，把洗脸和舔毛留给休息时间。调整动作权重，让喜欢的动作更常出现。</p>
           <a class="watch" href="activity.png" data-zoom><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg>查看休息动作</a>
-          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <a href="arrival-actions.png" class="shot" data-zoom><img src="arrival-actions.png" alt="到达鼠标附近时的随机动作配置" loading="lazy"><span class="zoom"><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></span></a>
       </article>
@@ -204,7 +204,7 @@
           <h3>用一句话改动作。</h3>
           <p>试着写下「探爪时，身体稍稍往后缩」。可连接自己的模型服务，也可粘贴生成的方案。先检查预览，再保存到个人库。</p>
           <a class="watch" href="studio-actions.png" data-zoom><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg>查看动作列表</a>
-          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="watch" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/STUDIO.md">工坊指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <a href="studio-assistant.png" class="shot" data-zoom><img src="studio-assistant.png" alt="工坊的 AI 动作创作面板" loading="lazy"><span class="zoom"><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></span></a>
       </article>
@@ -237,10 +237,10 @@
                 <p>把「基础 → 点击」从 <code>Dog_Click</code> 换成 <code>Dog_Play</code>，点「场景试播」，麦芽会从抬爪改成扑玩。存入个人库，再用「导出作品」保留绑定。</p></li>
             </ol>
             <div class="files">
-              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/dog.glb"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> 下载麦芽 GLB</a>
-              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/dog.blend"><svg class="icon" aria-hidden="true"><use href="#box"/></svg>Blender 源文件</a>
+              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/dog.glb"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> 下载麦芽 GLB</a>
+              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/dog.blend"><svg class="icon" aria-hidden="true"><use href="#box"/></svg>Blender 源文件</a>
             </div>
-            <a class="text-link" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/MODELS.md">查看导入指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a class="text-link" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/MODELS.md">查看导入指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
         </article>
         <article id="sprites" data-panel class="two-cols">
@@ -255,15 +255,15 @@
               <li><h3>从一张透明图开始</h3>
                 <p>拖入 PNG 就能做一张会动的贴纸。想自己画步态？下载墨团的绘制模板，按 128 × 128 像素网格对齐脚下的支点。</p></li>
               <li><h3>给动作分组</h3>
-                <p>从一帧 <code>idle</code> 待机开始。用 Aseprite 标签导出同名 JSON 和 PNG，或用 Krita 导出 PNG 序列。<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/MouseFeat-Creator.html">离线制作页</a>里还有分镜和 AI 绘制提示词。</p></li>
+                <p>从一帧 <code>idle</code> 待机开始。用 Aseprite 标签导出同名 JSON 和 PNG，或用 Krita 导出 PNG 序列。<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/MouseFeat-Creator.html">离线制作页</a>里还有分镜和 AI 绘制提示词。</p></li>
               <li><h3>试播，再加入个人库</h3>
                 <p>把带标签的 JSON 或帧包拖入工坊。在「动作列表」慢放检查首尾衔接。墨团示例有 15 组、230 帧，可以逐项对照。</p></li>
             </ol>
             <div class="files">
-              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/MouseFeat-Cat.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> 墨团帧包</a>
-              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/MouseFeat-Cat-Template.zip"><svg class="icon" aria-hidden="true"><use href="#pen"/></svg>绘制模板</a>
+              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/MouseFeat-Cat.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> 墨团帧包</a>
+              <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/MouseFeat-Cat-Template.zip"><svg class="icon" aria-hidden="true"><use href="#pen"/></svg>绘制模板</a>
             </div>
-            <a class="text-link" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/ANIMATION.md">查看逐帧指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a class="text-link" href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/ANIMATION.md">查看逐帧指南 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
         </article>
         <details class="sequence">
@@ -281,7 +281,7 @@
               <tr><th scope="row">自由</th><td>张望、伸懒腰、洗脸、扑玩</td><td>原地伸展 → <code>Dog_Stretch</code></td></tr>
             </tbody>
           </table>
-          <p>动作由互动开关、手势绑定和追赶规则触发。<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/TEMPLATES.md">查看动作规范</a></p>
+          <p>动作由互动开关、手势绑定和追赶规则触发。<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/TEMPLATES.md">查看动作规范</a></p>
         </details>
       </div>
     </section>
@@ -299,7 +299,7 @@
         <details>
           <summary>怎么安装和更新？</summary>
           <p>下载 Windows 10 / 11 x64 便携包，完整解压到新目录，双击 <code>MouseFeat.exe</code>。全新安装默认使用 3D 墨团，升级保留原来的选择。关闭工坊后桌宠继续运行，双击托盘猫头可重新打开。升级前先保存作品，再从托盘退出旧版。</p>
-          <p>两个工坊共用一个桌面进程，需要 .NET Framework 4.8。此版本尚未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从<a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.14.1">官方发布页</a>下载，运行前核对 <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/SHA256SUMS.txt">SHA-256 校验值</a>。</p>
+          <p>两个工坊共用一个桌面进程，需要 .NET Framework 4.8。此版本尚未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从<a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.14.2">官方发布页</a>下载，运行前核对 <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/SHA256SUMS.txt">SHA-256 校验值</a>。</p>
         </details>
         <details>
           <summary>会挡住点击吗？</summary>
@@ -307,7 +307,7 @@
         </details>
         <details>
           <summary>可以用自己的 3D 骨架吗？</summary>
-          <p>可以。将网格、蒙皮、骨架与动作一起导出为单个 <code>.glb</code>，文件不超过 12 MiB。保留 <code>.blend</code> 以便在 Blender 中继续编辑。模型支持范围和资源限制见<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/MODELS.md">导入指南</a>。也可以单独编辑<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/ink-cat.rig.json">墨团的关节示例</a>。</p>
+          <p>可以。将网格、蒙皮、骨架与动作一起导出为单个 <code>.glb</code>，文件不超过 12 MiB。保留 <code>.blend</code> 以便在 Blender 中继续编辑。模型支持范围和资源限制见<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/MODELS.md">导入指南</a>。也可以单独编辑<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/ink-cat.rig.json">墨团的关节示例</a>。</p>
         </details>
         <details>
           <summary>数据存在哪里？</summary>
@@ -315,7 +315,7 @@
         </details>
         <details>
           <summary>会占用多少资源？</summary>
-          <p>关闭工坊后，只有 Rust 常驻程序负责桌宠。程序动画和 GLB 跟随当前显示器刷新率，负载升高时会主动降频。帧图仍按作者设置的节奏播放。麦芽用了 4,684 个三角面和 22 根骨骼。实际消耗随模型、尺寸和显示器刷新率变化。<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/docs/VERIFICATION.md">查看实测条件和结果</a>。</p>
+          <p>关闭工坊后，只有 Rust 常驻程序负责桌宠。程序动画和 GLB 跟随当前显示器刷新率，负载升高时会主动降频。帧图仍按作者设置的节奏播放。麦芽用了 4,684 个三角面和 22 根骨骼。实际消耗随模型、尺寸和显示器刷新率变化。<a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/docs/VERIFICATION.md">查看实测条件和结果</a>。</p>
         </details>
       </div>
     </section>
@@ -324,11 +324,11 @@
     <div class="closing wrap">
       <img src="site/ink.png" loading="lazy" width="260" alt="">
       <h2>让墨团住进你的桌面。</h2>
-      <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.1/MouseFeat-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
+      <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.14.2/MouseFeat-Windows-x64.zip"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
     </div>
     <div class="wrap">
       <a href="#home" class="brand"><img width="48" height="48" src="site/paw.svg?v=3d" alt="">MouseFeat</a>
-      <div class="foot-links"><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/LICENSE">MIT 开源</a><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.1/THIRD_PARTY_NOTICES.txt">第三方许可</a><a href="https://github.com/li-bruce/MouseFeat">GitHub</a></div>
+      <div class="foot-links"><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/LICENSE">MIT 开源</a><a href="https://github.com/li-bruce/MouseFeat/blob/v0.14.2/THIRD_PARTY_NOTICES.txt">第三方许可</a><a href="https://github.com/li-bruce/MouseFeat">GitHub</a></div>
     </div>
   </footer>
   <aside id="playground" aria-label="整页桌宠" data-state="loading">
@@ -368,7 +368,8 @@
           </button>
         </div>
         <div class="tricks" role="group" aria-label="试播动作">
-          <button data-action="1">探爪</button><button data-action="2">追尾</button>
+          <button data-action="20">注视指针</button><button data-action="1">探爪</button>
+          <button data-action="2">左追尾</button><button data-action="3">右追尾</button>
           <button data-action="4">伸懒腰</button><button data-action="5">洗脸</button>
           <button data-action="6">扑玩</button><button data-action="9">弓背</button>
           <button data-action="10">玩球</button><button data-action="11">舔毛</button>
@@ -382,7 +383,7 @@
         </div>
         <details class="tips">
           <summary>鼠标怎么玩？</summary>
-          <p id="range-hint">停稳后，实线内的小幅移动不会打断动作。短暂越线也没关系，越过虚线就会继续追。网页版按小猫的比例缩放，桌面版可在「跟随与显示」为每只桌宠单独调整。</p>
+          <p id="range-hint">在实线内轻轻移动，猫会转头看你，正在做的动作会继续。短暂越线也没关系，越过虚线就会继续追。桌面版可在「跟随与显示」为每只桌宠单独调整。</p>
           <p>空白处单击探爪，双击扑玩，追赶时双击提速，四连击开传送门。长按蜷睡，拖动时追赶，停稳再伸爪。松开后快速晃动指针会让它头晕。</p>
           <p>停稳后滚轮上下追尾。三连击或双击中键固定，再用相同手势解除。浏览器占用中键时，用上方的「固定休息」。</p>
         </details>

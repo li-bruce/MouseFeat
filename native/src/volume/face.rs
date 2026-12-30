@@ -5,7 +5,7 @@ use super::V;
 #[derive(Clone, Copy)]
 pub(super) struct Face {
     pub(super) open: f32,
-    pub(super) look: f32,
+    pub(super) look: (f32, f32),
     pub(super) iris: V,
     pub(super) slit: bool,
 }
@@ -32,8 +32,10 @@ impl Face {
             return None;
         }
         let iris = self.iris + V(40., 20., 14.) * v;
-        let px = u + 0.026 - self.look * x.signum();
-        let py = v + 0.04;
+        // Keep the iris and lids attached to the skull. Vertical pupil
+        // travel is in lid space so it diminishes naturally while blinking.
+        let px = u + 0.026 - self.look.0 * x.signum();
+        let py = v + 0.04 - self.look.1;
         let pupil = px * px * if self.slit { 5.8 } else { 1. } + py * py;
         let c = if pupil >= 0.67 * (self.open * 4.).min(1.) {
             iris

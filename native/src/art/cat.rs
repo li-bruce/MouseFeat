@@ -98,8 +98,14 @@ pub(super) struct View {
 impl View {
     fn new(p: &Pose, run: f32) -> Self {
         let (dy, dx) = (p.face as f32).sin_cos();
-        let theta = dx.atan2(dy);
-        let (sin, cos) = (theta - 0.93 * dx).sin_cos();
+        let (hx, hy) = p.attention.head;
+        let mut yaw = dx.atan2(dy) - 0.93 * dx;
+        // A rightward glance turns the skull the other way when seen from
+        // behind. Fade continuously through profile, keeping the neck fixed.
+        if hx != 0. {
+            yaw += 0.125 * hx * yaw.cos();
+        }
+        let (sin, cos) = yaw.sin_cos();
         let awake = 1. - smooth(p.nap as f32);
         let cat = &p.cat;
         // Dipping to the chest rotates the muzzle inwards. Show the cheek
@@ -107,7 +113,8 @@ impl View {
         let front = cat.lick.max(p.wash).max(cat.arch).max(cat.ball);
         let yaw = sin * (1. - front) - 0.51 * dx * cat.lick + 0.25 * dx * cat.arch;
         let pitch = dy * 1.68 * (1. - front) + 2.05 * cat.lick + 0.8 * cat.tongue - 1.4 * cat.jaw
-            + 1.55 * cat.ball;
+            + 1.55 * cat.ball
+            + 1.4 * hy;
         Self {
             yaw_sin: yaw * awake - 0.21 * (1. - awake),
             yaw_cos: 1. + ((cos - 1.) * (1. - front) - 0.13 * cat.lick) * awake,
@@ -185,6 +192,22 @@ impl View {
         (center, sx, sy)
     }
 
+    // Move both pupils in local iris space. Reserve room for the full
+    // pupil near the rim and let the eyelid squash its offset on a blink.
+    fn pupil(&self, eyes: (f32, f32)) -> V {
+        let base = V::from_xy(0.86 * self.aim.x, 0.62 * self.aim.y);
+        if eyes == (0., 0.) {
+            return base;
+        }
+        let offset = base + V::from_xy(0.64 * eyes.0, 0.49 * eyes.1);
+        let radius_sq = (offset.x / 1.5).powi(2) + (offset.y / 0.84).powi(2);
+        if radius_sq > 1. {
+            along(offset, radius_sq.sqrt().recip())
+        } else {
+            offset
+        }
+    }
+
     pub fn face(&self, dst: &mut PixmapMut<'_>, t: Transform, p: &Pose, art: &Art) {
         let c = &art.colors;
         let style = &art.skin;
@@ -227,6 +250,7 @@ impl View {
             }
         }
         fill(dst, t, &art.glint, &solid(SHINE));
+        let pupil = self.pupil(p.attention.eyes);
         for s in SIDES {
             let (eye, sx, sy) = self.eye(s);
             if sx < 0.01 {
@@ -243,8 +267,8 @@ impl View {
                     * (1. - 0.72 * p.cat.lick - 0.52 * p.wash);
                 oval(dst, t, INK, 0., 0., 5.35, 6.08 * open);
                 c.iris.draw(dst, t, 0., 0., 4.72, 5.47 * open);
-                let x = 0.86 * self.aim.x;
-                let y = 0.62 * self.aim.y * open;
+                let x = pupil.x;
+                let y = pupil.y * open;
                 oval(
                     dst,
                     t,
@@ -548,7 +572,8 @@ impl Gait {
             + 6. * cycle.bank
             + 11. * cat.turn)
             * (1. - nap)
-            + 17. * nap;
+            + 17. * nap
+            + 1.5 * p.attention.head.0;
         let stride = (24. * bulk + run * 5.) * (1. - 0.60 * tuck) * (1. - 0.32 * cat.coil);
         let lengthening = 5.4 * extension + 0.95 * run * (phase * 2. - 1.1).sin() + 5. * p.stretch;
         // The shoulder line turns into a corner before the pelvis. Rotate
@@ -682,7 +707,10 @@ impl Gait {
             // each half prevents a flick or airborne tuck stretching the tip.
             let tangent = |u: f32| {
                 let side = bend.counter * (0.05 + 0.4 * u) + 0.09 * bend.wave(u);
-                let yaw = bend.heading + turn * bend.elevation(u) + side;
+                // Only the last tangent responds. Rebuilding the short
+                // arc preserves the elbow and never stretches the tail.
+                let tip = 0.22 * p.attention.tip * (2. * u - 1.).max(0.);
+                let yaw = bend.heading + turn * bend.elevation(u) + side + tip;
                 // The inside bend starts at the hips. Turning towards our
                 // own tail rotates this tangent in the ground plane.
                 let orbit = p.spine as f32
@@ -986,6 +1014,85 @@ mod tests {
             1.,
             1.,
         )
+    }
+
+    #[test]
+    fn glances_move_the_skull_and_tail_tip_without_steering_the_body() {
+        for i in 0..48 {
+            let angle = TAU * i as f64 / 48.;
+            let still = facing(angle);
+            let mut p = Pose {
+                face: angle,
+                spine: angle,
+                tail: angle,
+                ..Pose::default()
+            };
+            p.attention.head = (0.8, -0.6);
+            p.attention.tip = 1.;
+            let glance = Gait::new(&p, 0., 1., 1.);
+            assert_eq!(still.back.hip, glance.back.hip);
+            assert_eq!(still.back.shoulder, glance.back.shoulder);
+            assert_eq!(still.neck, glance.neck);
+            for (a, b) in still.legs.iter().zip(&glance.legs) {
+                assert_eq!((a.root, a.toe), (b.root, b.toe));
+            }
+            assert!(glance.view.yaw_sin >= still.view.yaw_sin);
+            assert!(glance.view.pitch < still.view.pitch);
+            let (a, b) = (still.tail.unwrap(), glance.tail.unwrap());
+            assert_eq!((a.root, a.elbow, a.mid), (b.root, b.elbow, b.mid));
+            assert!((1.5..2.2).contains(&a.tip.distance(b.tip)));
+            assert!(b.tip.distance(b.elbow) <= 18.601);
+        }
+    }
+
+    #[test]
+    fn eyes_can_lead_the_head_and_stay_inside_the_iris() {
+        for i in 0..24 {
+            let view = facing(TAU * i as f64 / 24.).view;
+            let center = view.pupil((0., 0.));
+            assert!(view.pupil((1., 0.)).x > center.x);
+            assert!(view.pupil((-1., 0.)).x < center.x);
+            assert!(view.pupil((0., 1.)).y > center.y);
+            assert!(view.pupil((0., -1.)).y < center.y);
+            for j in 0..24 {
+                let at = view.pupil((super::TAU * j as f32 / 24.).sin_cos());
+                for k in 0..32 {
+                    let (s, c) = (super::TAU * k as f32 / 32.).sin_cos();
+                    let x = (at.x + 2.82 * c) / 4.72;
+                    let y = (at.y + 4.58 * s) / 5.47;
+                    assert!(x * x + y * y <= 1.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_glance_only_moves_open_cat_eyes() {
+        let mut pet: Pet =
+            serde_json::from_str(include_str!("../../../pets/cat.pet.json")).unwrap();
+        for ears in ["point", "long"] {
+            pet.ears = ears.into();
+            let mut art = Art::new(&pet);
+            for blink in [0., 1.] {
+                let mut draw = |eyes| {
+                    let mut p = Pose {
+                        scale: 2.,
+                        blink,
+                        ..Pose::default()
+                    };
+                    p.attention.eyes = eyes;
+                    let mut frame = tiny_skia::Pixmap::new(220, 140).unwrap();
+                    art.draw(&mut frame.as_mut(), &p, 152., 70., false);
+                    frame
+                };
+                let neutral = draw((0., 0.));
+                let looking = draw((-0.8, 0.6));
+                assert_eq!(
+                    neutral.data() != looking.data(),
+                    ears == "point" && blink == 0.
+                );
+            }
+        }
     }
 
     #[test]

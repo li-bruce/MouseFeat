@@ -44,6 +44,16 @@ namespace MouseFeat
             Invalid(()=>DesignPatch.Parse(pets[1],current,sources,patch));
             Invalid(()=>DesignPatch.Parse(pets[0],current,sources,"{\"Weights\":{\"arrivalSpin\":11}}"));
             Invalid(()=>DesignPatch.Parse(pets[0],current,sources,"{\"Weights\":{\"arrivalOther\":1}}"));
+            const string focus="{\"Weights\":{\"focus\":8}}";
+            var focused=DesignPatch.Parse(pets[0],current,sources,focus);
+            Check(focused.Preview=="focus" && focused.Options.FocusWeight==8 && current.FocusWeight==2 &&
+                DesignPatch.Prompt(pets[0],current,sources,"注视指针","focus").Contains("focus"),
+                "preview an independent focus change before saving");
+            const string binding="{\"Bindings\":{\"Double\":\"focus\"}}";
+            Check(PetBindings.Get(DesignPatch.Parse(pets[0],current,sources,binding).Options,"Double")=="focus",
+                "cat events accept focus");
+            Invalid(()=>DesignPatch.Parse(pets[1],current,sources,focus));
+            Invalid(()=>DesignPatch.Parse(pets[1],current,sources,binding));
         }
         static void Connection()
         {
@@ -156,6 +166,15 @@ namespace MouseFeat
                     Click((Button)cards.Children[0]);
                     capture("case");
                     nav("ActionTab");capture("catalog");
+                    press("Open_focus");s.TestFrame();
+                    var focusWeight=Find<ComboBox>(s.DesignView,"ActionWeight");
+                    Check(focusWeight.SelectedIndex==2 && s.Get<TextBlock>("NowPlaying").Text=="注视指针",
+                        "focus is available in rest actions");
+                    focusWeight.SelectedIndex=6;
+                    Check(s.DraftOptions.FocusWeight==6,"focus weight updates the draft");
+                    press("ToJoints");
+                    Check(s.Rig.SelectedSlot=="focus","focus opens the right keyframe track");
+                    nav("ActionTab");
                     press("Open_click");capture("detail");
                     press("ToJoints");
                     Click((Button)s.Rig.Root.FindName("Example"));
@@ -172,6 +191,9 @@ namespace MouseFeat
                     press("LinkEvent");
                     Check(PetBindings.Get(s.DraftOptions,"Single")=="click","bind from role detail");
                     nav("BindingsTab");
+                    var binding=Find<ComboBox>(s.DesignView,"Bind_Double");
+                    binding.SelectedIndex=Array.IndexOf(PetBindings.Codes,"focus")+1;
+                    Check(PetBindings.Get(s.DraftOptions,"Double")=="focus","event picker includes the focus action");
                     Find<ComboBox>(s.DesignView,"Bind_Double").SelectedIndex=Array.IndexOf(PetBindings.Codes,"groom")+1;
                     capture("bindings");
                     nav("AssistantTab");

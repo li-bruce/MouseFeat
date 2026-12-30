@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=v0141";
-import { showcase } from "./showcase.js?v=v0141";
-import { gestures } from "./gestures.js?v=v0141";
-import { reader } from "./reading.js?v=v0141";
+import { connect } from "./channel.js?v=v0142";
+import { showcase } from "./showcase.js?v=v0142";
+import { gestures } from "./gestures.js?v=v0142";
+import { reader } from "./reading.js?v=v0142";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -23,7 +23,9 @@ const reading = reader();
 const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
 const ease = (a, b, speed, dt) => Math.abs(a - b) < .001 ? b : b + (a - b) * Math.exp(-speed * dt);
 const labels = ["", "探爪", "向左追尾", "向右追尾", "伸懒腰", "洗脸", "扑玩", "蜷睡", "醒来", "弓背", "玩球", "舔毛", "张望", "加速追赶", "传送门", "固定休息", "恢复跟随"];
-const leisure = [4,5,6,9,10,11,12];
+const focus = 20;
+labels[focus] = "注视指针";
+const leisure = [4,5,6,9,10,11,12,focus];
 let canvas = get("canvas");
 let showPaused = reduce.matches, paused = reduce.matches, expanded = false;
 let pinned = false, sleeping = false, dragging = false, avoid = true, playing = false;
@@ -88,7 +90,8 @@ function idle() {
       idleTimer = setTimeout(rest, Math.max(400, wait));
       return;
     }
-    const list = leisure.filter(n => n !== lastLeisure);
+    const canFocus = !pinned && quiet() && !pose.quietPending && pose.nap === 0;
+    const list = leisure.filter(n => n !== lastLeisure && (n !== focus || canFocus));
     lastLeisure = list[Math.floor(Math.random() * list.length)];
     idleTimer = setTimeout(rest, 9000 + Math.random() * 3000);
     action(lastLeisure, false);
@@ -250,7 +253,8 @@ function showPose(next) {
     samples = 0;
   }
   const shifting = pivot !== Number(orbiting) || angle !== yaw || (!orbiting && z !== unit);
-  const moving = pose.busy || shifting || Math.abs(px - tx) + Math.abs(py - ty) > .3;
+  // Briefly draw the eyes at the active cadence without postponing rest.
+  const moving = pose.busy || pose.tracking || shifting || Math.abs(px - tx) + Math.abs(py - ty) > .3;
   if (redraw || moving || edges.length || advice?.lift) ask();
   else if (pose.nap < .999 || pose.quietPending) {
     timer = setTimeout(() => { timer = 0; ask(); }, Math.max(0, (pose.quietPending ? 30 : 46) - pose.cost));
@@ -317,6 +321,7 @@ function pin(point) {
   reading.clear();
   pinned = !pinned;
   room.classList.toggle("pinned", pinned);
+  get('[data-action="20"]').disabled = pinned;
   get(".pin").setAttribute("aria-pressed", String(pinned));
   get(".pin").textContent = pinned ? "恢复跟随" : "固定休息";
   get(".pin").title = pinned ? "解除固定" : "固定在当前位置";

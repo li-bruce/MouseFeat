@@ -14,9 +14,19 @@ namespace MouseFeat
         internal static readonly string[] Groups={"base","rest","random","chase","input","extra"};
         internal static readonly string[] GroupNames={"必备动作","停留动作","随机动作","追赶动作","交互动作","备选库"};
         internal static readonly string[] Core={"idle","walk","click","drag"};
-        internal static readonly string[] Slots=Clips.AllStates.Concat(new[]{"arch","ball","lick"}).ToArray();
+        // Preview commands 15–17 and 21–24 already have transport and gesture roles.
+        // Keep one lookup for both directions; rig slot numbers are contiguous, commands aren't.
+        internal static readonly string[] FelineSlots={"arch","ball","lick","focus"};
+        internal static readonly string[] FelineTitles={"弓背吼叫","玩球","舔毛","注视指针"};
+        internal static readonly int[] FelinePreviews={18,19,20,25};
+        internal static readonly string[] Slots=Clips.AllStates.Concat(FelineSlots).ToArray();
         internal static readonly string[] Initial={"base","base","chase","base","base","input","input","rest",
-            "chase","chase","chase","rest","random","random","random","random","random","random"};
+            "chase","chase","chase","rest","random","random","random","random","random","random","rest"};
+        internal static int PreviewId(int slot)
+        {
+            int extra=slot-Clips.AllStates.Length;
+            return extra<0?slot:FelinePreviews[extra];
+        }
         internal sealed class Item
         {
             public string Id, Group, Label;
@@ -24,7 +34,7 @@ namespace MouseFeat
             internal bool Custom {get{return NamedMotions.IsCustom(Id);}}
             internal bool Required {get{return Core.Contains(Id);}}
             internal int Slot {get{return Array.IndexOf(Slots,Id);}}
-            internal int PlayId {get{return Slot<15?Slot:Slot+3;}}
+            internal int PlayId {get{return PreviewId(Slot);}}
         }
         public int Version=1;
         public List<Item> Actions=new List<Item>();

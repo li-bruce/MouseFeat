@@ -54,7 +54,8 @@ namespace MouseFeat
         public string CatRig = "";
         public int FreeMode=1, FreeDelay=5, FreeInterval=9;
         public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
-        public int ArchWeight=1, BallWeight=2, LickWeight=3;
+        internal const int DefaultFocusWeight=2;
+        public int ArchWeight=1, BallWeight=2, LickWeight=3, FocusWeight=DefaultFocusWeight;
         // Draw once at the end of a chase, independently of timed idle actions.
         public int ArrivalPounceWeight=4, ArrivalSpinWeight=2, ArrivalProbeWeight=4;
 

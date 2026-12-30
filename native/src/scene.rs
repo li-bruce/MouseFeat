@@ -1,5 +1,7 @@
 #[path = "scene/arrival.rs"]
 mod arrival;
+#[path = "scene/attention.rs"]
+mod attention;
 #[path = "scene/feline.rs"]
 mod feline;
 #[path = "scene/parking.rs"]
@@ -807,6 +809,7 @@ pub struct Scene {
     leisure: Schedule,
     release: leisure::Release,
     cat: feline::Performance,
+    tracking: attention::Tracker,
     /// Capture the target once when the user leaves the pet to itself.
     /// The live pointer is still supplied to the compositor's safety mask.
     pinned_input: Option<Input>,
@@ -864,6 +867,7 @@ impl Scene {
             leisure: Schedule::default(),
             release: leisure::Release::default(),
             cat: Default::default(),
+            tracking: Default::default(),
             pinned_input: None,
             last_cursor: None,
             play: Interaction::default(),
@@ -887,6 +891,7 @@ impl Scene {
             self.cat = Default::default();
         }
         if c.mode != self.play.mode {
+            self.tracking = Default::default();
             self.release = leisure::Release::default();
             let continuity = self.play.last.or(self.play.fixed);
             if matches!(c.mode, Mode::Laser | Mode::Fish)
@@ -969,6 +974,7 @@ impl Scene {
         chase::rules(&self.opt)
     }
     pub fn resume(&mut self) {
+        self.tracking = Default::default();
         self.leisure.cancel();
         self.play.arrival.clear();
         self.release = leisure::Release::default();
@@ -1084,16 +1090,24 @@ impl Scene {
                 && !self.cat.active()
                 && !a.effects.busy()
                 && p.speed < 8.);
+        let cat = self.skin.is_cat();
+        let local = !a.parked
+            && a.rest.target.is_none()
+            && !a.rest.animating()
+            && !a.effects.busy()
+            && !self.cat.active()
+            && !input.down
+            && input.clicks == 0
+            && input.wheel == 0;
         if !may_play {
             self.leisure.cancel();
             self.release.settle(&mut p, now);
-            return p;
-        }
-        let rules = Rules::from_options(&self.opt, a.parked, self.skin.is_cat());
-        if let Some((index, phase)) = self
-            .leisure
-            .sample(now, rules, |i| self.skin.free_length(i))
-        {
+        } else if let Some((index, phase)) = self.leisure.sample(
+            now,
+            Rules::from_options(&self.opt, a.parked, cat),
+            local && p.nap == 0. && self.motion.settled() && self.motion.quiet_radius() > 0.,
+            |i| self.skin.free_length(i),
+        ) {
             let authored = self.skin.clip_duration(index).is_some();
             if !authored {
                 self.release.remember(index, phase, now);
@@ -1101,6 +1115,18 @@ impl Scene {
             leisure::perform(&mut p, index, phase, authored);
         } else {
             self.release.settle(&mut p, now);
+        }
+        if cat {
+            // The attention layer owns its own fade. In particular, the
+            // end of a focus clip must not make a live gaze dip and return.
+            self.tracking.apply(
+                &mut p,
+                &self.motion,
+                (input.x as f64, input.y as f64),
+                input.dpi,
+                local,
+                dt,
+            );
         }
         p
     }
@@ -1201,7 +1227,10 @@ impl Scene {
         }
         a.animate(&mut p, dt, duration);
         p.state = chase::state(&p, a.rest.target.is_none() && self.motion.chasing());
-        a.last = Some(p);
+        a.last = Some(Pose {
+            attention: Default::default(),
+            ..p
+        });
         if cat {
             let busy = self.motion.chasing()
                 || a.rest.leap.is_some()
@@ -1375,7 +1404,7 @@ impl Scene {
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
         // Finish retracting a visible cursor cutout before a sleeping or
         // parked cat stops drawing. Distant pointer motion stays cheap.
-        if self.guard.settling {
+        if self.guard.settling || self.tracking.moving() {
             return refresh;
         }
         if self.leisure.playing() {

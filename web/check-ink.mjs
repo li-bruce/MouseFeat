@@ -91,7 +91,7 @@ for (const hz of [24, 30, 60, 120, 144, 240]) {
 }
 
 function gestures() {
-  for (const cmd of [1, 2, 3, 4, 5, 6, 9, 10, 11, 12]) {
+  for (const cmd of [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 20]) {
     frame(-1);
     frame(cmd);
     assert.equal(cat.busy(), 1);
@@ -199,6 +199,51 @@ arrival(30, 1, 22);
 arrival(60, 8192, 23);
 arrival(144, 16383, 24);
 arrival(240, 2, 22);
+
+// Compare real pixels at identical animation times. The two instances have
+// the same idle breathing and tail wave, but only one receives local motion.
+{
+  const a = new WebAssembly.Instance(module).exports;
+  const b = new WebAssembly.Instance(module).exports;
+  const side = 344;
+  const pixels = (m, x, cmd) => {
+    const offset = m.draw(1 / 60, x, 120, 2, side, side, cmd, 0);
+    return new Uint8Array(m.memory.buffer, offset, side * side * 4);
+  };
+  const tick = (dx, cmd = 0) => {
+    const left = pixels(a, 300 + dx, cmd);
+    const right = pixels(b, 300, cmd);
+    for (const key of ["anchor_x","anchor_y","facing","spine","speed","busy","nap","reaction"]) {
+      assert.equal(a[key](), b[key](), key);
+    }
+    return [left, right];
+  };
+  for (let i = 0; i < 90; i++) tick(0);
+  const bytes = a.memory.buffer.byteLength;
+  assert.deepEqual(...tick(1));
+  for (let i = 0; i < 12; i++) tick(8);
+  assert.notDeepEqual(...tick(8));
+  assert.equal(a.tracking(), 1);
+  assert.equal(a.busy(), 0);
+  for (let i = 0; i < 110; i++) tick(8);
+  assert.equal(a.tracking(), 0);
+  for (let i = 0; i < 144; i++) {
+    const pair = tick(i % 2 ? 8 : -8, i === 0 ? 10 : 0);
+    assert.equal(a.busy(), 1);
+    if (i > 15 && i % 10 === 0) assert.deepEqual(...pair);
+  }
+  for (let i = 0; i < 60; i++) tick(0);
+  tick(0, 20);
+  for (let i = 0; i < 70; i++) tick(-9);
+  assert.notDeepEqual(...tick(-9));
+  assert.equal(a.busy(), 1);
+  for (let i = 0; i < 90; i++) tick(-9);
+  assert.equal(a.busy(), 0);
+  tick(-9, 15);
+  for (let i = 0; i < 40; i++) tick(i % 2 ? -9 : 9);
+  assert.deepEqual(...tick(9));
+  assert.equal(a.memory.buffer.byteLength, bytes);
+}
 
 // Test a user-adjusted radius against the shipped player's real timer.
 // Crossing the edge several times must not accumulate a release.

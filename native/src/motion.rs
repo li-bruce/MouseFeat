@@ -331,6 +331,7 @@ impl Motion {
         pose.run = 0.;
         pose.grip = 0.;
         pose.free_phase = 0.;
+        pose.attention = Default::default();
         pose.cat = Default::default();
         pose.wash = 0.;
         pose.stretch = 0.;

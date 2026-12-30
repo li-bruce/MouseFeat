@@ -1,4 +1,4 @@
-import { connect } from "./channel.js?v=v0141";
+import { connect } from "./channel.js?v=v0142";
 
 // The short film and the page companion never share a pointer, clock or rig.
 // The camera opens wide for the run, then closes in as the cat stretches.

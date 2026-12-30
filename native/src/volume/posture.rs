@@ -49,6 +49,7 @@ const STEP: f32 = 36.6 / LINKS as f32;
 struct Link {
     u: f32,
     v: f32,
+    tip: f32,
     radius: f32,
     fluff: f32,
     orbit: V,
@@ -68,6 +69,7 @@ fn links() -> &'static [Link; LINKS] {
             Link {
                 u,
                 v,
+                tip: ease((v - 0.55) / 0.45),
                 radius: 3.12 + 2.78 * (1. - u).powi(7) - 1.17 * u * u,
                 fluff: 1.30 * (1. - u.powi(5)),
                 orbit: V(s, 0.5 * v - 0.42 * c, c).unit(),
@@ -98,11 +100,15 @@ pub(super) fn tail(
     links().iter().map(move |link| {
         let v = link.v;
         let wave = bend.wave(v);
-        let pitch = bend.elevation(v);
+        // The delayed twitch bends the last few links in two planes. The
+        // attachment, radius and length of each segment remain unchanged.
+        let tip = link.tip * p.attention.tip;
+        let pitch = bend.elevation(v) + 0.27 * tip;
         let yaw = bend.heading
             + v * (sweep + bend.counter)
             + (0.22 + 0.54 * v) * wave
-            + 0.28 * bend.flick * v * v;
+            + 0.28 * bend.flick * v * v
+            + 0.14 * tip;
         let (sn, cs) = pitch.sin_cos();
         let mut direction = -V::heading(yaw) * cs - Y * sn;
         if c.coil > 0. {

@@ -371,13 +371,36 @@ mod input_tests {
                 assert_eq!((guide.x, guide.y), (365., 205.));
                 assert!((guide.inner - 8. * scale as f64).abs() < 0.001);
                 assert!((guide.outer - 11. * scale as f64).abs() < 0.001);
-                let guide = tick(48, 5);
+                let mut guide = tick(48, 5);
                 assert!((guide.inner - 23.5 * scale as f64).abs() < 0.001);
                 assert!(
                     mf_preview_frame_v7(view, pixels.as_mut_ptr(), w, h, w * 4, &args, &mut bounds)
                         >= 0
                 );
                 assert_eq!((*view).scene.opt.quiet_radius, 18);
+                assert_eq!((*view).scene.opt.focus_weight, 0);
+                args.action = 25;
+                args.time = 0.65;
+                assert!(
+                    mf_preview_frame_v9(
+                        view,
+                        pixels.as_mut_ptr(),
+                        w,
+                        h,
+                        4 * w,
+                        &args,
+                        &mut bounds,
+                        12,
+                        &mut guide,
+                        8
+                    ) >= 0
+                );
+                assert_eq!((*view).scene.opt.focus_weight, 8);
+                if mode != 2 {
+                    let p = (*view).transition.last.unwrap();
+                    assert_eq!(p.state, "focus");
+                    assert!(p.attention.head.0 > 0.);
+                }
                 mf_preview_free(view);
             }
         }
@@ -643,6 +666,7 @@ fn leisure_index(action: i32, cat: bool) -> Option<usize> {
     match action {
         11..=14 => Some(action as usize - leisure::FIRST),
         18..=20 if cat => Some(action as usize - 18 + leisure::DURATIONS.len()),
+        25 if cat => Some(leisure::FOCUS),
         _ => None,
     }
 }
@@ -657,7 +681,7 @@ fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f6
         rules.interval = (rules.interval * 0.10).clamp(0.35, 2.);
         scene
             .leisure
-            .sample(t, rules, |i| scene.skin.free_length(i))
+            .sample(t, rules, true, |i| scene.skin.free_length(i))
     } else if args.action == 16 {
         let count = if scene.skin.is_cat() {
             leisure::COUNT
@@ -719,7 +743,7 @@ pub unsafe extern "C" fn mf_preview_skeleton_v1(
     points: *mut f32,
     capacity: i32,
 ) -> i32 {
-    if !matches!(action, 0..=14 | 18..=21)
+    if !matches!(action, 0..=14 | 18..=21 | 25)
         || !(0.0..1.0).contains(&phase)
         || count != 8
         || capacity != 42 * 3
@@ -755,7 +779,7 @@ impl Preview {
         let (w, h) = (dst.width() as f64, dst.height() as f64);
         let t = args.time.max(0.);
         let dt = args.delta.clamp(0.0001, 0.1);
-        let free = matches!(args.action, 11..=16 | 18..=20);
+        let free = matches!(args.action, 11..=16 | 18..=20 | 25);
         let props = args.action == 17;
         let arrival = matches!(args.action, 22..=24);
         let live = args.live != 0 && !free && !arrival;
@@ -773,6 +797,7 @@ impl Preview {
         if reset {
             self.taps.clear();
             scene.leisure.cancel();
+            scene.tracking = Default::default();
             scene.cat = Default::default();
             scene.play.arrival.clear();
             scene.release = Default::default();
@@ -1240,6 +1265,24 @@ pub unsafe extern "C" fn mf_preview_frame_v8(
     radius: i32,
     guide: *mut Guide,
 ) -> i32 {
+    mf_preview_frame_v9(ptr, pixels, w, h, stride, args, bounds, radius, guide, 0)
+}
+
+/// v8 and earlier know nothing about focus. Pass the new weight separately
+/// so those callers retain exactly the old frame layout and random pool.
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame_v9(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+    bounds: *mut [i32; 4],
+    radius: i32,
+    guide: *mut Guide,
+    focus_weight: i32,
+) -> i32 {
     let (Some(view), Some(input)) = (ptr.as_mut(), args.as_ref()) else {
         return -1;
     };
@@ -1257,6 +1300,7 @@ pub unsafe extern "C" fn mf_preview_frame_v8(
         return -1;
     };
     view.scene.opt.quiet_radius = radius.clamp(4, 48);
+    view.scene.opt.focus_weight = focus_weight.clamp(0, 10);
     let alpha = view.render(&mut dst, input, !bounds.is_null());
     if !guide.is_null() {
         guide.write(view.guide);

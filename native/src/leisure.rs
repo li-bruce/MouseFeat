@@ -8,8 +8,9 @@ pub const FIRST: usize = 11;
 pub const DURATIONS: [f64; 4] = [2.4, 2.0, 2.4, 1.6];
 // Indices 0..4 are the portable frame/GLB slots. Only the two procedural
 // cat renderers can request the remaining channels, never an imported mesh.
-pub const COUNT: usize = 7;
-const EXTRA: [(&str, f64); 3] = [("arch", 2.25), ("ball", 3.2), ("lick", 2.8)];
+pub const FOCUS: usize = 7;
+const EXTRA: [(&str, f64); 4] = [("arch", 2.25), ("ball", 3.2), ("lick", 2.8), ("focus", 2.6)];
+pub const COUNT: usize = DURATIONS.len() + EXTRA.len();
 pub fn duration(i: usize) -> f64 {
     DURATIONS
         .get(i)
@@ -52,6 +53,7 @@ impl Rules {
                 if cat { opt.arch_weight } else { 0 },
                 if cat { opt.ball_weight } else { 0 },
                 if cat { opt.lick_weight } else { 0 },
+                if cat && !manual { opt.focus_weight } else { 0 },
             ]
             .map(|w| w.clamp(0, 10) as u32),
         }
@@ -130,12 +132,14 @@ impl Schedule {
         Some(index)
     }
 
-    /// A delayed render starts one clip at the next visible frame. A stalled
-    /// window never accumulates a backlog of actions to replay on resume.
+    /// A delayed render starts at most one clip. Test pointer availability
+    /// only when drawing a new action. Falling asleep, or the
+    /// hidden follower crossing text, cannot restart the clock of a clip.
     pub fn sample(
         &mut self,
         now: f64,
         rules: Rules,
+        can_focus: bool,
         duration: impl FnOnce(usize) -> f64,
     ) -> Option<(usize, f64)> {
         if self.settings != Some(rules) {
@@ -158,7 +162,14 @@ impl Schedule {
         if now < self.deadline? {
             return None;
         }
-        let index = self.choose(rules.weights)?;
+        let mut pool = rules.weights;
+        if !can_focus {
+            pool[FOCUS] = 0;
+        }
+        let Some(index) = self.choose(pool) else {
+            self.deadline = Some(now + rules.interval);
+            return None;
+        };
         self.deadline = None;
         self.active = Some(Action {
             index,
@@ -221,6 +232,7 @@ impl Release {
         p.wash = k as f32 * next.wash;
         p.stretch = k as f32 * next.stretch;
         let k = k as f32;
+        p.attention = p.attention.mix(next.attention, k);
         p.cat.arch = k * next.cat.arch;
         p.cat.jaw = k * next.cat.jaw;
         p.cat.lick = k * next.cat.lick;
@@ -338,6 +350,21 @@ pub fn perform(p: &mut Pose, index: usize, phase: f64, authored: bool) {
             p.y += scale * 1.6 * dip;
             p.tail += 0.17 * w * (phase * TAU).sin();
         }
+        "focus" => {
+            // A deliberate fixation, distinct from scanning the room. Even
+            // a stationary pointer gets an eye lead, chin dip and tip flick.
+            // The head already faces the planted goal. Add the small live
+            // correction separately, after sampling the action clock.
+            let (dy, dx) = (p.face as f32).sin_cos();
+            let lead = (ease(phase / 0.09) * ease((1. - phase) / 0.17)) as f32;
+            let intent = (ease((phase - 0.035) / 0.17) * ease((1. - phase) / 0.23)) as f32;
+            p.attention.eyes = (0.58 * dx * lead, 0.58 * dy * lead);
+            p.attention.head = (0.56 * dx * intent, (0.44 * dy + 0.18) * intent);
+            p.attention.tip = lead
+                * (0.65 * arc(phase, 0.10, 0.36) - 0.32 * arc(phase, 0.28, 0.53)
+                    + 0.23 * arc(phase, 0.60, 0.84)) as f32;
+            p.blink = p.blink.max(0.86 * arc(phase, 0.74, 0.84));
+        }
         _ => unreachable!(),
     }
 }
@@ -354,7 +381,7 @@ mod tests {
         let mut prev = None;
         let mut count = [0; 4];
         for _ in 0..5000 {
-            let i = seq.choose([8, 0, 2, 1, 0, 0, 0]).unwrap();
+            let i = seq.choose([8, 0, 2, 1, 0, 0, 0, 0]).unwrap();
             assert_ne!(Some(i), prev);
             count[i] += 1;
             prev = Some(i);
@@ -362,7 +389,7 @@ mod tests {
         assert_eq!(count[1], 0);
         assert!(count[0] > count[2] && count[2] > count[3]);
         for _ in 0..8 {
-            assert_eq!(seq.choose([0, 1, 0, 0, 0, 0, 0]), Some(1));
+            assert_eq!(seq.choose([0, 1, 0, 0, 0, 0, 0, 0]), Some(1));
         }
         assert_eq!(seq.choose([0; COUNT]), None);
     }
@@ -370,19 +397,43 @@ mod tests {
     fn a_single_timer_rearms_after_the_clip_and_cancels_on_activity() {
         let mut s = Schedule::default();
         let mut settings = Rules::from_options(&Options::default(), false, true);
-        assert!(s.sample(7., settings, |_| 1.).is_none());
+        assert!(s.sample(7., settings, true, |_| 1.).is_none());
         assert_eq!(s.deadline(), Some(12.));
-        let (which, phase) = s.sample(40., settings, |_| 2.).unwrap();
+        let (which, phase) = s.sample(40., settings, true, |_| 2.).unwrap();
         assert_eq!(phase, 0.);
         assert_eq!(s.deadline(), None);
-        assert_eq!(s.sample(41., settings, |_| 0.), Some((which, 0.5)));
-        assert!(s.sample(42., settings, |_| 0.).is_none());
+        assert_eq!(s.sample(41., settings, true, |_| 0.), Some((which, 0.5)));
+        assert!(s.sample(42., settings, true, |_| 0.).is_none());
         assert_eq!(s.deadline(), Some(51.));
         s.cancel();
-        assert!(s.sample(51., settings, |_| 1.).is_none());
+        assert!(s.sample(51., settings, true, |_| 1.).is_none());
         settings.weights = [0; COUNT];
-        assert!(s.sample(54., settings, |_| 1.).is_none());
+        assert!(s.sample(54., settings, true, |_| 1.).is_none());
         assert_eq!(s.deadline(), None);
+    }
+
+    #[test]
+    fn focus_requires_a_real_awake_pointer_only_when_drawn() {
+        let mut rules = Rules::from_options(&Options::default(), false, true);
+        rules.weights = [0; COUNT];
+        rules.weights[FOCUS] = 1;
+        let mut s = Schedule::default();
+        assert!(s.sample(0., rules, false, duration).is_none());
+        assert!(s.sample(5., rules, false, duration).is_none());
+        assert_eq!(s.deadline(), Some(14.));
+        assert_eq!(s.sample(14., rules, true, duration), Some((FOCUS, 0.)));
+        assert_eq!(
+            s.sample(15., rules, false, duration),
+            Some((FOCUS, 1. / 2.6))
+        );
+        assert_eq!(
+            Rules::from_options(&Options::default(), true, true).weights[FOCUS],
+            0
+        );
+        assert_eq!(
+            Rules::from_options(&Options::default(), false, false).weights[FOCUS],
+            0
+        );
     }
 
     #[test]
@@ -406,7 +457,7 @@ mod tests {
         }
     }
     #[test]
-    fn all_seven_moves_begin_and_end_at_rest_and_run_once() {
+    fn all_moves_begin_and_end_at_rest_and_run_once() {
         for i in 0..COUNT {
             for u in [0., 1.] {
                 let mut p = Pose {
@@ -415,6 +466,7 @@ mod tests {
                     ..Default::default()
                 };
                 perform(&mut p, i, u, false);
+                assert_eq!(p.attention, Default::default());
                 for v in [
                     p.y,
                     p.face - 0.5,

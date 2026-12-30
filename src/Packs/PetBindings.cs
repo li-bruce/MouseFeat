@@ -18,12 +18,16 @@ namespace MouseFeat
         };
         internal static readonly string[] Codes={
             "none","park","next","jump","idle","walk","run","click","drag","roll","dizzy","sleep",
-            "look","stretch","groom","play","arch","ball","lick"
+            "look","stretch","groom","play","arch","ball","lick","focus"
         };
         internal static readonly string[] Titles={
             "禁用","固定或解除固定","切换道具","跳跃","待机","移动","冲刺","探爪 / 点击","拖动","追尾 / 翻滚","摇晃","睡眠",
-            "张望","伸懒腰","洗脸","扑玩","弓背","玩球","舔毛"
+            "张望","伸懒腰","洗脸","扑玩","弓背","玩球","舔毛","注视指针"
         };
+        internal static IEnumerable<string> Available(bool cat)
+        {
+            return cat?Codes:Codes.Take(Codes.Length-ActionIndex.FelineSlots.Length);
+        }
         // Packs.ObjectMap also rejects duplicate keys and nested values.
         sealed class Schema
         {

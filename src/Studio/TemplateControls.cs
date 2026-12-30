@@ -83,7 +83,7 @@ namespace MouseFeat
             fillingSample=false;
             Btn("TestPointer").IsEnabled=settings.ScenePointer!="";
             Get<CheckBox>("ProjectInteractive").IsChecked=settings.ChasePlay;
-            Btn("TestRandom").IsEnabled=ActivityPolicy.Weights(settings,Feline).Sum()>0;
+            Btn("TestRandom").IsEnabled=ActivityPolicy.CanDrawIdle(settings,Feline);
             Btn("TestSequence").Content=SequenceTitle;
             if(Feline)Label("TemplateIntro").Text="从左边的动作列表试播，调整指针与互动方式。";
             int[] counts=settings.Cat3D?RigEditor.FrameCounts(settings.CatRig):null;
@@ -108,7 +108,7 @@ namespace MouseFeat
                 index==15?"随机试播":index==16?SequenceTitle:"指针测试";
             Label("ClipDetail").Text=index<Motions.Length?descriptions[index]:
                 index==17?"仅互动时显示道具，保留系统指针":index==15?"按当前权重抽取，试播已缩短等待":
-                Feline?"张望、伸懒腰、洗脸、扑玩、弓背吼叫、玩球、舔毛":"张望 → 伸懒腰 → 洗脸 → 扑玩";
+                Feline?String.Join("、",ActivityNames):"张望 → 伸懒腰 → 洗脸 → 扑玩";
             if(index<8)Label("Tip").Text="从动作列表切换，或在这里慢放";
         }
 

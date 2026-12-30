@@ -301,7 +301,7 @@ namespace MouseFeat
                 }else{
                     int arrival=Array.IndexOf(ArrivalKeys,result.Preview);
                     int slot=Array.IndexOf(ActionIndex.Slots,result.Preview);
-                    Play(arrival>=0?ArrivalIds[arrival]:slot>=15?slot+3:Math.Max(0,slot));
+                    Play(arrival>=0?ArrivalIds[arrival]:ActionIndex.PreviewId(Math.Max(0,slot)));
                 }
                 stage.Render(PreviewOptions,true);
                 Label("DemoLabel").Text="方案预览";

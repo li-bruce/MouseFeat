@@ -93,8 +93,10 @@ def exercise(browser, w, h):
         p.locator(f'.field .target[data-toy="{tool}"]').wait_for(state="attached")
         p.locator(f'[data-coat="{coat}"]').click()
         assert p.locator(f'[data-coat="{coat}"]').get_attribute("aria-pressed") == "true"
-    for code in [1,2,4,5,6,9,10,11,12,7]:
+    for code in [20,1,2,3,4,5,6,9,10,11,12,7]:
         p.locator(f'[data-action="{code}"]').click()
+        if code == 20:
+            assert "注视指针" in p.locator(".play-status").inner_text()
     assert p.locator('[data-action="7"]').inner_text() == "唤醒"
     p.locator('[data-action="7"]').click()
     p.locator(".expand").click()
@@ -230,6 +232,13 @@ def page_gestures(browser):
         wait("n => track.codes.includes(n)", arg=cmd)
     mouse.move(22, 430)
     wait("track.page > 2")
+    wait("track.last.quietRadius && !track.last.busy")
+    base = p.evaluate("[track.last.x, track.last.y]")
+    mouse.move(33, 426)
+    wait("track.last.tracking")
+    wait("!track.last.tracking")
+    assert p.evaluate("([x,y])=>track.last.x===x && track.last.y===y && !track.last.busy", base)
+    mouse.move(22, 430)
     mouse.click(22, 430)
     seen(1)
     mouse.wheel(0, 630)

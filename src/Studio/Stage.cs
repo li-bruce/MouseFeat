@@ -240,7 +240,7 @@ namespace MouseFeat
             bool gestures=live && !Frozen && RigPhase==0 && ClipSeconds<=0 &&
                 action!=17 && (demo!=0 || opt.ChasePlay);
             gestureSession=gestures && (gestureSession || edgeCount>0 || wheel!=0);
-            bool audition=(action>=11 && action<=20) || (action>=22 && action<=24);
+            bool audition=(action>=11 && action<=20) || (action>=22 && action<=25);
             bool recognize=gestures && (!audition || gestureSession);
             // Frame packs use the desktop movement engine for live tracking,
             // while retaining the managed player for frame-by-frame editing.
@@ -272,7 +272,7 @@ namespace MouseFeat
                 if(recognize)nativeView.Input(edges,edgeCount,unchecked((uint)Environment.TickCount),
                     (int)Math.Round(cursor.X),(int)Math.Round(cursor.Y),wheel);
                 clicked=wheel=releases=edgeCount=0;
-                host.Opacity=nativeView.Draw(target,state,opt.EffectiveQuietRadius);
+                host.Opacity=nativeView.Draw(target,state,opt.EffectiveQuietRadius,opt.FocusWeight);
                 if(showZone){
                     var guide=nativeView.LastGuide;
                     if(guide.Inner>0)

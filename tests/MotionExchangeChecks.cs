@@ -52,7 +52,9 @@ namespace MouseFeat
                 "inherited rig resolved to selected slot");
             MotionExchange.Import(cat,target,MotionExchange.Export(cat,new Options(),run));
             Checks.Require(!target.CatRig.Contains("run") && target.CatRig.Contains("groom"),"procedural motion restored");
-            foreach(string keyName in new[]{"arch","ball","lick"}){
+            opt.FocusWeight=7;
+            PetBindings.Set(opt,"Right","focus");
+            foreach(string keyName in new[]{"arch","ball","lick","focus"}){
                 var extraCat=ActionIndex.Defaults(cat,true).Actions.Single(a=>a.Id==keyName);
                 opt.CatRig="{\"version\":1,\"clips\":{\""+keyName+"\":[{\"front\":7},{}]}}";
                 string transfer=MotionExchange.Export(cat,opt,extraCat);
@@ -61,6 +63,9 @@ namespace MouseFeat
                     target.CatRig.Contains("groom"),"extra feline motion roundtrip "+keyName);
                 Reject(cat,new Options(),transfer);
             }
+            Checks.Require(target.FocusWeight==7 && PetBindings.Get(target,"Right")=="focus" &&
+                ActionIndex.Open(cat,true,null).Actions.Single(a=>a.Id=="focus").Group=="rest",
+                "focus roundtrip keeps the independent weight, event and rest group");
 
             var sprite=Packs.BuiltIns()[0];
             sprite.Animation=Convert.ToBase64String(Import.Resource("kit/examples/ink-cat-2d.zip"));

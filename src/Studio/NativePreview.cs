@@ -37,7 +37,7 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v8(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink,int radius,out Guide guide);
+        static extern int mf_preview_frame_v9(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink,int radius,out Guide guide,int focusWeight);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Guide
@@ -154,14 +154,14 @@ namespace MouseFeat
         }
         protected override bool ReleaseHandle(){mf_preview_free(handle); return true;}
 
-        internal double Draw(WriteableBitmap target, Frame frame,int radius=Options.DefaultQuietRadius)
+        internal double Draw(WriteableBitmap target, Frame frame,int radius=Options.DefaultQuietRadius,int focusWeight=Options.DefaultFocusWeight)
         {
             target.Lock();
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
                 Ink ink;
                 Guide guide;
-                int alpha=mf_preview_frame_v8(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink,radius,out guide);
+                int alpha=mf_preview_frame_v9(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink,radius,out guide,focusWeight);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
                 LastGuide=guide;
                 // Erase the last silhouette too. A different renderer may

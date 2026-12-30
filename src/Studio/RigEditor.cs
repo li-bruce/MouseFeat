@@ -21,11 +21,10 @@ namespace MouseFeat
     {
         internal const int MaxBytes=32768;
         const int MaxFrames=16;
-        // The first 15 tracks are portable. Only this procedural cat has the
-        // final three, which follow the preview's transport commands 15–17.
+        // The first 15 tracks are portable. Only procedural cats have the rest.
         static readonly string[] Motions=ActionIndex.Slots;
         static readonly string[] Titles=new[]{"待机","小步慢跑","大步狂奔","探爪","拖动","追尾","摇晃","蜷睡","追赶","加速","传送门"}
-            .Concat(Clips.FreeTitles).Concat(new[]{"弓背吼叫","玩球","舔毛"}).ToArray();
+            .Concat(Clips.FreeTitles).Concat(ActionIndex.FelineTitles).ToArray();
         internal static int PlayId(string slot)
         {
             return new ActionIndex.Item{Id=slot}.PlayId;
@@ -34,7 +33,8 @@ namespace MouseFeat
         {
             if(id==21)return "roll";
             if(id>=0 && id<Clips.AllStates.Length)return Motions[id];
-            return id>=18 && id<=20?Motions[id-3]:null;
+            int extra=Array.IndexOf(ActionIndex.FelinePreviews,id);
+            return extra>=0?ActionIndex.FelineSlots[extra]:null;
         }
         static readonly string[] Shapes={"body","legs","tail"};
         static readonly string[] Bones={"head","spine","front","back","sway"};

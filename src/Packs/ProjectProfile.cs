@@ -34,6 +34,9 @@ namespace MouseFeat
             opt.ArchWeight=ReadInt(map,"ArchWeight",disabled?0:opt.ArchWeight);
             opt.BallWeight=ReadInt(map,"BallWeight",disabled?0:opt.BallWeight);
             opt.LickWeight=ReadInt(map,"LickWeight",disabled?0:opt.LickWeight);
+            // Preserve an explicit opt-out in both the four- and seven-action formats.
+            bool allOff=disabled && opt.ArchWeight==0 && opt.BallWeight==0 && opt.LickWeight==0;
+            opt.FocusWeight=ReadInt(map,"FocusWeight",allOff?0:Options.DefaultFocusWeight);
             opt.ArrivalPounceWeight=ReadInt(map,"ArrivalPounceWeight",opt.ArrivalPounceWeight);
             opt.ArrivalSpinWeight=ReadInt(map,"ArrivalSpinWeight",opt.ArrivalSpinWeight);
             opt.ArrivalProbeWeight=ReadInt(map,"ArrivalProbeWeight",opt.ArrivalProbeWeight);
@@ -42,13 +45,39 @@ namespace MouseFeat
         internal static int[] Weights(Options opt,bool feline=true)
         {
             if(feline)return new[]{opt.LookWeight,opt.StretchWeight,opt.GroomWeight,opt.PlayWeight,
-                opt.ArchWeight,opt.BallWeight,opt.LickWeight};
+                opt.ArchWeight,opt.BallWeight,opt.LickWeight,opt.FocusWeight};
             return new[]{opt.LookWeight,opt.StretchWeight,opt.GroomWeight,opt.PlayWeight};
+        }
+
+        // Pinned companions ignore the live pointer. Keep the preferred weight for later.
+        internal static bool CanDrawIdle(Options opt,bool feline)
+        {
+            return Weights(opt,feline).Sum()>(feline && opt.FreeMode==2?opt.FocusWeight:0);
         }
 
         internal static int[] ArrivalWeights(Options opt)
         {
             return new[]{opt.ArrivalPounceWeight,opt.ArrivalSpinWeight,opt.ArrivalProbeWeight};
+        }
+
+        // The catalog, motion exchange and design assistant all edit the same fields.
+        internal static void SetWeight(Options opt,string id,int value)
+        {
+            if(value<0 || value>10)throw new InvalidDataException("随机权重应在 0–10 之间。");
+            switch(id){
+                case "look":opt.LookWeight=value;break;
+                case "stretch":opt.StretchWeight=value;break;
+                case "groom":opt.GroomWeight=value;break;
+                case "play":opt.PlayWeight=value;break;
+                case "arch":opt.ArchWeight=value;break;
+                case "ball":opt.BallWeight=value;break;
+                case "lick":opt.LickWeight=value;break;
+                case "focus":opt.FocusWeight=value;break;
+                case "arrivalPounce":opt.ArrivalPounceWeight=value;break;
+                case "arrivalSpin":opt.ArrivalSpinWeight=value;break;
+                case "arrivalProbe":opt.ArrivalProbeWeight=value;break;
+                default:throw new InvalidDataException("无效随机权重 "+id);
+            }
         }
 
         internal static void CopyArrival(Options target,Options source)
@@ -76,6 +105,7 @@ namespace MouseFeat
             target.ArchWeight=source.ArchWeight;
             target.BallWeight=source.BallWeight;
             target.LickWeight=source.LickWeight;
+            target.FocusWeight=source.FocusWeight;
         }
 
         internal static void Validate(Options opt)
@@ -101,7 +131,7 @@ namespace MouseFeat
         {
             public int Version, FreeMode, FreeDelay, FreeInterval;
             public int LookWeight, StretchWeight, GroomWeight, PlayWeight;
-            public int ArchWeight, BallWeight, LickWeight;
+            public int ArchWeight, BallWeight, LickWeight, FocusWeight;
             public int ArrivalPounceWeight, ArrivalSpinWeight, ArrivalProbeWeight;
             public int BoostPercent, PortalClicks;
             public bool Cat3D, ChasePlay;
@@ -129,7 +159,7 @@ namespace MouseFeat
                 PortalClicks=opt.PortalClicks, FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay,
                 FreeInterval=opt.FreeInterval, LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight,
                 GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
-                ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight,
+                ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight, FocusWeight=opt.FocusWeight,
                 ArrivalPounceWeight=opt.ArrivalPounceWeight, ArrivalSpinWeight=opt.ArrivalSpinWeight,
                 ArrivalProbeWeight=opt.ArrivalProbeWeight
             };

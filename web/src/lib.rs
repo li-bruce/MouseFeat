@@ -13,6 +13,8 @@ mod shared {
 use shared::{art, volume};
 #[path = "../../native/src/scene/arrival.rs"]
 mod arrival;
+#[path = "../../native/src/scene/attention.rs"]
+mod attention;
 #[path = "../../native/src/chase.rs"]
 mod chase;
 #[path = "../../native/src/scene/feline.rs"]
@@ -83,6 +85,7 @@ struct Player {
     down: bool,
     shake_age: Option<f64>,
     gesture: feline::Performance,
+    tracking: attention::Tracker,
     arrival: Option<arrival::Arrival>,
     quiet_aim: Option<(f64, f64)>,
     transition: handoff::Handoff,
@@ -121,6 +124,7 @@ impl Player {
             down: false,
             shake_age: None,
             gesture: Default::default(),
+            tracking: Default::default(),
             arrival: None,
             quiet_aim: None,
             transition: Default::default(),
@@ -199,6 +203,7 @@ impl Player {
             self.shake_age = None;
             self.transition = Default::default();
             self.gesture = Default::default();
+            self.tracking = Default::default();
             self.quiet_aim = None;
             if let Some(catch) = &mut self.arrival {
                 catch.clear();
@@ -216,14 +221,14 @@ impl Player {
         }
         let pin_changed = was_pinned != self.pinned.is_some();
         let (x, y) = self.pinned.unwrap_or((x, y));
-        let command = if (self.pinned.is_some() && matches!(command, 13 | 14 | 17 | 18))
+        let command = if (self.pinned.is_some() && matches!(command, 13 | 14 | 17 | 18 | 20))
             || self.effects.crossing()
         {
             0
         } else {
             command
         };
-        if (1..=19).contains(&command) {
+        if (1..=20).contains(&command) {
             self.down = command == 17;
         }
         match command {
@@ -233,7 +238,7 @@ impl Player {
             _ => {}
         }
         let mut request = None;
-        let trigger = (1..=18).contains(&command);
+        let trigger = matches!(command, 1..=18 | 20);
         let moved = self.motion.quiet_target(x, y).is_none()
             && (self.command_target.0 - x).hypot(self.command_target.1 - y) > 2.5;
         let interrupted = pin_changed
@@ -257,6 +262,7 @@ impl Player {
                 4..=6 => Some(((command - 3) as usize, 0.)),
                 9..=11 => Some(((command - 5) as usize, 0.)),
                 12 => Some((0, 0.)),
+                20 => Some((leisure::FOCUS, 0.)),
                 _ => None,
             };
         }
@@ -332,6 +338,7 @@ impl Player {
             self.effects
                 .warp(&mut pose, input, &self.options, dt, &mut self.motion);
             self.transition = Default::default();
+            self.tracking = Default::default();
             self.transition.apply(&mut pose, false, dt);
             self.pose = pose;
             return;
@@ -377,6 +384,18 @@ impl Player {
             self.gesture.advance(&mut pose, request, false, dt);
         }
         self.transition.apply(&mut pose, interrupted, dt);
+        let local = self.gestures
+            && self.pinned.is_none()
+            && !self.ready
+            && !self.sleeping
+            && !self.down
+            && !self.selecting
+            && self.vault.0 == 0.
+            && !self.effects.busy()
+            && !self.gesture.active()
+            && self.shake_age.is_none();
+        self.tracking
+            .apply(&mut pose, &self.motion, (x, y), 1., local, dt);
         self.pose = pose;
     }
 
@@ -453,6 +472,12 @@ pub extern "C" fn quiet_outer_radius() -> f64 {
 #[no_mangle]
 pub extern "C" fn quiet_pending() -> i32 {
     PLAYER.with_borrow(|p| p.motion.quiet_pending() as i32)
+}
+
+/// Drawing a brief eye/head movement must not reset the page's idle timer.
+#[no_mangle]
+pub extern "C" fn tracking() -> i32 {
+    PLAYER.with_borrow(|p| p.tracking.moving() as i32)
 }
 
 /// The same fixed circle controls the page idle clock and the native gait.
@@ -535,7 +560,8 @@ pub extern "C" fn vault(lift: f64, tilt: f64) {
 /// -2 crouches by the toy, -1 resets to standing. 1 probes, 2/3 circle,
 /// 4 stretches, 5 washes, 6 leaps, 7 sleeps, 8 wakes, 9 arches, 10 bats,
 /// 11 licks, 12 looks. 13 boosts, 14 opens a portal, 15 pins, 16 releases.
-/// 17 presses for a drag, 18 shakes, 19 lifts the button. Any other action
+/// 17 presses for a drag, 18 shakes, 19 lifts the button, 20 focuses on
+/// the pointer without moving the feet. Any other action
 /// also ends dragging. Coats are 0 ink, 1 ginger, 2 snow.
 /// The RGBA pointer is valid until the next draw. Zero means invalid input.
 #[no_mangle]

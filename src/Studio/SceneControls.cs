@@ -111,7 +111,7 @@ namespace MouseFeat
                 string extra=String.Join("、",titles.Where((name,i)=>!stage.Info(Clips.ChaseStates[i]).StartsWith("沿用")));
                 Label("RuleCoverage").Text="自绘 "+n+" / 15 组。"+(n==15?"追赶与自由动作已齐全。":extra.Length>0?"含"+extra+"，其余自动补位。":"追赶会沿用已有画稿。");
             }else Label("RuleCoverage").Text=pet.IsMesh?"可在「动作映射」绑定追赶、提速和传送动作。":CustomPicture(pet)?"单张贴纸可直接追赶和传送。若要独立步态，可导入帧图包。":
-                scene==2?"鱼群保留各自的游动节奏。":is3D?"可在「关节动画」编辑 15 组通用动作和 3 组猫咪动作。":"在「作品与道具」可预览追赶和休息动作。";
+                scene==2?"鱼群保留各自的游动节奏。":is3D?"可在「关节动画」编辑 15 组通用动作和 "+ActionIndex.FelineSlots.Length+" 组猫咪动作。":"在「作品与道具」可预览追赶和休息动作。";
             updatingRules=false;
         }
 

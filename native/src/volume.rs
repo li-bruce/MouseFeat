@@ -357,8 +357,26 @@ impl Volume {
                 - 0.23 * p.wash)
                 .sin_cos();
         let (side, down) = (side * cs + down * sn, down * cs - side * sn);
+        // Project screen motion onto the local skull axes. Turning away from
+        // the viewer reverses the local horizontal axis, without a yaw seam.
+        // Rotate only the skull, never the muzzle target used by the paws.
+        let tangent = |(x, y): (f32, f32), side: V, down: V| {
+            let u = self.camera(side);
+            let v = self.camera(down);
+            (x * u.0 + y * u.1, x * v.0 + y * v.1)
+        };
+        let (side, down, front) = if p.attention.head == (0., 0.) {
+            (side, down, front)
+        } else {
+            let (yaw, nod) = tangent(p.attention.head, side, down);
+            // A tangent of 0.12 limits the extra turn to just under 7°.
+            let front = (front + (side * yaw + down * nod) * 0.12).unit();
+            let side = down.cross(front).unit();
+            (side, front.cross(side), front)
+        };
         let at_local = |x: f32, y: f32, z: f32| at + side * x + down * y + front * z;
         let axes = [side, down, front];
+        let (eye_x, eye_y) = tangent(p.attention.eyes, side, down);
         let eyes = Face {
             open: (1.
                 - (p.blink as f32).max(nap)
@@ -367,7 +385,13 @@ impl Volume {
                 - 0.6 * p.stretch
                 - 0.26 * action.back)
                 .clamp(0., 1.),
-            look: 0.067 * gaze.0 + 0.084 * action.turn + 0.006 * action.ball_x * action.ball,
+            look: (
+                0.067 * gaze.0
+                    + 0.084 * action.turn
+                    + 0.006 * action.ball_x * action.ball
+                    + 0.12 * eye_x,
+                0.12 * eye_y,
+            ),
             iris: self.coat.iris,
             slit: self.skin.slit,
         };
@@ -498,6 +522,10 @@ impl Volume {
         joints: Joints,
         points: &mut [[f32; 3]],
     ) {
+        self.bank = (p.roll as f32
+            + 0.18 * p.dizzy as f32 * (17. * p.time as f32).sin()
+            + 0.19 * p.lean as f32)
+            .sin_cos();
         let arch = joints.spine.to_radians();
         let (t, a) = (p.time as f32, p.step as f32);
         let rest = posture::ease(p.nap as f32);
@@ -785,10 +813,6 @@ impl Volume {
             (y - top as f32) * ss as f32,
             0.,
         );
-        self.bank = (p.roll as f32
-            + 0.18 * p.dizzy as f32 * (17. * p.time as f32).sin()
-            + 0.19 * p.lean as f32)
-            .sin_cos();
         let scale = self.rig.as_deref().map_or((1., 1., 1.), Rig::proportions);
         let joints = self
             .rig
@@ -972,6 +996,81 @@ impl Volume {
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn a_glance_turns_the_head_and_curls_only_the_tip_at_every_heading() {
+        let sample = |p: &Pose| {
+            let mut joints = [[0.; 3]; 42];
+            Volume::skeleton(p, &[1., 1., 1., 0., 0., 0., 0., 0.], &mut joints);
+            joints.map(|[x, y, z]| V(x, y, z))
+        };
+        for i in 0..64 {
+            let angle = (i % 32) as f64 * std::f64::consts::TAU / 32.;
+            let mut p = Pose {
+                face: angle,
+                spine: angle,
+                tail: angle,
+                time: 0.48,
+                // The washing paw also has a target on the cheek.
+                wash: if i < 32 { 0. } else { 0.72 },
+                ..Pose::default()
+            };
+            let still = sample(&p);
+            for (x, y) in [(-1., 0.), (1., 0.), (0., -1.), (0., 1.)] {
+                p.attention.head = (x, y);
+                p.attention.tip = x + y;
+                let moved = sample(&p);
+                // Midpoint between the eyes, projected onto the request.
+                let delta = (moved[9] + moved[10] - still[9] - still[10]) * 0.5;
+                let request = V(x, TILT.0 * y, TILT.1 * y);
+                assert!(delta.dot(request) > 0.01 && delta.dot(delta) < 2.3);
+                for k in (0..6).chain(11..34) {
+                    let d = moved[k] - still[k];
+                    assert_eq!(d.dot(d), 0., "anchor, limb or tail root {k} moved");
+                }
+                for k in 24..42 {
+                    let link = moved[k] - moved[k - 1];
+                    assert!((link.dot(link).sqrt() - 36.6 / 18.).abs() < 1e-5);
+                }
+                let tip = moved[41] - still[41];
+                assert!((1.0..6.25).contains(&tip.dot(tip)));
+            }
+        }
+    }
+
+    #[test]
+    fn both_pupils_follow_screen_motion_independently_of_the_skull() {
+        let mut v = Volume::default();
+        let mut draw = |eyes| {
+            let mut image = Pixmap::new(224, 224).unwrap();
+            let mut p = Pose {
+                face: std::f64::consts::FRAC_PI_2,
+                scale: 3.,
+                ..Default::default()
+            };
+            p.attention.eyes = eyes;
+            v.draw(&mut image.as_mut(), &p, 112., 112., false);
+            image
+        };
+        for (x, y) in [(1., 0.), (0., 1.)] {
+            let before = draw((-x, -y));
+            let after = draw((x, y));
+            let mut shift = [0.; 2];
+            for (i, (a, b)) in before.pixels().iter().zip(after.pixels()).enumerate() {
+                if a == b {
+                    continue;
+                }
+                // The newly covered edge of each iris darkens. Test the
+                // signed displacement on each half of the face separately.
+                let side = usize::from(i % 224 >= 112);
+                let dx = (i % 224) as f32 - [90., 134.][side];
+                let dy = (i / 224) as f32 - 112.;
+                assert!(dx.abs() < 19. && dy.abs() < 19. && a.alpha() == b.alpha());
+                shift[side] += (dx * x + dy * y) * (a.green() as f32 - b.green() as f32);
+            }
+            assert!(shift.iter().all(|n| *n > 1000.), "{shift:?}");
+        }
+    }
 
     #[test]
     fn scanline_resolve_matches_scalar_at_both_sample_rates_and_cropped_edges() {

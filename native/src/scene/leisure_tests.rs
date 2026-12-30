@@ -53,6 +53,7 @@ fn automatic_actions_wake_after_sleep_then_suspend_and_cancel_on_input() {
             arch_weight: 0,
             ball_weight: 0,
             lick_weight: 0,
+            focus_weight: 0,
             free_delay: 20,
             free_interval: 45,
             sleep: 3,
@@ -96,6 +97,7 @@ fn freestyle_ignores_mouse_then_returns_to_following_from_the_visible_anchor() {
             arch_weight: 0,
             ball_weight: 0,
             lick_weight: 0,
+            focus_weight: 0,
             look_weight: 1,
             stretch_weight: 0,
             groom_weight: 0,
@@ -161,6 +163,7 @@ fn manual_pin_runs_free_actions_even_with_automatic_mode_disabled() {
     s.opt.arch_weight = 0;
     s.opt.ball_weight = 0;
     s.opt.lick_weight = 0;
+    s.opt.focus_weight = 0;
     let p = s.resident_pose(pointer(), 1. / 60., 102., false);
     assert!(leisure::slot(p.state).is_none() && s.next_free_action().is_none());
 }

@@ -275,10 +275,8 @@ namespace MouseFeat
                     designBody.Children.Add(Cmd("编辑关节与关键帧  ›",()=>OpenJointAction(item.Id),"ToJoints",true));
                 else designBody.Children.Add(Caption(item.Required?"基础动作   ·   "+item.Id:"程序动作   ·   "+item.Id,12));
                 if(item.Slot>=11){
-                    var namesOfWeights=new[]{"Look","Stretch","Groom","Play","Arch","Ball","Lick"};
-                    var field=typeof(Options).GetField(namesOfWeights[item.Slot-11]+"Weight");
                     FieldRow("随机权重",Choice("ActionWeight",Enumerable.Range(0,11).Select(n=>n==0?"关闭":n.ToString()).ToArray(),
-                        (int)field.GetValue(options),n=>field.SetValue(options,n)));
+                        ActivityPolicy.Weights(options)[item.Slot-11],n=>ActivityPolicy.SetWeight(options,item.Id,n)));
                 }
                 if(PetBindings.Codes.Contains(item.Id)){
                     Subhead("触发事件");
@@ -334,7 +332,7 @@ namespace MouseFeat
         {
             Design(ToolPage.Bindings,"BindingsTab","事件绑定");
             HeaderCommand(Cmd("恢复继承",()=>{options.Bindings="";OpenEventList();},"InheritAll"));
-            var codes=PetBindings.Codes.Take(Feline?19:16).ToArray();
+            var codes=PetBindings.Available(Feline).ToArray();
             var titles=codes.Select((code,i)=>{
                 var action=CurrentIndex().Actions.FirstOrDefault(x=>x.Id==code);
                 return action==null?PetBindings.Titles[i]:ActionName(action);

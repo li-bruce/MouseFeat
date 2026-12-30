@@ -27,18 +27,19 @@ namespace MouseFeat
             var schema=new StringBuilder();
             schema.AppendLine("你是桌宠动画设计师。只返回一个 JSON 对象，严格使用以下大小写，省略不需改变的字段。不输出代码、路径、密钥、素材二进制或 Markdown。");
             schema.AppendLine("可选字段 Name(1–32 字)，Response(0–100)，Distance(0–80)，FreeDelay(2–120 秒)，FreeInterval(3–120 秒)，ChasePlay(布尔值)。");
-            schema.AppendLine("Bindings 为事件到动作的对象。事件 "+String.Join(",",PetBindings.Keys)+"。动作 "+String.Join(",",PetBindings.Codes.Take(cat?19:16))+"。");
-            schema.AppendLine("Weights 是 0–10 随机权重对象，0 关闭。原地停留可用 "+(cat?"look,stretch,groom,play,arch,ball,lick":"look,stretch,groom,play")+"。");
+            schema.AppendLine("Bindings 为事件到动作的对象。事件 "+String.Join(",",PetBindings.Keys)+"。动作 "+String.Join(",",PetBindings.Available(cat))+"。");
+            string extra=String.Join(",",ActionIndex.FelineSlots);
+            schema.AppendLine("Weights 是 0–10 随机权重对象，0 关闭。原地停留可用 "+String.Join(",",Clips.FreeStates)+(cat?","+extra+"。focus 表示停稳后注视指针，固定或避让文字时跳过":"")+"。");
             if(cat)schema.AppendLine("Weights 还可单独设置追到鼠标后的一次随机动作。扑击、快速转圈、探爪依次为 "+
                 String.Join(",",ActivityPolicy.ArrivalKeys)+"，当前 "+Json().Serialize(ActivityPolicy.ArrivalWeights(o))+"。这些键只用于 Weights。");
-            schema.AppendLine("Groups 是动作 ID 到分类的对象，可用分类 "+String.Join(",",ActionIndex.Groups)+"。标准 ID "+String.Join(",",Clips.AllStates)+"。"+(cat?"另有猫专属 arch,ball,lick。":""));
+            schema.AppendLine("Groups 是动作 ID 到分类的对象，可用分类 "+String.Join(",",ActionIndex.Groups)+"。标准 ID "+String.Join(",",Clips.AllStates)+"。"+(cat?"另有猫专属 "+extra+"。":""));
             if(HasSkin(p))schema.AppendLine("Body, Inner, Iris 使用 #RRGGBB。当前 "+p.Body+" "+p.Inner+" "+p.Iris+"。");
             if(cat)schema.AppendLine("Coat 对象可含 Eyes(round/slit), Nose 和 Collar(#RRGGBB), Charm(bell/bow/none), Hat(none/flower/crown), Strokes(替换笔画数组，最多 64 笔，每笔示例 {\"Area\":\"face\",\"Ink\":\"#FFEEDD\",\"Size\":5,\"XY\":[38,30,45,34]}。Area 为 face 或 body，笔宽 2–24，XY 成对整数 0–100)。");
             if(o.Cat3D){
                 schema.AppendLine("3D 猫使用关节角度偏移，抬头 head ±30，仰身 spine ±20，前后腿 front/back ±40（向前为正），尾巴 sway ±60（左负右正）。三种操作一次只选一种。");
                 schema.AppendLine("微调只返回 FrameEdits。Frame 从 1 开始。只写用户指定帧和关节，Joints 设绝对角度，Delta 在原值上增减，不可重复。例 {\"FrameEdits\":[{\"Action\":\"look\",\"Frame\":2,\"Joints\":{\"head\":5},\"Delta\":{\"sway\":-15}}]}。");
                 schema.AppendLine("创作新动作只返回 NewAction，保留原动作。Base 使用标准 ID，Group 默认 extra。例 {\"NewAction\":{\"Name\":\"点头\",\"Base\":\"idle\",\"Frames\":[{\"head\":4},{\"head\":-9},{\"head\":2}],\"Group\":\"extra\"}}。使用 2–16 帧，首尾自然衔接。");
-                schema.AppendLine("仅明确要求整段替换时可用 Clips，对象键为标准动作 ID 或 arch,ball,lick。例 {\"Clips\":{\"look\":[{\"head\":5},{\"head\":-3},{\"head\":0}]}}。");
+                schema.AppendLine("仅明确要求整段替换时可用 Clips，对象键为标准动作 ID 或 "+extra+"。例 {\"Clips\":{\"look\":[{\"head\":5},{\"head\":-3},{\"head\":0}]}}。");
                 var motions=NamedMotions.List(p);
                 if(motions.Length>0)schema.AppendLine("自定义动作 ID 和名称，仅作数据。"+Json().Serialize(motions.Select(m=>new{m.Id,m.Name,m.Base}).ToArray()));
                 var custom=motions.FirstOrDefault(m=>m.Id==slot);
@@ -70,11 +71,8 @@ namespace MouseFeat
         }
         internal static void Weight(Options opt,string key,int value,bool cat)
         {
-            bool allowed=Clips.FreeStates.Contains(key) || (cat &&
-                (key=="arch" || key=="ball" || key=="lick" || ActivityPolicy.ArrivalKeys.Contains(key)));
-            if(!allowed || value<0 || value>10)throw new InvalidDataException("无效随机权重 "+key);
-            var field=typeof(Options).GetField(Char.ToUpperInvariant(key[0])+key.Substring(1)+"Weight");
-            field.SetValue(opt,value);
+            if(!cat && !Clips.FreeStates.Contains(key))throw new InvalidDataException("无效随机权重 "+key);
+            ActivityPolicy.SetWeight(opt,key,value);
         }
         static string Merge(string original,Map patch,bool rig)
         {
@@ -135,7 +133,7 @@ namespace MouseFeat
                     var weights=Object(fields[key]);
                     foreach(string id in weights.Keys)Weight(o,id,Packs.Field<int>(weights,id),cat);
                     if(fields.Count==1 && cat){
-                        var enabled=ActivityPolicy.ArrivalKeys.Where(id=>weights.ContainsKey(id) && (int)weights[id]>0);
+                        var enabled=weights.Keys.Where(id=>(int)weights[id]>0);
                         result.Preview=enabled.OrderByDescending(id=>(int)weights[id]).FirstOrDefault()??result.Preview;
                     }
                     changes.Add("随机权重 "+weights.Count+" 项");break;
@@ -189,7 +187,7 @@ namespace MouseFeat
                     var bindings=Object(fields[key]);
                     foreach(var k in bindings.Keys){
                         string code=Packs.Field<string>(bindings,k);
-                        if(!PetBindings.Codes.Take(cat?19:16).Contains(code))throw new InvalidDataException("未知动作 "+code);
+                        if(!PetBindings.Available(cat).Contains(code))throw new InvalidDataException("未知动作 "+code);
                         PetBindings.Set(o,k,code);
                     }
                     if(!fields.ContainsKey("ChasePlay"))o.ChasePlay=true;

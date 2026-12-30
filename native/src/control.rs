@@ -29,6 +29,7 @@ pub enum Action {
     Arch,
     Ball,
     Lick,
+    Focus,
 }
 impl Action {
     pub fn cue(self) -> Option<&'static str> {
@@ -48,6 +49,7 @@ impl Action {
             Self::Arch => "arch",
             Self::Ball => "ball",
             Self::Lick => "lick",
+            Self::Focus => "focus",
             _ => return None,
         })
     }

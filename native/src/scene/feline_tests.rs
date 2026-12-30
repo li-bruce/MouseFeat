@@ -227,17 +227,25 @@ fn cat_only_weights_are_independent_and_old_empty_pools_stay_empty() {
         Options::read(br#"{"LookWeight":0,"StretchWeight":0,"GroomWeight":0,"PlayWeight":0}"#)
             .unwrap();
     assert_eq!(
-        (opt.arch_weight, opt.ball_weight, opt.lick_weight),
-        (0, 0, 0)
+        (
+            opt.arch_weight,
+            opt.ball_weight,
+            opt.lick_weight,
+            opt.focus_weight
+        ),
+        (0, 0, 0, 0)
     );
     opt.ball_weight = 8;
     let mut sched = Schedule::default();
     let rules = Rules::from_options(&opt, true, false);
-    assert!(sched.sample(0., rules, leisure::duration).is_none());
+    assert!(sched.sample(0., rules, true, leisure::duration).is_none());
     assert!(sched.deadline().is_none());
     let rules = Rules::from_options(&opt, true, true);
-    sched.sample(0., rules, leisure::duration);
-    assert_eq!(sched.sample(0.5, rules, leisure::duration), Some((5, 0.)));
+    sched.sample(0., rules, true, leisure::duration);
+    assert_eq!(
+        sched.sample(0.5, rules, true, leisure::duration),
+        Some((5, 0.))
+    );
     for i in 0..4 {
         let mut p = Pose::default();
         leisure::perform(&mut p, 5, 0.17 + 0.22 * i as f64, false);
