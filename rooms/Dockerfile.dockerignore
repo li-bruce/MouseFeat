@@ -1,0 +1,17 @@
+**
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
+!rooms/
+rooms/*
+!rooms/server.py
+!rooms/flock.py
+!rooms/client/
+rooms/client/*
+!rooms/client/index.html
+!rooms/client/room.css
+!rooms/client/room.js
+!docs/
+docs/*
+!docs/site/
+docs/site/*
+!docs/site/ink.wasm

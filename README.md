@@ -1,5 +1,7 @@
 # MouseFeat · 桌宠工坊
 
+**多人实验分支 · [猫咪小院](rooms/README.md)**　运行 `python -B rooms/server.py`，打开 [本机小院](http://127.0.0.1:8765/) 创建房间。第二个浏览器或独立 Windows 透明桌宠可凭六位房间码加入。[终端架构与群游规则](rooms/README.md#一间小院怎样同步) · [局域网和容器启动](rooms/SERVER.md)
+
 [在线试玩 3D 墨团](https://liblog.vip/MouseFeat/) · [下载 Windows x64 便携包](https://github.com/li-bruce/MouseFeat/releases/latest/download/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases) · [制作自己的动画](docs/ANIMATION.md)
 
 甩开鼠标，黑猫墨团会小跑着追上来。停下来读一段文字，它会找个空角落歇脚，伸个懒腰，或是低头舔毛。桌宠保留系统指针，窗口不接收点击、不抢焦点。
