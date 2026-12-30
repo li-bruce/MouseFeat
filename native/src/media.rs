@@ -5,11 +5,13 @@ use crate::model::STATES as ACTIONS;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+use std::sync::Arc;
 use tiny_skia::{FilterQuality, IntRect, Pixmap, PixmapMut, PixmapPaint, Transform};
 use zip::ZipArchive;
 
 const MIB: usize = 1024 * 1024;
 const MAX_SIDE: usize = 192;
+const MAX_SHEETS: usize = 48;
 const IDLE: usize = 0;
 const WALK: usize = 1;
 const RUN: usize = 2;
@@ -39,6 +41,26 @@ struct Manifest {
     fps: u32,
     #[serde(default)]
     actions: BTreeMap<String, Timing>,
+    // Bind a semantic slot to a physical strip. Values are never aliases
+    // to other slots, so swapping click and drag cannot introduce cycles.
+    #[serde(default)]
+    slots: BTreeMap<String, String>,
+}
+fn sheet_key(s: &str) -> bool {
+    if s.len() > 48
+        || !s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || !s
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return false;
+    }
+    // Keep keys portable to the Studio's Windows folder importer.
+    let lower = s.to_ascii_lowercase();
+    !(matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
+        || lower.len() == 4
+            && matches!(&lower[..3], "com" | "lpt")
+            && lower.as_bytes()[3].is_ascii_digit())
 }
 fn cell_size() -> usize {
     128
@@ -78,7 +100,7 @@ struct Track {
     fps: u32,
 }
 pub struct Media {
-    tracks: [Option<Track>; ACTIONS.len()],
+    tracks: [Option<Arc<Track>>; ACTIONS.len()],
     pixel_scale: f32,
     sticker: bool,
     facing: i8,
@@ -228,8 +250,8 @@ fn directory_entries(bytes: &[u8]) -> Result<usize, String> {
         .ok_or("ZIP 目录不完整")?;
     let count = u16::from_le_bytes([end[10], end[11]]) as usize;
     // One strip per state, pet.json, and an optional directory entry.
-    if count > ACTIONS.len() + 2 || end[8..10] != end[10..12] {
-        return Err("动画包需要单卷 ZIP，最多 17 个条目".into());
+    if count > MAX_SHEETS + 2 || end[8..10] != end[10..12] {
+        return Err("动画包需要单卷 ZIP，最多 48 张动作帧条".into());
     }
     Ok(count)
 }
@@ -358,7 +380,7 @@ impl Media {
         let mut budget = MIB;
         let (frames, side) = decode(&bytes, None, anchor(), &mut budget)?;
         let mut media = Self::new(true);
-        media.tracks[IDLE] = Some(Track { frames, fps: 0 });
+        media.tracks[IDLE] = Some(Arc::new(Track { frames, fps: 0 }));
         media.pixel_scale = 46.0 / side as f32;
         Ok(media)
     }
@@ -382,14 +404,25 @@ impl Media {
         {
             return Err("压缩包路径无效".into());
         }
+        let mut sheets = Vec::new();
         for path in zip.file_names() {
             if path == manifest || path == root {
                 continue;
             }
-            let key = path.strip_prefix(root).and_then(|s| s.strip_suffix(".png"));
-            if !key.is_some_and(|k| ACTIONS.contains(&k)) {
-                return Err("动画包内只能存放同目录的动作帧条和 pet.json".into());
+            let key = path
+                .strip_prefix(root)
+                .and_then(|s| s.strip_suffix(".png"))
+                .filter(|key| sheet_key(key))
+                .ok_or("动画包内只能存放同目录的动作帧条和 pet.json")?;
+            if sheets.len() >= MAX_SHEETS
+                || sheets.iter().any(|s: &String| s.eq_ignore_ascii_case(key))
+            {
+                return Err("动作帧条不得重名，最多 48 张".into());
             }
+            sheets.push(key.to_owned());
+        }
+        if !sheets.iter().any(|k| k == "idle") {
+            return Err("动画包缺少 idle.png".into());
         }
         let json = read_file(&mut zip, &manifest, 16384)?;
         let m: Manifest =
@@ -406,9 +439,15 @@ impl Media {
             return Err("动画版本、名称、格子尺寸、锚点或帧率超出可用范围".into());
         }
         for (key, timing) in &m.actions {
-            if !ACTIONS.contains(&key.as_str()) || !(1..=60).contains(&timing.fps.unwrap_or(m.fps))
+            if !(ACTIONS.contains(&key.as_str()) || sheets.contains(key))
+                || !(1..=60).contains(&timing.fps.unwrap_or(m.fps))
             {
                 return Err(format!("动作或帧率不支持：{key}"));
+            }
+        }
+        for (slot, source) in &m.slots {
+            if !ACTIONS.contains(&slot.as_str()) || !sheets.contains(source) {
+                return Err(format!("动作绑定无效：{slot} → {source}"));
             }
         }
         let mut media = Self::new(false);
@@ -419,19 +458,23 @@ impl Media {
             _ => return Err("未知的 facing 方向".into()),
         };
         let mut budget = 16 * MIB;
-        for (i, key) in ACTIONS.iter().enumerate() {
-            let path = format!("{root}{key}.png");
-            if zip.index_for_name(&path).is_none() {
-                if i == IDLE {
-                    return Err("动画包缺少 idle.png".into());
-                }
-                continue;
+        for key in sheets {
+            if !ACTIONS.contains(&key.as_str()) && !m.actions.contains_key(&key) {
+                return Err(format!("请在 actions 中声明自定义片段 {key}"));
             }
+            let path = format!("{root}{key}.png");
             let png = read_file(&mut zip, &path, 6 * MIB)?;
             let (frames, side) = decode(&png, Some(m.cell), m.anchor, &mut budget)
                 .map_err(|e| format!("{key}.png：{e}"))?;
-            let fps = m.actions.get(*key).and_then(|a| a.fps).unwrap_or(m.fps);
-            media.tracks[i] = Some(Track { frames, fps });
+            let fps = m.actions.get(&key).and_then(|a| a.fps).unwrap_or(m.fps);
+            // Validate even unused strips, but only keep ones in use.
+            // Multiple slots share both the decoded pixels and timing.
+            let track = Arc::new(Track { frames, fps });
+            for (i, slot) in ACTIONS.iter().enumerate() {
+                if m.slots.get(*slot).map_or(*slot, String::as_str) == key {
+                    media.tracks[i] = Some(Arc::clone(&track));
+                }
+            }
             media.pixel_scale = m.size as f32 / side as f32;
         }
         Ok(media)
@@ -660,6 +703,60 @@ mod tests {
             pixels[pos..pos + 4].copy_from_slice(&[i as u8, 160, 32, 255]);
         }
         rgba(width as u32, 32, &pixels)
+    }
+
+    #[test]
+    fn shared_custom_strip_has_its_own_clock_and_only_uses_mapped_slots() {
+        let json = br#"{"version":1,"cell":32,"name":"extras","fps":8,
+            "actions":{"blink_02":{"fps":20},"unused":{}},
+            "slots":{"click":"blink_02","groom":"blink_02"}}"#;
+        let two = dot_strip(2);
+        let four = dot_strip(4);
+        let mut m = Media::clips(&archive(&[
+            ("pet.json", json),
+            ("idle.png", &two),
+            ("blink_02.png", &four),
+            ("unused.png", &two),
+        ]))
+        .unwrap();
+        assert_eq!(m.duration("click"), Some(0.2));
+        assert_eq!(m.duration("groom"), Some(0.2));
+        assert_eq!(m.duration("idle"), Some(0.25));
+        assert_eq!(m.tracks.iter().flatten().count(), 3);
+        let groom = ACTIONS.iter().position(|k| *k == "groom").unwrap();
+        assert!(Arc::ptr_eq(
+            m.tracks[CLICK].as_ref().unwrap(),
+            m.tracks[groom].as_ref().unwrap()
+        ));
+        let p = Pose {
+            state: "groom",
+            free_phase: 0.52,
+            ..Default::default()
+        };
+        assert_eq!(m.advance(&p), 2);
+        assert_eq!(m.current, groom);
+    }
+
+    #[test]
+    fn custom_strip_rejects_unbound_manifest_errors() {
+        let sheet = dot_strip(2);
+        for extra in [
+            r#""slots":{"walk":"blink"}"#,
+            r#""actions":{"blink":{}},"slots":{"unknown":"blink"}"#,
+            r#""actions":{"blink":{}},"slots":{"groom":"missing"}"#,
+            r#""actions":{"blink":{},"missing":{}}"#,
+        ] {
+            let manifest = format!(r#"{{"version":1,"cell":32,"name":"bad",{extra}}}"#);
+            assert!(
+                Media::clips(&archive(&[
+                    ("pet.json", manifest.as_bytes()),
+                    ("idle.png", &sheet),
+                    ("blink.png", &sheet)
+                ]))
+                .is_err(),
+                "{extra}"
+            );
+        }
     }
 
     #[test]

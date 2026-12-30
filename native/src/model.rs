@@ -85,6 +85,7 @@ pub struct Bounds {
 #[serde(default, rename_all = "PascalCase")]
 pub struct Options {
     pub selected: String,
+    pub bindings: String,
     #[serde(rename = "Cat3D")]
     pub cat_3d: bool,
     pub cat_rig: String,
@@ -101,7 +102,12 @@ pub struct Options {
     pub arch_weight: i32,
     pub ball_weight: i32,
     pub lick_weight: i32,
+    pub arrival_pounce_weight: i32,
+    pub arrival_spin_weight: i32,
+    pub arrival_probe_weight: i32,
     pub scene: String,
+    // Empty in earlier builds: infer interaction from Scene and ChasePlay.
+    pub startup_mode: String,
     // Studio owns the display name. Runtime behavior depends only on scene.
     #[allow(dead_code)]
     pub scene_name: String,
@@ -147,6 +153,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             selected: "墨团".into(),
+            bindings: String::new(),
             cat_3d: false,
             cat_rig: String::new(),
             chase_play: false,
@@ -162,7 +169,11 @@ impl Default for Options {
             arch_weight: 1,
             ball_weight: 2,
             lick_weight: 3,
+            arrival_pounce_weight: 4,
+            arrival_spin_weight: 2,
+            arrival_probe_weight: 4,
             scene: String::new(),
+            startup_mode: String::new(),
             scene_name: String::new(),
             scene_pointer: String::new(),
             scene_response: -1,
@@ -202,6 +213,20 @@ pub struct Pet {
     pub mesh: Option<String>,
     #[serde(default)]
     pub mapping: Option<String>,
+    #[serde(default)]
+    pub coat: Option<String>,
+    // The workshop owns the catalogue. The desktop only executes validated
+    // bindings, but accepts both absent and null catalogues from older files.
+    #[allow(dead_code)]
+    #[serde(default, deserialize_with = "action_book")]
+    pub action_book: Option<String>,
+}
+fn action_book<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    let value = Option::<String>::deserialize(input)?;
+    if value.as_ref().is_some_and(|s| s.len() > 64 * 1024) {
+        return Err(serde::de::Error::custom("动作目录超过 64 KiB"));
+    }
+    Ok(value)
 }
 /// Bindings are a compact, versioned string in the flat portable pet file.
 /// Keep the GLB payload separate so reassigning an action never re-parses its geometry.

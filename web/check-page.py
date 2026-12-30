@@ -70,6 +70,9 @@ def exercise(browser, w, h):
     assert field.bounding_box()["height"] == h
     assert field.evaluate("e=>getComputedStyle(e).pointerEvents") == "none"
     p.locator(".pause-show").click()
+    p.locator(".try").click()
+    assert p.locator(".controller").is_visible()
+    p.keyboard.press("Escape")
     p.locator("nav a[href='#playground']").click()
     toolbar = p.locator(".toolbar").bounding_box()
     assert 0 <= toolbar["x"] and toolbar["x"] + toolbar["width"] <= w + 1
@@ -135,7 +138,13 @@ def exercise(browser, w, h):
     p.locator(".tabs a[href='#library']").click()
     p.locator("#library img").evaluate("img=>img.decode()")
     p.locator("nav a[href='#studios']").click()
-    for link in p.locator("#studios .shot").all():
+    for tab in ["joints", "coat", "activities", "assist"]:
+        p.locator(f"#studios a[href='#{tab}']").click()
+        link = p.locator(f"#{tab} .shot")
+        assert link.is_visible() and p.locator("#studios .shot:visible").count() == 1
+        link.locator("img").evaluate("img=>img.decode()")
+        if tab == "joints":
+            capture(p, f"workshop-{w}")
         link.click()
         p.locator("dialog[open] img").evaluate("img=>img.decode()")
         p.keyboard.press("Escape")
@@ -239,8 +248,13 @@ def page_gestures(browser):
     wait("track.last.nap === 1")
     p.wait_for_timeout(170)
     start = p.evaluate("track.page")
-    p.wait_for_timeout(280)
+    # A shaky hand should not wake the cat, restart its drawing loop
+    # or send another action. Deliberate motion outside the area should.
+    for dx, dy in [(5, 3), (-6, 2), (2, -4), (-4, -5), (0, 0)]:
+        mouse.move(1404 + dx, 430 + dy)
+        p.wait_for_timeout(65)
     assert p.evaluate("track.page") == start
+    assert p.evaluate("track.last.nap === 1 && !track.codes.includes(8)")
     mouse.move(1404, 470)
     seen(8)
     mouse.down()
@@ -284,6 +298,12 @@ def page_gestures(browser):
     p.wait_for_selector("#playground.reading")
     wait("track.last.speed<1 && !track.last.busy")
     p.wait_for_function("Number(document.querySelector('.field .cat').style.opacity) > .9")
+    # The nearest clear corner can be on either side. Drive across the
+    # paragraph from the actual landing, including after a slow resume.
+    landed = p.locator(".field .cat").bounding_box()
+    center = landed["x"] + landed["width"] / 2
+    assert center < b["x"] or center > b["x"] + b["width"]
+    across = b["x"] - 180 if center > b["x"] else 1428
     capture(p, "reading")
     # Browsing the edge of a line must not alternate between two targets.
     # Include long enough pauses to catch dwell-based re-parking, and a
@@ -303,7 +323,7 @@ def page_gestures(browser):
         reading && !lift && Math.hypot(x-samples[0][0],y-samples[0][1]) < .01);
     }""")
     count = p.evaluate("track.hero")
-    mouse.move(1428, b["y"]+b["height"]-6)
+    mouse.move(across, b["y"]+b["height"]-6)
     p.wait_for_selector("#playground.vaulting")
     p.wait_for_timeout(460)
     capture(p, "jump")

@@ -1,6 +1,6 @@
 //! Cat gestures are overlays on a standing pose. They have their own clock:
 //! turning never changes the follower's velocity, anchor or chase state.
-use super::{Action, Pose};
+use super::{arrival::Trick, Action, Input, Pose};
 use std::{f64::consts::TAU, sync::OnceLock};
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Transform};
 
@@ -14,12 +14,16 @@ fn ease(v: f64) -> f64 {
 #[derive(Clone, Copy)]
 enum Move {
     Circle(f64),
+    Spin(f64),
+    Pounce(f64, f64, i32),
     Reach(i32),
 }
 impl Move {
     fn length(self) -> f64 {
         match self {
             Self::Circle(_) => CIRCLE,
+            Self::Spin(_) => 0.86,
+            Self::Pounce(..) => 0.74,
             Self::Reach(_) => REACH,
         }
     }
@@ -32,7 +36,7 @@ impl Move {
         p.blink *= 1. - envelope;
         p.dizzy *= 1. - envelope;
         match self {
-            Self::Circle(dir) => {
+            Self::Circle(dir) | Self::Spin(dir) => {
                 // Seen from above: the nose leads into the circle, the hips
                 // follow, then the tail catches up. Always keep the feet down.
                 let travel = ease(u);
@@ -45,7 +49,8 @@ impl Move {
                 let bend = dir * envelope;
                 let (s0, c0) = p.spine.sin_cos();
                 let (s1, c1) = (p.spine + yaw).sin_cos();
-                let r = 10. * p.scale as f64;
+                let quick = matches!(self, Self::Spin(_));
+                let r = if quick { 4. } else { 10. } * p.scale as f64;
                 p.x += r * (c1 - c0 + dir * 0.62 * (s1 - s0));
                 p.y += r * (s1 - s0 - dir * 0.62 * (c1 - c0)) * 0.75;
                 p.cat.coil = envelope as f32;
@@ -56,12 +61,35 @@ impl Move {
                 // Match the closest foot phase during a handoff. Dropping
                 // all three steps on the first chase frame would snap a
                 // lifted foot to the floor, even while the body still turns.
-                let steps = 3. * travel;
+                let steps = if quick { 2. } else { 3. } * travel;
                 p.step += TAU * (steps - steps.round()) * strength;
                 p.run = p.run.max(0.73 * envelope);
                 p.speed = p.speed.max(86. * envelope);
                 if strength == 1. {
                     p.state = "roll"; // stable user rig slot
+                }
+            }
+            Self::Pounce(dx, dy, paw) => {
+                // Set the hind feet, spring, catch on the forepaws and
+                // transfer the weight back. Aim is frozen at take-off.
+                let pulse = |a: f64, b: f64, c: f64| {
+                    strength * ease((u - a) / (b - a)) * ease((c - u) / (c - b))
+                };
+                let coil = pulse(0., 0.16, 0.32);
+                let air = pulse(0.17, 0.39, 0.60);
+                let catch = pulse(0.49, 0.62, 0.80);
+                let spring = pulse(0.17, 0.54, 1.);
+                let reach = pulse(0.25, 0.53, 0.86);
+                p.x += dx * spring;
+                p.y += dy * spring + p.scale as f64 * (1.5 * (coil + catch) - 7. * air);
+                p.cat.back = (0.6 * coil) as f32;
+                p.squash = p.squash.max(0.55 * coil + 0.42 * catch);
+                p.lift = p.lift.max(0.55 * air);
+                p.hit = p.hit.max(reach);
+                p.paw = paw;
+                p.tail += paw as f64 * (0.36 * coil - 0.48 * air + 0.22 * catch);
+                if strength == 1. {
+                    p.state = "play";
                 }
             }
             Self::Reach(paw) => {
@@ -96,10 +124,20 @@ pub(super) struct Performance {
     elapsed: f64,
     returning: f64,
     serial: i32,
+    automatic: bool,
 }
 impl Performance {
     pub(super) fn active(&self) -> bool {
         self.current.is_some()
+    }
+
+    /// A pin stops at the visible point of the circle or paw reach. The
+    /// normal follower stores its unmodified ground position behind it.
+    pub(super) fn capture(&self, pose: &mut Pose) {
+        if let Some(action) = self.current {
+            let k = 1. - ease(self.returning / 0.23);
+            action.apply(pose, self.elapsed / action.length(), k);
+        }
     }
 
     fn start(&mut self, action: Move) {
@@ -107,6 +145,26 @@ impl Performance {
         self.current = Some(action);
         self.elapsed = 0.;
         self.returning = 0.;
+        self.automatic = false;
+    }
+
+    pub(super) fn arrive(&mut self, trick: Trick, p: &Pose, f: Input) {
+        let paw = if self.serial & 1 == 0 { 1 } else { -1 };
+        let action = match trick {
+            Trick::Pounce => {
+                let (dx, dy) = (f.x as f64 - p.x, f.y as f64 - p.y);
+                let reach = 0.18_f64.min(9. * p.scale as f64 / dx.hypot(dy).max(1.));
+                Move::Pounce(dx * reach, dy * reach, paw)
+            }
+            Trick::Spin => Move::Spin(paw as f64),
+            Trick::Probe => Move::Reach(paw),
+        };
+        self.start(action);
+        self.automatic = true;
+    }
+
+    pub(super) fn automatic(&self) -> bool {
+        self.current.is_some() && self.automatic
     }
 
     pub(super) fn advance(
@@ -117,8 +175,17 @@ impl Performance {
         dt: f64,
     ) {
         let dt = dt.clamp(0.0001, 0.05);
+        // Explicit interaction takes priority. Retract from the current
+        // pose before executing the user's gesture, without queueing a
+        // command across an intervening chase.
+        if self.automatic() && request.is_some() && !busy {
+            self.pending = request.map(|(action, sign)| self.gesture(action, sign));
+            self.returning = self.returning.max(f64::EPSILON);
+        }
         if busy || self.returning > 0. {
-            self.pending = None;
+            if busy {
+                self.pending = None;
+            }
             // Fade along the shortest arc once, never resume a cancelled
             // circle when braking. In particular, do not bank wheel events.
             if let Some(action) = self.current {
@@ -127,6 +194,9 @@ impl Performance {
                 if k <= 0. {
                     self.current = None;
                     self.returning = 0.;
+                    if let Some(next) = self.pending.take() {
+                        self.start(next);
+                    }
                 } else {
                     action.apply(p, self.elapsed / action.length(), k);
                 }
@@ -134,11 +204,7 @@ impl Performance {
             return;
         }
         if let Some((action, sign)) = request {
-            let next = if action == Action::Roll {
-                Move::Circle(if sign < 0. { 1. } else { -1. })
-            } else {
-                Move::Reach(if self.serial & 1 == 0 { 1 } else { -1 })
-            };
+            let next = self.gesture(action, sign);
             if self.current.is_none() {
                 self.start(next)
             } else if matches!(next, Move::Circle(_)) {
@@ -157,6 +223,14 @@ impl Performance {
             }
         }
     }
+
+    fn gesture(&self, action: Action, sign: f64) -> Move {
+        if action == Action::Roll {
+            Move::Circle(if sign < 0. { 1. } else { -1. })
+        } else {
+            Move::Reach(if self.serial & 1 == 0 { 1 } else { -1 })
+        }
+    }
 }
 
 /// Both the timeline and the desktop use the same normalized curves.
@@ -165,7 +239,9 @@ pub(super) fn audition(p: &mut Pose, id: i32, phase: Option<f64>) {
     let action = match id {
         5 => Move::Circle(-1.),
         21 => Move::Circle(1.),
-        3 => {
+        22 => Move::Pounce(8.7 * p.scale as f64, 1.6 * p.scale as f64, 1),
+        23 => Move::Spin(1.),
+        3 | 24 => {
             // Three-quarter side view shows the paw moving against the shoulder.
             p.face = 0.18;
             Move::Reach(1)

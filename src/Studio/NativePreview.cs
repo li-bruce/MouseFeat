@@ -25,6 +25,8 @@ namespace MouseFeat
             internal int FreeMode,FreeDelay,FreeInterval,LookWeight,StretchWeight,GroomWeight,PlayWeight;
             // v5 extends the field list directly, starting in v4's alignment padding.
             internal int ArchWeight,BallWeight,LickWeight;
+            // v7 appends the one-shot chase reactions after v6's 136 bytes.
+            internal int ArrivalPounceWeight,ArrivalSpinWeight,ArrivalProbeWeight;
         }
 
         [DefaultDllImportSearchPaths(Location)]
@@ -35,7 +37,7 @@ namespace MouseFeat
         static extern void mf_preview_free(IntPtr scene);
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
-        static extern int mf_preview_frame_v6(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink);
+        static extern int mf_preview_frame_v7(NativePreview scene,IntPtr data,int w,int h,int stride,ref Frame frame,out Ink ink);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct Ink
@@ -51,6 +53,44 @@ namespace MouseFeat
         Ink previous;
         WriteableBitmap previousTarget;
         internal void InvalidateSurface() {previousTarget=null;}
+
+        // Keep the frame ABI compatible with the gallery and older callers.
+        // Only the live stage forwards local mouse edges to the recognizer.
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Edge
+        {
+            internal uint Flags,Time;
+            internal int X,Y;
+        }
+        [DefaultDllImportSearchPaths(Location)]
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
+        static extern int mf_preview_bindings_v1(NativePreview scene,byte[] json,int size,byte[] global,int bytes,int prop);
+        [DefaultDllImportSearchPaths(Location)]
+        [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
+        static extern int mf_preview_input_v1(NativePreview scene,[In] Edge[] edges,int count,uint now,int x,int y,int wheel);
+        string bindings;
+        int boundProp;
+        internal void BindEvents(string json,int prop=0)
+        {
+            // null leaves live interaction. An empty map inherits play.json.
+            if(bindings==json && (json==null || boundProp==prop))return;
+            byte[] data=json==null?null:Encoding.UTF8.GetBytes(json==""?"{}":json);
+            byte[] global=null;
+            if(json!=null) {
+                string file=Path.Combine(Packs.Root,"play.json");
+                try { if(File.Exists(file))global=Packs.ReadBytes(file,8192); }
+                catch(IOException){} catch(InvalidDataException){} catch(UnauthorizedAccessException){}
+            }
+            if(mf_preview_bindings_v1(this,data,data==null?0:data.Length,global,global==null?0:global.Length,prop)!=1)
+                throw new InvalidDataException("无法加载鼠标事件绑定。");
+            bindings=json;
+            boundProp=prop;
+        }
+        internal void Input(Edge[] edges,int count,uint now,int x,int y,int wheel)
+        {
+            if(mf_preview_input_v1(this,count==0?null:edges,count,now,x,y,wheel)!=1)
+                throw new InvalidOperationException("预览鼠标输入参数错误。");
+        }
 
         [DefaultDllImportSearchPaths(Location)]
         [DllImport(Dll,CallingConvention=CallingConvention.Cdecl)]
@@ -113,7 +153,7 @@ namespace MouseFeat
             try {
                 int w=target.PixelWidth,h=target.PixelHeight;
                 Ink ink;
-                int alpha=mf_preview_frame_v6(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink);
+                int alpha=mf_preview_frame_v7(this,target.BackBuffer,w,h,target.BackBufferStride,ref frame,out ink);
                 if(alpha<0)throw new InvalidOperationException("预览画布参数不正确。");
                 // Erase the last silhouette too. A different renderer may
                 // have used this bitmap between two native playback passes.

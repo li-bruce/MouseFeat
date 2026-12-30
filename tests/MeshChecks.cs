@@ -47,6 +47,7 @@ namespace MouseFeat
 
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
                     s.OpenWorkspace(true);
+                    Hit(s,"LibraryPageNav");
                     ((Button)s.Get<WrapPanel>("Cards").Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Checks.Require(s.Get<TextBlock>("MeshCount").Text.Contains("15 / 15"),"demo coverage");
                     s.TestFrame();capture(s,"dog-workshop");
@@ -99,7 +100,7 @@ namespace MouseFeat
                 }
                 using(var restored=new Studio(pets,null,Packs.LoadOptions(),(p,o)=>{},()=>{})){
                     Checks.Require(restored.Is3D,"a GLB project opens the 3D library");
-                    Hit(restored,"Mine");
+                    Hit(restored,"LibraryPageNav");Hit(restored,"Mine");
                     var card=restored.Get<WrapPanel>("Cards").Children.Cast<Button>().Single(
                         b=>System.Windows.Automation.AutomationProperties.GetName(b)=="试作麦芽");
                     card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

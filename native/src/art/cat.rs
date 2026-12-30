@@ -139,13 +139,17 @@ impl View {
         (visible * 255.) as u8
     }
 
-    pub fn collar(&self, dst: &mut PixmapMut<'_>, t: Transform) {
+    pub fn collar(&self, dst: &mut PixmapMut<'_>, t: Transform, style: &skin::Skin) {
         let offset = self.aim.y * 1.2;
         let t = t.pre_translate(-self.aim.x, offset);
-        oval(dst, t, [42, 125, 117, 255], 0., 9., 11.6, 6.7);
-        oval(dst, t, [98, 214, 173, 255], 0., 8.6, 11.3, 6.4);
+        let base = style.collar.unwrap_or([42, 125, 117, 255]);
+        let bright = style
+            .collar
+            .map_or([98, 214, 173, 255], |c| mix(c, MILK, 0.24));
+        oval(dst, t, base, 0., 9., 11.6, 6.7);
+        oval(dst, t, bright, 0., 8.6, 11.3, 6.4);
         let bell = smooth((self.yaw_cos + 0.18) / 0.85);
-        if bell < 0.01 {
+        if bell < 0.01 || style.charm == skin::Charm::None {
             return;
         }
         let t = t
@@ -154,6 +158,15 @@ impl View {
                 14.6 - 1.9 * self.yaw_sin.powi(2),
             )
             .pre_scale(bell, bell);
+        if style.charm == skin::Charm::Bow {
+            for sign in SIDES {
+                let wing = t.pre_translate(4.1 * sign, 0.4).pre_rotate(14. * sign);
+                oval(dst, wing, base, 0., 0., 3.4, 3.8);
+                oval(dst, wing, bright, 0., -1.2, 2.3, 1.35);
+            }
+            oval(dst, t, GOLD, 0., 0., 2.55, 2.55);
+            return;
+        }
         oval(dst, t, [191, 107, 38, 255], 0., 0.2, 2.9, 2.9);
         oval(dst, t, GOLD, -0.12, -0.12, 2.7, 2.6);
         oval(dst, t, INK, 0.14, 0.68, 0.64, 0.74);
@@ -174,6 +187,45 @@ impl View {
 
     pub fn face(&self, dst: &mut PixmapMut<'_>, t: Transform, p: &Pose, art: &Art) {
         let c = &art.colors;
+        let style = &art.skin;
+        if let Some(face) = &style.face {
+            let width = (self.yaw_cos + 0.13).clamp(0., 1.);
+            if width > 0.05 {
+                let local = t
+                    .pre_translate(9. * self.yaw_sin, self.pitch * 0.38)
+                    .pre_scale(12.4 * width, 11.1 * width.sqrt());
+                face.flat(dst, local);
+            }
+        }
+        match style.hat {
+            skin::Hat::None => {}
+            skin::Hat::Flower => {
+                let flower = t.pre_translate(-10. * self.yaw_cos + 4.4 * self.yaw_sin, -11.);
+                for k in 0..5 {
+                    let petal = flower.pre_rotate(k as f32 * 72.);
+                    oval(
+                        dst,
+                        petal,
+                        style.nose.unwrap_or(c.pad),
+                        0.,
+                        -2.8,
+                        1.85,
+                        2.36,
+                    );
+                    oval(dst, petal, [255, 224, 228, 166], 0.5, -3.5, 0.57, 0.77);
+                }
+                oval(dst, flower, GOLD, 0., 0., 2., 2.);
+            }
+            skin::Hat::Crown => {
+                let hat = t.pre_translate(1.4 * self.yaw_sin, -13.1).pre_rotate(-6.);
+                line(dst, hat, GOLD, 3., [-5., 0., 5., 0.]);
+                for n in [-1., 0., 1.] {
+                    let y = if n == 0. { -6.9 } else { -5.1 };
+                    line(dst, hat, GOLD, 2.6, [n * 4., 0., n * 5.6, y]);
+                    oval(dst, hat, [255, 220, 115, 255], n * 5.6, y, 1.65, 1.65);
+                }
+            }
+        }
         fill(dst, t, &art.glint, &solid(SHINE));
         for s in SIDES {
             let (eye, sx, sy) = self.eye(s);
@@ -199,7 +251,11 @@ impl View {
                     INK,
                     x,
                     y,
-                    2.82 + 0.65 * p.cat.back + 0.74 * p.cat.ball,
+                    if style.slit {
+                        1.08
+                    } else {
+                        2.82 + 0.65 * p.cat.back + 0.74 * p.cat.ball
+                    },
                     4.58 * open,
                 );
                 oval(dst, t, MILK, x - 1.01, y - 1.98 * open, 1.29, 1.36 * open);
@@ -241,7 +297,15 @@ impl View {
             oval(dst, tip, [249, 133, 155, 255], 0., 2.75, 1.95, 3.75);
             line(dst, tip, [182, 80, 107, 255], 0.62, [0., 0., 0., 3.4]);
         }
-        oval(dst, muzzle, c.pad, 0., 5.37, 1.58, 1.08);
+        oval(
+            dst,
+            muzzle,
+            style.nose.unwrap_or(c.pad),
+            0.,
+            5.37,
+            1.58,
+            1.08,
+        );
     }
 }
 
@@ -789,6 +853,23 @@ impl Gait {
         fill(dst, t, &contour, &c.coat);
         paths.outer = contour.clear();
         self.back.highlight(dst, t, &mut paths.outer);
+        if let Some(layer) = &art.skin.body {
+            let back = &self.back;
+            let axis = back.shoulder - back.hip;
+            let f = unit(axis);
+            let across = along(normal(f), back.radius * 0.65);
+            let along_spine = along(axis, 0.43) + along(f, back.radius * 0.52);
+            let mid = between(back.hip, back.shoulder, 0.4) + along(back.arch, 0.55);
+            let panel = Transform::from_row(
+                along_spine.x,
+                along_spine.y,
+                across.x,
+                across.y,
+                mid.x,
+                mid.y,
+            );
+            layer.flat(dst, t.pre_concat(panel));
+        }
         if art.spots {
             let hip = self.back.hip;
             let r = self.back.radius;

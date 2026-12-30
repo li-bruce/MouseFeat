@@ -134,6 +134,72 @@ assert.equal(cat.lift(), 0);
 cat.vault(0, 0);
 assert.deepEqual(frame(-1), onGround);
 
+// Compare a stationary pointer with noisy samples, including samples
+// between braking and touchdown. The animation itself is allowed to move.
+// Use two independent live players so no static reference pose is needed.
+function arrival(hz, seed, expected) {
+  const pair = [0, 1].map(() => new WebAssembly.Instance(module).exports);
+  const [live, still] = pair;
+  // Crop the raster for long physics checks. Full silhouettes are covered
+  // by the existing drawing tests above.
+  const sample = (actor, x, y, command = 0) =>
+    actor.draw(1/hz, x, y, 1, 16, 16, command, 0);
+  for (const actor of pair) {
+    actor.reactions(seed);
+    actor.gestures(1);
+    sample(actor, 0, 0, -1);
+  }
+  const outputs = ["anchor_x", "anchor_y", "speed", "spine", "facing", "pass",
+    "dizzy", "reaction", "busy", "nap", "quiet_x", "quiet_y", "quiet_radius"];
+  const starts = [];
+  let locked = false, previous = 0;
+  for (let i = 0; i < 10 * hz; i++) {
+    const cmd = i === 5 * hz ? 4 : i === 8 * hz ? 7 : 0;
+    const r = locked ? 8 : 0;
+    sample(live, 350 + r*Math.sin(i), 90 + r*Math.cos(i), cmd);
+    sample(still, 350, 90, cmd);
+    for (const key of outputs) assert.equal(live[key](), still[key](), key);
+    locked ||= live.quiet_radius() > 0 && live.quiet_x() === 350;
+    if (locked) {
+      assert.ok(live.quiet_radius() >= 8 && live.quiet_radius() < 22);
+      assert.equal(live.quiet_x(), 350);
+      assert.equal(live.quiet_y(), 90);
+    }
+    if (live.reaction() && !previous) {
+      assert.ok(locked && live.speed() < 6, "reaction before stopping");
+      starts.push(live.reaction());
+    }
+    if (i === 6*hz) assert.equal(live.busy(), 1, "local jitter cancelled stretch");
+    previous = live.reaction();
+  }
+  assert.deepEqual(starts, [expected], "one gesture per arrival");
+  assert.equal(live.nap(), 1);
+  assert.equal(live.busy(), 0);
+  // Deliberate subpixel steps must eventually escape the original circle.
+  for (let i = 1; i <= 70; i++) sample(live, 350 + .5*i, 90);
+  for (let i = 0; i < 2*hz; i++) sample(live, 385, 90);
+  assert.equal(live.nap(), 0);
+  assert.ok(live.anchor_x() > 360);
+
+  // A reading perch uses a synthetic aim. Landing there offers the idle
+  // library without playing a second, pointer-specific arrival.
+  live.gestures(0);
+  const bytes = live.memory.buffer.byteLength;
+  for (let i = 0; i < 7 * hz; i++) {
+    live.vault(i < hz ? .8 : 0, 0);
+    sample(live, 630, 20, i === 4 * hz ? 12 : 0);
+    assert.equal(live.reaction(), 0);
+    if (i === 4*hz + 4) assert.equal(live.busy(), 1);
+  }
+  assert.equal(live.busy(), 0);
+  assert.equal(live.memory.buffer.byteLength, bytes);
+}
+// Fixed seeds exercise all three choices without a probabilistic test.
+arrival(30, 1, 22);
+arrival(60, 8192, 23);
+arrival(144, 16383, 24);
+arrival(240, 2, 22);
+
 function roam() {
   // A sprint is a bounded speed increase, not a position shortcut.
   frame(-1);
@@ -267,4 +333,4 @@ roam();
 const warmed = cat.memory.buffer.byteLength;
 roam();
 assert.equal(cat.memory.buffer.byteLength, warmed, "memory grew repeating the full-page interactions");
-console.log("PASS Wasm memory, imports, coats, gestures, motion, sleep, vault, boost, portal, pin, drag, dodge and shake");
+console.log("PASS Wasm memory, imports, coats, gestures, motion, quiet area, arrivals, rest, sleep, vault, boost, portal, pin, drag, dodge and shake");

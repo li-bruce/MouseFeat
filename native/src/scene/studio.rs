@@ -1,7 +1,7 @@
 //! WPF owns the Pbgra32 buffer and calls us on its UI thread. There is no
 //! background timer, screen capture, file access or global input in this path.
 use super::*;
-use crate::control::ChaseClicks;
+use crate::control::{ChaseClicks, Config, Edge};
 use std::f64::consts::{PI, TAU};
 
 #[repr(C)]
@@ -38,6 +38,9 @@ pub struct Frame {
     arch_weight: i32,
     ball_weight: i32,
     lick_weight: i32,
+    arrival_pounce_weight: i32,
+    arrival_spin_weight: i32,
+    arrival_probe_weight: i32,
 }
 
 pub struct Preview {
@@ -48,6 +51,7 @@ pub struct Preview {
     flat: Option<Appearance>,
     coat: Option<Pet>,
     taps: ChaseClicks,
+    input: Option<Controls>,
     last_action: i32,
     last_time: f64,
 }
@@ -69,7 +73,7 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
             return empty;
         };
         let name = pet.name.clone();
-        if bytes.len() <= 128 * 1024
+        if bytes.len() <= 512 * 1024
             && pet.mesh.as_deref().unwrap_or("").is_empty()
             && pet.image.as_deref().unwrap_or("").is_empty()
             && pet.animation.as_deref().unwrap_or("").is_empty()
@@ -107,6 +111,7 @@ fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
         last_action: -1,
         last_time: 0.,
         taps: ChaseClicks::default(),
+        input: None,
     }))
 }
 
@@ -195,9 +200,270 @@ pub unsafe extern "C" fn mf_preview_rig_v1(ptr: *mut Preview, bytes: *const u8, 
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mf_preview_bindings_v1(
+    ptr: *mut Preview,
+    json: *const u8,
+    size: i32,
+    global: *const u8,
+    bytes: i32,
+    prop: i32,
+) -> i32 {
+    let Some(view) = ptr.as_mut() else {
+        return 0;
+    };
+    if !(0..=1024).contains(&size)
+        || !(0..=8192).contains(&bytes)
+        || (size > 0 && json.is_null())
+        || (bytes > 0 && global.is_null())
+    {
+        return 0;
+    }
+    let mode = match view.scene.play.mode {
+        Mode::Laser => Mode::Laser,
+        Mode::Fish => Mode::Fish,
+        _ if size == 0 => Mode::Off,
+        _ => Mode::Pet,
+    };
+    let mut c = Controls::default();
+    if size > 0 {
+        let Ok(map) = std::str::from_utf8(std::slice::from_raw_parts(json, size as usize)) else {
+            return 0;
+        };
+        if bytes > 0 {
+            c.config = Config::decode(std::slice::from_raw_parts(global, bytes as usize));
+        }
+        // The preview is self-contained. A global custom pointer must not
+        // cause any file access from the renderer or on a "next" gesture.
+        if c.config.pointer.starts_with("png:") {
+            // Unavailable here, unlike an explicit global "none" which must
+            // suppress even a built-in prop saved in the current scene.
+            c.config.pointer.clear();
+        }
+        c.bind_project(
+            match mode {
+                Mode::Laser => "laser",
+                Mode::Fish => "fish",
+                _ => "",
+            },
+            map,
+            match prop {
+                1 => "laser",
+                2 => "bait",
+                3 => "wand",
+                4 => "none",
+                _ => "",
+            },
+        );
+    }
+    c.switch(mode);
+    // Never let a pending single-click, held key or pin escape into a
+    // different clip inspector. Reuse the current skin and movement phase.
+    view.scene.play.mode = mode;
+    view.scene.play.action = Action::None;
+    view.scene.control(&mut c, true);
+    view.input = (size > 0).then_some(c);
+    1
+}
+
+// Fixed-size WPF event batch in logical pixels. Tick even on empty batches:
+// the recognizer needs to disambiguate clicks, double-clicks and holds.
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_input_v1(
+    ptr: *mut Preview,
+    edges: *const Edge,
+    count: i32,
+    now: u32,
+    x: i32,
+    y: i32,
+    wheel: i32,
+) -> i32 {
+    let Some(view) = ptr.as_mut() else {
+        return 0;
+    };
+    let Some(c) = &mut view.input else { return 0 };
+    if !(0..=32).contains(&count) || (count > 0 && edges.is_null()) {
+        return 0;
+    }
+    let events = if count == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(edges, count as usize)
+    };
+    let rules = view.scene.chase_rules();
+    c.update_with_chase(events, now, x, y, wheel, rules, |_| true);
+    view.scene.control(c, true);
+    1
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mf_preview_free(ptr: *mut Preview) {
     if !ptr.is_null() {
         drop(Box::from_raw(ptr));
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    use std::ptr::null;
+
+    #[test]
+    fn arrival_buttons_show_distinct_clips_in_both_workshops_even_over_a_laser_scene() {
+        for mode in [0, 1] {
+            for cat_3d in [0, 1] {
+                let mut samples = Vec::new();
+                for action in 22..=24 {
+                    let mut pixels = tiny_skia::Pixmap::new(484, 294).unwrap();
+                    let frame = Frame {
+                        action,
+                        cat_3d,
+                        time: 0.38,
+                        delta: 1. / 60.,
+                        live: 1,
+                        x: 0,
+                        y: 0,
+                        size: 100,
+                        prop: 4,
+                        ..Default::default()
+                    };
+                    unsafe {
+                        let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, mode);
+                        assert!(!view.is_null());
+                        (*view).render(&mut pixels.as_mut(), &frame, false);
+                        mf_preview_free(view);
+                    }
+                    let w = pixels.width() as usize;
+                    let h = pixels.height() as usize;
+                    let mut ink = 0;
+                    for (i, px) in pixels.pixels().iter().enumerate() {
+                        if px.alpha() == 0 {
+                            continue;
+                        }
+                        ink += 1;
+                        assert!(
+                            i % w > 0 && i % w < w - 1 && i / w > 0 && i / w < h - 1,
+                            "clipped action {action}, model {cat_3d}"
+                        );
+                    }
+                    assert!(ink > 600);
+                    for prior in &samples {
+                        assert_ne!(prior, &pixels);
+                    }
+                    samples.push(pixels);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_only_omits_props_and_scripted_targets_but_still_draws_the_actor() {
+        fn preview(mode: i32, action: i32, prop: i32) -> tiny_skia::Pixmap {
+            let mut pixels = tiny_skia::Pixmap::new(640, 400).unwrap();
+            let frame = Frame {
+                action,
+                prop,
+                time: 0.2,
+                delta: 1. / 60.,
+                size: 100,
+                ..Default::default()
+            };
+            unsafe {
+                let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, mode);
+                assert!(!view.is_null());
+                (*view).render(&mut pixels.as_mut(), &frame, false);
+                mf_preview_free(view);
+            }
+            pixels
+        }
+        for (mode, action) in [(1, -1), (2, -1), (1, 0), (2, 0), (0, PURSUIT), (1, 9)] {
+            let shown = preview(mode, action, 1);
+            let hidden = preview(mode, action, 4);
+            let covered =
+                |image: &tiny_skia::Pixmap| image.pixels().iter().filter(|p| p.alpha() > 0).count();
+            assert!(covered(&hidden) > 0);
+            assert!(covered(&shown) > covered(&hidden), "{mode}/{action}");
+        }
+    }
+
+    #[test]
+    fn live_cursor_only_respects_project_and_global_preferences() {
+        for mode in [0, 1, 2] {
+            for (global, prop) in [(r#"{"Pointer":"none"}"#, 1), ("{}", 4)] {
+                unsafe {
+                    let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, mode);
+                    assert!(!view.is_null());
+                    assert_eq!(
+                        mf_preview_bindings_v1(
+                            view,
+                            b"{}".as_ptr(),
+                            2,
+                            global.as_ptr(),
+                            global.len() as i32,
+                            prop
+                        ),
+                        1
+                    );
+                    assert!(!(*view).scene.has_pointer());
+                    mf_preview_input_v1(view, null(), 0, 10, 0, 0, 1);
+                    assert_eq!((*view).scene.play.action, Action::Roll);
+                    mf_preview_free(view);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_gestures_use_local_overrides_and_stop_on_clip_selection() {
+        let global = br#"{"WheelDown":"sleep","WheelVersion":2}"#;
+        let map = br#"{"Single":"play","WheelUp":"none","Right":"groom"}"#;
+        for mode in [0, 1, 2] {
+            unsafe {
+                let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, mode);
+                assert!(!view.is_null());
+                assert_eq!(
+                    mf_preview_bindings_v1(
+                        view,
+                        map.as_ptr(),
+                        map.len() as i32,
+                        global.as_ptr(),
+                        global.len() as i32,
+                        1
+                    ),
+                    1
+                );
+                let edges = [
+                    Edge {
+                        time: 10,
+                        flags: 1,
+                        ..Default::default()
+                    },
+                    Edge {
+                        time: 25,
+                        flags: 2,
+                        ..Default::default()
+                    },
+                ];
+                assert_eq!(mf_preview_input_v1(view, edges.as_ptr(), 2, 30, 0, 0, 0), 1);
+                assert_eq!((*view).scene.play.action, Action::None);
+                assert_eq!(mf_preview_input_v1(view, null(), 0, 400, 0, 0, 0), 1);
+                assert_eq!((*view).scene.play.action, Action::Play);
+                mf_preview_input_v1(view, null(), 0, 410, 0, 0, 1);
+                assert_eq!((*view).scene.play.action, Action::Play);
+                mf_preview_input_v1(view, null(), 0, 420, 0, 0, -1);
+                assert_eq!((*view).scene.play.action, Action::Sleep);
+                let right = Edge {
+                    time: 440,
+                    flags: 4,
+                    ..Default::default()
+                };
+                mf_preview_input_v1(view, &right, 1, 445, 0, 0, 0);
+                assert_eq!((*view).scene.play.action, Action::Groom);
+                assert_eq!(mf_preview_bindings_v1(view, null(), 0, null(), 0, 0), 1);
+                assert_eq!((*view).scene.play.action, Action::None);
+                assert_eq!(mf_preview_input_v1(view, null(), 0, 500, 0, 0, 1), 0);
+                mf_preview_free(view);
+            }
+        }
     }
 }
 
@@ -295,8 +561,18 @@ fn draw_target(dst: &mut PixmapMut<'_>, f: Input) {
     }
 }
 
+// Frozen keys and playing previews must select the same cat posture. The
+// preview ABI reserves IDs 15, 16 and 17 for random, sequence and prop tests.
+fn leisure_index(action: i32, cat: bool) -> Option<usize> {
+    match action {
+        11..=14 => Some(action as usize - leisure::FIRST),
+        18..=20 if cat => Some(action as usize - 18 + leisure::DURATIONS.len()),
+        _ => None,
+    }
+}
+
 // A solo clip loops at the author's FPS. The guided playlist demonstrates
-// all four slots in order, while the sandbox exercises the real sampler.
+// all available slots in order, while the sandbox exercises the real sampler.
 fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f64)> {
     if args.action == 15 {
         let mut rules = Rules::from_options(&scene.opt, args.free_mode == 2, scene.skin.is_cat());
@@ -328,25 +604,85 @@ fn leisure_preview(scene: &mut Scene, args: &Frame, t: f64) -> Option<(usize, f6
         }
         Some((0, 0.))
     } else {
-        let index = match args.action {
-            11..=14 => args.action as usize - leisure::FIRST,
-            18..=20 if scene.skin.is_cat() => args.action as usize - 18 + leisure::DURATIONS.len(),
-            _ => return None,
-        };
+        let index = leisure_index(args.action, scene.skin.is_cat())?;
         Some((index, (t / scene.skin.free_length(index)).fract()))
     }
 }
 
+// Sample a fixed frame once for both the shaded model and its control cage.
+fn key_pose(action: i32, phase: f64, scale: f32, w: f64, h: f64) -> Pose {
+    let base = match action {
+        8 | 9 => 2,
+        10 => 0,
+        action => action,
+    };
+    let mut p = sample(base, phase * 0.78, scale, w, h);
+    p.step = phase * TAU;
+    p.rig_phase = 1. + phase;
+    p.state = crate::model::STATES
+        .get(action as usize)
+        .copied()
+        .unwrap_or("idle");
+    feline::audition(&mut p, action, Some(phase));
+    p.boost = if action == 9 { 1. } else { 0. };
+    if let Some(index) = leisure_index(action, true) {
+        leisure::perform(&mut p, index, phase, false);
+    }
+    p
+}
+
+/// Return 42 model-space landmarks, before camera projection. The editor
+/// samples its selected key directly without a scene, texture or frame timer.
+/// Safety: values and points must be separate, valid buffers of the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_skeleton_v1(
+    action: i32,
+    phase: f64,
+    values: *const f32,
+    count: i32,
+    points: *mut f32,
+    capacity: i32,
+) -> i32 {
+    if !matches!(action, 0..=14 | 18..=21)
+        || !(0.0..1.0).contains(&phase)
+        || count != 8
+        || capacity != 42 * 3
+        || values.is_null()
+        || points.is_null()
+    {
+        return 0;
+    }
+    let data = std::slice::from_raw_parts(values, 8);
+    let limits = [30., 20., 40., 40., 60.];
+    if !data[..3].iter().all(|x| (0.75..=1.25).contains(x))
+        || !data[3..].iter().zip(limits).all(|(x, cap)| x.abs() <= cap)
+    {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(points.cast::<[f32; 3]>(), 42);
+    let p = key_pose(action, phase, 1., 1., 1.);
+    crate::volume::Volume::skeleton(&p, data, out);
+    1
+}
+
 impl Preview {
     fn render(&mut self, dst: &mut PixmapMut<'_>, args: &Frame, smooth: bool) -> u8 {
+        // A prop-free preview still runs the full movement simulation.
+        // Suppress the scripted target too, not just the interactive cursor.
+        let hide_prop = args.prop == 4
+            || self
+                .input
+                .as_ref()
+                .is_some_and(|c| c.config.pointer == "none");
         let scene = &mut self.scene;
         let (w, h) = (dst.width() as f64, dst.height() as f64);
         let t = args.time.max(0.);
         let dt = args.delta.clamp(0.0001, 0.1);
         let free = matches!(args.action, 11..=16 | 18..=20);
         let props = args.action == 17;
-        let live = args.live != 0 && !free;
-        let demo = scene.play.mode != Mode::Off;
+        let arrival = matches!(args.action, 22..=24);
+        let live = args.live != 0 && !free && !arrival;
+        let demo = matches!(scene.play.mode, Mode::Laser | Mode::Fish);
         let scripted = matches!(args.action, 9 | 10);
         let pursuit = (!demo && args.action == PURSUIT) || scripted || props;
         let switch_clip = smooth
@@ -361,6 +697,8 @@ impl Preview {
             self.taps.clear();
             scene.leisure.cancel();
             scene.cat = Default::default();
+            scene.play.arrival.clear();
+            scene.release = Default::default();
             if !live && (!pursuit || !self.pursuit || scripted) {
                 scene.play.effects = Effects::default();
             }
@@ -393,6 +731,9 @@ impl Preview {
         opt.arch_weight = args.arch_weight;
         opt.ball_weight = args.ball_weight;
         opt.lick_weight = args.lick_weight;
+        opt.arrival_pounce_weight = args.arrival_pounce_weight;
+        opt.arrival_spin_weight = args.arrival_spin_weight;
+        opt.arrival_probe_weight = args.arrival_probe_weight;
         opt.distance = args.distance.clamp(0, 80);
         opt.response = args.response.clamp(0, 100);
         opt.sleep = args.sleep.clamp(3, 120);
@@ -407,7 +748,7 @@ impl Preview {
                 _ if fish => "bait",
                 _ => "laser",
             };
-            if scene.play.pointer != pointer {
+            if self.input.is_none() && scene.play.pointer != pointer {
                 scene.play.pointer.clear();
                 scene.play.pointer.push_str(pointer);
             }
@@ -453,25 +794,19 @@ impl Preview {
             return 255;
         }
         if model && (1.0..2.0).contains(&args.rig_phase) {
-            let phase = args.rig_phase - 1.;
-            let base = match args.action {
-                8 | 9 => 2,
-                10 => 0,
-                action => action,
-            };
-            let mut p = sample(base, phase * 0.78, 4.3 * zoom.min(1.14), w, h);
-            p.step = phase * TAU;
-            p.rig_phase = args.rig_phase;
-            p.state = crate::model::STATES
-                .get(args.action as usize)
-                .copied()
-                .unwrap_or("idle");
-            feline::audition(&mut p, args.action, Some(phase));
-            p.boost = if args.action == 9 { 1. } else { 0. };
-            if (11..=14).contains(&args.action) {
-                leisure::perform(&mut p, args.action as usize - leisure::FIRST, phase, false);
-            }
+            let p = key_pose(args.action, args.rig_phase - 1., 4.3 * zoom.min(1.14), w, h);
             scene.draw_actor(dst, Input::default(), &p, dt, 0, 0);
+            return 255;
+        }
+        if arrival && scene.skin.is_cat() {
+            let k = (4.1 * zoom).min((w / 146.) as f32).min((h / 125.) as f32);
+            let mut pose = sample(0, t, k, w, h);
+            pose.x = w * 0.51;
+            pose.y = h * 0.49;
+            pose.face = 0.18;
+            feline::audition(&mut pose, args.action, None);
+            self.transition.apply(&mut pose, changed || switch_clip, dt);
+            scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
             return 255;
         }
         if free {
@@ -540,7 +875,7 @@ impl Preview {
                 ..Default::default()
             };
             scene.draw_actor(dst, f, &pose, dt, 0, 0);
-            if demo {
+            if demo && !hide_prop {
                 scene
                     .play
                     .display
@@ -610,7 +945,7 @@ impl Preview {
             wheel: args.wheel,
             down: args.down != 0,
         };
-        if demo && live {
+        if demo && live && self.input.is_none() {
             if args.clicks != 0 {
                 scene.play.action = Action::Click;
                 scene.play.age = 0.;
@@ -622,7 +957,7 @@ impl Preview {
             }
         }
         let mut event = ChaseEvent::None;
-        if live && (pursuit || demo) && !scene.play.effects.crossing() {
+        if live && self.input.is_none() && (pursuit || demo) && !scene.play.effects.crossing() {
             if let Some(rules) = chase::rules(&scene.opt) {
                 if scene.motion.chasing() || scene.play.last.is_some_and(|p| p.speed > 120.) {
                     for _ in 0..args.releases.clamp(0, 6) {
@@ -655,10 +990,14 @@ impl Preview {
             let a = &mut scene.play;
             a.effects.start(event, a.last);
             a.action = Action::None;
-            a.pounce = None;
-            a.chase = 0.;
+            a.arrival.clear();
         }
-        let mut pose = scene.pose(f, dt);
+        let mut pose = if scene.play.parked || live {
+            // Follow the desktop's clocks, including the pause after a catch.
+            scene.resident_pose(f, dt, t, f.down || f.clicks != 0 || f.wheel != 0)
+        } else {
+            scene.pose(f, dt)
+        };
         self.transition.apply(&mut pose, changed || switch_clip, dt);
         if props {
             let prop = match args.prop {
@@ -668,27 +1007,39 @@ impl Preview {
                 _ => "none",
             };
             scene.draw_actor(dst, f, &pose, dt, 0, 0);
-            scene.play.display.pointer(dst, prop, f, &pose, 0, 0, dt);
+            if !hide_prop {
+                scene.play.display.pointer(dst, prop, f, &pose, 0, 0, dt);
+            }
             return 255;
         }
-        if !live && (demo || pursuit) {
+        let alpha = if !live && (demo || pursuit) {
             pose.nap = 0.;
             scene.draw_actor(dst, f, &pose, dt, 0, 0);
             if pursuit {
-                draw_target(dst, f);
+                if !hide_prop {
+                    draw_target(dst, f);
+                }
                 return 255;
             }
+            255
         } else {
             let alpha = scene.draw(dst, f, &pose, dt, 0, 0);
-            if !demo {
+            if scene.play.parked || (!demo && self.input.is_none()) {
                 return alpha;
             }
+            if demo {
+                255
+            } else {
+                alpha
+            }
+        };
+        if !hide_prop {
+            scene
+                .play
+                .display
+                .pointer(dst, &scene.play.pointer, f, &pose, 0, 0, dt);
         }
-        scene
-            .play
-            .display
-            .pointer(dst, &scene.play.pointer, f, &pose, 0, 0, dt);
-        255
+        alpha
     }
 }
 
@@ -731,6 +1082,30 @@ pub unsafe extern "C" fn mf_preview_frame_v5(
 /// v4/v5 callers still receive exactly the same fully cleared BGRA image.
 #[no_mangle]
 pub unsafe extern "C" fn mf_preview_frame_v6(
+    ptr: *mut Preview,
+    pixels: *mut u8,
+    w: i32,
+    h: i32,
+    stride: i32,
+    args: *const Frame,
+    bounds: *mut [i32; 4],
+) -> i32 {
+    if args.is_null() {
+        return -1;
+    }
+    // Accept v5/v6 callers with only the original 136 bytes. Never read
+    // the three arrival weights past the caller's buffer.
+    let mut frame = Frame::default();
+    std::ptr::copy_nonoverlapping(
+        args.cast::<u8>(),
+        std::ptr::addr_of_mut!(frame).cast::<u8>(),
+        std::mem::offset_of!(Frame, arrival_pounce_weight),
+    );
+    mf_preview_frame_v7(ptr, pixels, w, h, stride, &frame, bounds)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mf_preview_frame_v7(
     ptr: *mut Preview,
     pixels: *mut u8,
     w: i32,

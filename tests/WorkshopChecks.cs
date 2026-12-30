@@ -25,6 +25,41 @@ namespace MouseFeat
         {
             return (Slider)((DockPanel)s.Get<StackPanel>("ActivityRows").Children[i]).Children[2];
         }
+        static Slider Arrival(Studio s,int i)
+        {
+            return ((DockPanel)s.Get<StackPanel>("ArrivalRows").Children[i]).Children.OfType<Slider>().Single();
+        }
+        static void ArrivalControls(Studio s)
+        {
+            var idle=ActivityPolicy.Weights(s.DraftOptions);
+            Tap(s,"ArrivalGroup");
+            Checks.Require(s.Get<StackPanel>("ArrivalActivities").Visibility==Visibility.Visible &&
+                s.Get<StackPanel>("IdleActivities").Visibility==Visibility.Collapsed &&
+                ActivityPolicy.ArrivalWeights(s.DraftOptions).SequenceEqual(new[]{4,2,4}),"cat arrival tab with default distribution");
+            var rows=s.Get<StackPanel>("ArrivalRows").Children.Cast<DockPanel>().ToArray();
+            Checks.Require(rows.Length==3,"three distinct arrival gestures");
+            var titles=new[]{"扑击","快速转圈","探爪"};
+            for(int i=0;i<rows.Length;i++){
+                Press(rows[i].Children.OfType<Button>().Single());
+                s.TestFrame();
+                Checks.Require(s.Get<TextBlock>("NowPlaying").Text==titles[i] && Pixels(s).Any(p=>p!=0),
+                    "visible arrival preview "+i);
+            }
+            Tap(s,"DisableArrival");
+            Checks.Require(!s.Get<Button>("PreviewRandom").IsEnabled &&
+                ActivityPolicy.ArrivalWeights(s.DraftOptions).Sum()==0,"zero arrival pool does not fall back to idle");
+            Tap(s,"ResetActivity");
+            Checks.Require(ActivityPolicy.Weights(s.DraftOptions).SequenceEqual(idle) &&
+                s.DraftOptions.FreeMode==2 && s.DraftOptions.FreeInterval==17,"arrival reset leaves idle policy intact");
+            Arrival(s,0).Value=0;Arrival(s,1).Value=8;Arrival(s,2).Value=0;
+            Tap(s,"PreviewRandom");
+            Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="快速转圈","preview uses arrival weights");
+            Tap(s,"IdleGroup");
+            Checks.Require(s.Get<Button>("PreviewRandom").IsEnabled && Weight(s,2).Value==7,"independent idle preview");
+            Tap(s,"RuleTab");Tap(s,"ArrivalLink");
+            Checks.Require(Arrival(s,1).Value==8 && s.Get<TextBlock>("NowPlaying").Text=="快速转圈",
+                "chase rules return to the same draft");
+        }
         static int[] Pixels(Studio s)
         {
             var b=(WriteableBitmap)s.Get<Image>("Preview").Source;
@@ -34,8 +69,7 @@ namespace MouseFeat
         }
         static void CheckClips(Studio s)
         {
-            var rows=s.Get<StackPanel>("ClipRows").Children.Cast<DockPanel>();
-            var buttons=rows.SelectMany(r=>((UniformGrid)r.Children[1]).Children.Cast<Button>()).ToArray();
+            var buttons=Clips.AllStates.Select(id=>s.MotionRow(id)).ToArray();
             Checks.Require(buttons.Length==15,"15 authoring controls");
             foreach(var b in buttons){
                 Press(b);
@@ -57,6 +91,17 @@ namespace MouseFeat
             var manifest=new JavaScriptSerializer().DeserializeObject(
                 File.ReadAllText(Path.Combine(kit,"templates/model-spec.json"))) as IDictionary<string,object>;
             var list=(object[])manifest["sequences"];
+            var feline=(IDictionary<string,object>)manifest["proceduralCat"];
+            var arrival=(IDictionary<string,object>)feline["arrival"];
+            var choices=((object[])arrival["choices"]).Cast<IDictionary<string,object>>().ToArray();
+            Checks.Require(choices.Select(x=>(string)x["id"]).SequenceEqual(ActivityPolicy.ArrivalKeys) &&
+                choices.Select(x=>(int)x["weight"]).SequenceEqual(ActivityPolicy.ArrivalWeights(new Options())),
+                "the three arrival choices and their defaults match the creator template");
+            var catalog=ActionIndex.Parse(File.ReadAllText(Path.Combine(kit,"templates/action-book.json")));
+            var standard=ActionIndex.Defaults(Packs.BuiltIns()[0],true);
+            Checks.Require(catalog.Actions.Count==standard.Actions.Count &&
+                standard.Actions.All(a=>catalog.Actions.Any(b=>a.Id==b.Id && a.Group==b.Group)),
+                "action book example and studio classify every track consistently");
             var rig=RigEditor.FrameCounts(File.ReadAllText(Path.Combine(kit,"examples/ink-cat.rig.json")));
             var frames=Import.Load(Path.Combine(kit,"examples/ink-cat-2d.zip"));
             using(var player=new Artwork(frames)){
@@ -64,6 +109,7 @@ namespace MouseFeat
                 for(int i=0;i<list.Length;i++){
                     var item=(IDictionary<string,object>)list[i];
                     Checks.Require((string)item["id"]==Clips.AllStates[i] &&
+                        (string)item["group"]==ActionIndex.Initial[i] &&
                         (int)item["frames"]==player.Player.Frames(i) &&
                         (int)item["fps"]==player.Player.Rate(i) && (int)item["keys"]==rig[i],
                         "template mismatch "+Clips.AllStates[i]);
@@ -77,9 +123,11 @@ namespace MouseFeat
             string root=Path.Combine(previous,"isolated-workshop");
             Environment.SetEnvironmentVariable("MOUSEFEAT_DATA",root);
             try{
-                Checks.Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativePreview.Frame))==136 &&
-                    System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArchWeight").ToInt32()==124,
-                    "native preview v5 layout");
+                Checks.Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativePreview.Frame))==152 &&
+                    System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArchWeight").ToInt32()==124 &&
+                    System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArrivalPounceWeight").ToInt32()==136 &&
+                    System.Runtime.InteropServices.Marshal.OffsetOf(typeof(NativePreview.Frame),"ArrivalProbeWeight").ToInt32()==144,
+                    "native preview v7 layout");
                 CheckGuide(kit);
                 double scheduled=0;
                 int draws=0;
@@ -105,12 +153,14 @@ namespace MouseFeat
                         "feline examples import into their own workshop with shared poses");
                 }
                 Checks.Require(File.Exists(Path.Combine(flat,"templates/creator.html")) && !Directory.Exists(Path.Combine(flat,"examples/dog")) &&
-                    File.Exists(Path.Combine(flat,"docs/EDITORS.md")) && !File.Exists(Path.Combine(model,"docs/EDITORS.md")) &&
+                    File.Exists(Path.Combine(flat,"docs/EDITORS.md")) && File.Exists(Path.Combine(model,"docs/EDITORS.md")) &&
+                    File.Exists(Path.Combine(model,"templates/action-book.json")) && File.Exists(Path.Combine(flat,"templates/action-book.json")) &&
                     File.Exists(Path.Combine(model,"examples/dog/dog.glb")) && !File.Exists(Path.Combine(model,"templates/creator.html")),"separate export kits");
                 foreach(var asset in new[]{"templates/blender/mousefeat_rig.py","examples/ink-cat-2d.zip",
                     "examples/ink-cat-2d-template.zip","examples/ink-cat.rig.json","docs/EDITORS.md"})
                     Checks.Require(File.Exists(Path.Combine(kit,asset)),"missing "+asset);
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
+                    Tap(s,"LibraryPageNav");
                     Press((Button)s.Get<WrapPanel>("Cards").Children[0]);
                     Tap(s,"ActivityTab");
                     capture(s,"activity");
@@ -118,7 +168,7 @@ namespace MouseFeat
                     var rows=s.Get<StackPanel>("ActivityRows").Children.Cast<DockPanel>().ToArray();
                     Checks.Require(rows.Length==7 && rows.All(r=>r.Visibility==Visibility.Visible),"seven feline actions");
                     var shell=s.Get<Grid>("Shell");
-                    shell.Measure(new Size(1064,732));shell.Arrange(new Rect(0,0,1064,732));shell.UpdateLayout();
+                    shell.Measure(new Size(shell.Width,shell.Height));shell.Arrange(new Rect(0,0,shell.Width,shell.Height));shell.UpdateLayout();
                     var hint=s.Get<TextBlock>("ActivityHint");
                     Checks.Require(hint.TranslatePoint(new Point(0,hint.ActualHeight),s.Get<Button>("PreviewRandom")).Y<=0,
                         "full feline activities fit above playback buttons");
@@ -130,33 +180,47 @@ namespace MouseFeat
                     }
                     Checks.Require(!s.Get<Button>("PreviewRandom").IsEnabled,"empty random list");
                     Tap(s,"PreviewSequence");
-                    Checks.Require(s.Get<TextBlock>("DemoLabel").Text=="七项连播","sequence works even at zero weight");
+                    Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="七项连播","sequence works even at zero weight");
                     Weight(s,2).Value=7;
                     Weight(s,4).Value=6;Weight(s,5).Value=5;Weight(s,6).Value=4;
                     Tap(s,"PreviewRandom");
+                    ArrivalControls(s);
                     Tap(s,"ApplyActivity");
                     var settings=Packs.LoadOptions();
                     Checks.Require(settings.FreeMode==2 && settings.FreeInterval==17 && settings.FreeDelay==3 &&
                         settings.GroomWeight==7 && settings.LookWeight==0 &&
-                        settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4,"activity policy persistence");
-                    Tap(s,"PetsTab");Tap(s,"ExampleCard");
+                        settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4 &&
+                        ActivityPolicy.ArrivalWeights(settings).SequenceEqual(new[]{0,8,0}),"activity policy persistence");
+                    Tap(s,"PetsTab");Tap(s,"CreateNav");Tap(s,"ExampleCard");
                     Checks.Require(s.Get<TextBlock>("CoverageLabel").Text.Contains("15 / 15"),"2D coverage");
                     capture(s,"templates-2d");
                     CheckClips(s);
                     s.Get<TextBox>("ProjectName").Text="帧图习作";
                     Tap(s,"ActivityTab");
                     Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==4,"frame packs retain four free actions");
+                    Checks.Require(s.Get<FrameworkElement>("ActivityGroups").Visibility==Visibility.Collapsed,
+                        "frame packs do not advertise procedural cat arrival actions");
                     Tap(s,"TemplateTab");
                     Checks.Require(s.Get<TextBox>("ProjectName").Text=="帧图习作","frame project name survives navigation");
                     Tap(s,"StoreProject");
                     Checks.Require(Packs.Custom().Length==1,"personal frame pack");
-                    s.OpenWorkspace(true);Tap(s,"ExampleCard");
+                    s.OpenWorkspace(true);Tap(s,"CreateNav");Tap(s,"ExampleCard");
                     Tap(s,"SkinTab");
                     Tap(s,"GoldCoat");
                     capture(s,"cat-coat");
                     Tap(s,"ActivityTab");
                     Checks.Require(rows.Count(r=>r.Visibility==Visibility.Visible)==7,"3D procedural cats share all actions");
                     Weight(s,5).Value=8;
+                    Press(s.MotionRow("arrivalPounce"));s.TestFrame();
+                    Checks.Require(s.Get<StackPanel>("ArrivalActivities").Visibility==Visibility.Visible &&
+                        s.Get<TextBlock>("NowPlaying").Text=="扑击","arrival rail opens the selected gesture");
+                    Arrival(s,0).Value=7;
+                    Press(s.Player("arrivalProbe"));s.TestFrame();
+                    Checks.Require(s.Get<TextBlock>("NowPlaying").Text=="探爪" && Arrival(s,0).Value==7,
+                        "rail previews preserve draft weights");
+                    s.Get<Grid>("Shell").UpdateLayout();
+                    s.MotionRow("arrivalProbe").BringIntoView();
+                    capture(s,"arrival-actions");
                     Tap(s,"TemplateTab");
                     s.Get<ComboBox>("TemplatePointer").SelectedIndex=3;
                     Tap(s,"TestSequence");
@@ -169,9 +233,10 @@ namespace MouseFeat
                     var profile=new Options();
                     ProjectProfile.Read(exported,profile);
                     Checks.Require(exported.Body=="#D88A43" && exported.Inner=="#F5B29A" && exported.Iris=="#6FCFB0" &&
-                        profile.Cat3D && profile.BallWeight==8,"portable feline colors and activities");
+                        profile.Cat3D && profile.BallWeight==8 && profile.ArrivalPounceWeight==7,
+                        "portable feline colors and activities");
                     Tap(s,"UseProject");
-                    Tap(s,"PetsTab");Tap(s,"Mine");capture(s,"personal-library");
+                    Tap(s,"PetsTab");Tap(s,"LibraryPageNav");Tap(s,"Mine");capture(s,"personal-library");
                     var copies=Packs.Custom();
                     Checks.Require(copies.Length==2 && ProjectProfile.IsModel(copies.Single(p=>p.Name=="立体习作")),"named models");
                     var active=Packs.LoadOptions();
@@ -189,7 +254,7 @@ namespace MouseFeat
                     using(var restored=new Studio(pets,null,active,(p,o)=>{},()=>{})){
                         restored.TestFrame();
                         Checks.Require(restored.Is3D && restored.AtHome,"restore named 3D");
-                        Tap(restored,"Mine");
+                        Tap(restored,"LibraryPageNav");Tap(restored,"Mine");
                         Checks.Require(restored.Get<WrapPanel>("Cards").Children.Count==1,"persistent 3D library");
                     }
                     var bad=copies.First().Copy();
@@ -199,6 +264,7 @@ namespace MouseFeat
                     Checks.Require(rejected,"malformed project rejected");
                 }
                 using(var fresh=new Studio(pets,null,Packs.LoadOptions(),(p,o)=>{},()=>{})){
+                    Tap(fresh,"LibraryPageNav");
                     Press((Button)fresh.Get<WrapPanel>("Cards").Children[0]);
                     Tap(fresh,"SkinTab");Tap(fresh,"SnowCoat");
                     fresh.Get<TextBox>("NameBox").Text="白猫直接启用";

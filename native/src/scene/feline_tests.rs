@@ -207,8 +207,18 @@ fn stationary_tap_recoils_before_reaching_and_pin_cancels_it() {
         },
         1. / 60.,
     );
-    assert_eq!((p.cat.probe, p.cat.turn), (0., 0.));
+    // The command cancels immediately. The extended paw must come back
+    // smoothly instead of snapping to the floor in a single refresh.
     assert!(!s.cat.active());
+    assert!(p.cat.probe > 0.90 && p.cat.turn == 0.);
+    let mut reach = p.cat.probe;
+    for _ in 0..16 {
+        let p = s.pose(f, 1. / 60.);
+        assert!((0.0..0.11).contains(&(reach - p.cat.probe)));
+        assert_eq!(p.cat.turn, 0.);
+        reach = p.cat.probe;
+    }
+    assert_eq!(reach, 0.);
 }
 
 #[test]

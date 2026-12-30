@@ -6,14 +6,20 @@ mod coat;
 mod face;
 mod posture;
 use crate::art::cat::Stride;
+use crate::art::skin::{Charm, Hat, Skin};
 use crate::model::Pose;
-use crate::rig::Rig;
+use crate::rig::{Joints, Rig};
 use face::Face;
 use std::ops::{Add, Mul, Neg, Sub};
 use tiny_skia::PixmapMut;
 
 #[derive(Copy, Clone, Default, Debug)]
 struct V(f32, f32, f32);
+impl From<V> for [f32; 3] {
+    fn from(v: V) -> Self {
+        [v.0, v.1, v.2]
+    }
+}
 const X: V = V(1., 0., 0.);
 const Y: V = V(0., 1., 0.);
 const Z: V = V(0., 0., 1.);
@@ -130,6 +136,7 @@ struct Pixel {
 #[derive(Default)]
 pub struct Volume {
     coat: coat::Palette,
+    skin: Skin,
     rig: Option<Box<Rig>>,
     pixels: Vec<Pixel>,
     /// Occupied subpixel columns [first, end) gathered by the lighting pass.
@@ -226,6 +233,15 @@ impl Volume {
                     continue;
                 }
                 let normal = (a * local.0 + b * local.1 + c * local.2).unit();
+                if face.is_some() && local.2 > 0.36 && depth > pix.z {
+                    if let Some(layer) = &self.skin.face {
+                        if let Some(ink) = layer.sample(local.0 * 1.25, local.1 * 1.25) {
+                            pix.z = depth;
+                            pix.color = self.coat.pigment(ink, normal);
+                            continue;
+                        }
+                    }
+                }
                 pix.surface(depth, normal, m, radius);
             }
         }
@@ -309,7 +325,15 @@ impl Volume {
             m,
         );
     }
-    fn head(&mut self, at: V, p: &Pose, nap: f32, run: f32, raise: f32) {
+    fn head<const GUIDE: bool>(
+        &mut self,
+        at: V,
+        p: &Pose,
+        nap: f32,
+        run: f32,
+        raise: f32,
+        points: &mut [[f32; 3]],
+    ) {
         let action = p.cat;
         let time = p.time as f32;
         let gaze = posture::gaze(p, nap);
@@ -345,9 +369,14 @@ impl Volume {
                 .clamp(0., 1.),
             look: 0.067 * gaze.0 + 0.084 * action.turn + 0.006 * action.ball_x * action.ball,
             iris: self.coat.iris,
+            slit: self.skin.slit,
         };
-        self.ellipsoid(at, axes, V(16.7, 14.3, 13.5), fur(3.0), Some(eyes));
-        for sign in [-1., 1.] {
+        if GUIDE {
+            points[6] = at_local(0., 5.35, 13.1).into();
+        } else {
+            self.ellipsoid(at, axes, V(16.7, 14.3, 13.5), fur(3.0), Some(eyes));
+        }
+        for (index, sign) in [-1., 1.].into_iter().enumerate() {
             let twitch = 0.43 * (time * 3.2 + sign).sin()
                 + p.hit as f32 * 1.7
                 + 1.0 * run * (p.step as f32 * 2. - 1.3 + sign * 0.28).sin();
@@ -357,6 +386,11 @@ impl Volume {
                 -20.8 + twitch + 5. * nap + 7.4 * action.arch,
                 -2. - 2.1 * run - 6.8 * action.arch - 2. * action.back,
             );
+            if GUIDE {
+                points[7 + index] = tip.into();
+                points[9 + index] = at_local(sign * 7.2, 1.32, 12.).into();
+                continue;
+            }
             self.sweep(base, tip, 7.0, 1.85, fur(8.));
             self.sweep(
                 base.mix(tip, 0.32) + front * 4.04,
@@ -375,7 +409,38 @@ impl Volume {
                 );
             }
         }
-        self.solid(at_local(0., 5.35, 13.1), axes, V(1.36, 0.87, 0.77), PINK);
+        if GUIDE {
+            return;
+        }
+        match self.skin.hat {
+            Hat::None => {}
+            Hat::Flower => {
+                for i in 0..5 {
+                    let (s, c) = (std::f32::consts::TAU * i as f32 / 5.).sin_cos();
+                    self.solid(
+                        at_local(-10. + 2.75 * s, -11. - 2.75 * c, 7.2),
+                        axes,
+                        V(2.05, 2.05, 1.3),
+                        self.coat.nose,
+                    );
+                }
+                self.oval(at_local(-10., -11., 8.7), V(1.9, 1.9, 1.8), GOLD);
+            }
+            Hat::Crown => {
+                self.solid(at_local(0., -13.7, 1.5), axes, V(7., 2., 5.3), GOLD);
+                for n in [-1., 0., 1.] {
+                    let apex = at_local(6.4 * n, if n == 0. { -20. } else { -18.5 }, 3.4);
+                    self.sweep(at_local(4.25 * n, -14.4, 2.8), apex, 2.5, 0.75, GOLD);
+                    self.oval(apex, V(1.35, 1.35, 1.35), GOLD);
+                }
+            }
+        }
+        self.solid(
+            at_local(0., 5.35, 13.1),
+            axes,
+            V(1.36, 0.87, 0.77),
+            self.coat.nose,
+        );
         // Keep the gape, teeth and tongue in skull space so that turning
         // away naturally hides the far side of the mouth.
         if action.jaw > 0.025 {
@@ -413,13 +478,26 @@ impl Volume {
             );
         }
     }
-    fn cat(&mut self, p: &Pose) {
-        let (body, legs, tail) = self.rig.as_deref().map_or((1., 1., 1.), Rig::proportions);
-        let joints = self
-            .rig
-            .as_deref_mut()
-            .map(|rig| rig.pose(p))
-            .unwrap_or_default();
+    // Workshop-only sampling. Use the identical kinematics with a different
+    // compile-time output, so the resident never allocates or fills a rig map.
+    #[allow(dead_code)]
+    pub(crate) fn skeleton(p: &Pose, values: &[f32], points: &mut [[f32; 3]]) {
+        let joints = Joints {
+            head: values[3],
+            spine: values[4],
+            front: values[5],
+            back: values[6],
+            sway: values[7],
+        };
+        Self::default().cat::<true>(p, (values[0], values[1], values[2]), joints, points);
+    }
+    fn cat<const GUIDE: bool>(
+        &mut self,
+        p: &Pose,
+        (body, legs, tail): (f32, f32, f32),
+        joints: Joints,
+        points: &mut [[f32; 3]],
+    ) {
         let arch = joints.spine.to_radians();
         let (t, a) = (p.time as f32, p.step as f32);
         let rest = posture::ease(p.nap as f32);
@@ -500,12 +578,20 @@ impl Volume {
         let lumbar_r = rump * 0.22 + rib * 0.78;
         let thorax_r = chest * 0.22 + rib * 0.78;
         let crest = (lumbar + waist * 2. + thorax) * 0.25;
-        self.sweep(hips, lumbar, rump, lumbar_r, COAT);
-        self.sweep(lumbar, crest, lumbar_r, rib, fur(3.7));
-        self.sweep(crest, thorax, rib, thorax_r, fur(3.7));
-        self.sweep(thorax, shoulder, thorax_r, chest, fur(3.7));
-        // The neck follows the head even in a deep bow or a custom pose.
-        self.sweep(shoulder, head - f * 2., 10.25, 10.8, fur(4.5));
+        if GUIDE {
+            points[..6]
+                .copy_from_slice(&[hips, lumbar, crest, thorax, shoulder, head].map(Into::into));
+        } else {
+            self.sweep(hips, lumbar, rump, lumbar_r, COAT);
+            self.sweep(lumbar, crest, lumbar_r, rib, fur(3.7));
+            self.sweep(crest, thorax, rib, thorax_r, fur(3.7));
+            self.sweep(thorax, shoulder, thorax_r, chest, fur(3.7));
+            if self.skin.body.is_some() {
+                self.paint_torso(hips, crest, shoulder, rib);
+            }
+            // The neck follows the head even in a deep bow or a custom pose.
+            self.sweep(shoulder, head - f * 2., 10.25, 10.8, fur(4.5));
+        }
         // Undo the camera's depth foreshortening for ground travel. Keep the
         // heel independent of the up/down and fore/aft motion of the torso.
         let ground = V(f.0, 0., f.2 / TILT.1);
@@ -590,6 +676,11 @@ impl Volume {
                         root + (foot - root).rotate(right, swing),
                     )
                 };
+                if GUIDE {
+                    let row = 11 + 6 * rear as usize + 3 * (s > 0.) as usize;
+                    points[row..row + 3].copy_from_slice(&[root, knee, foot].map(Into::into));
+                    continue;
+                }
                 // Round a flexing elbow with a quadratic arc. The radius
                 // decreases along the upper leg and fills back out at the
                 // toes. Keep the end point on the original footfall track.
@@ -618,19 +709,46 @@ impl Volume {
         let root = (hips - hind * 6.6 - Y * 3.5).mix(V(-16., 4., -2.), rest);
         let mut prev = root;
         let mut radius = 5.9;
+        if GUIDE {
+            points[23] = root.into();
+        }
         let links = posture::tail(p, run, cycle.bank, f, joints.sway.to_radians());
         for (i, (segment, next)) in links.enumerate() {
             let b = prev + segment * tail;
-            self.sweep(prev, b, radius, next, fur(if i == 0 { 6. } else { 0.68 }));
+            if GUIDE {
+                points[24 + i] = b.into();
+            } else {
+                self.sweep(prev, b, radius, next, fur(if i == 0 { 6. } else { 0.68 }));
+            }
             prev = b;
             radius = next;
         }
+        let raise = arch + joints.head.to_radians();
+        if GUIDE {
+            self.head::<true>(head, p, rest, run, raise, points);
+            return;
+        }
         let collar = (head + Y * 7.65 - f * 4.3).mix(shoulder, nap);
-        self.solid(collar, [f, right, Y], V(7.3, 12.05, 8.6), JADE);
+        self.solid(collar, [f, right, Y], V(7.3, 12.05, 8.6), self.coat.collar);
         let bell =
             collar + (Y * 9.6 + f * 6.5 + right * (run * 2.45 * (a - 0.8).sin())) * (1. - nap);
-        self.oval(bell, V(2.56, 2.56, 2.56), GOLD);
-        self.head(head, p, rest, run, arch + joints.head.to_radians());
+        match self.skin.charm {
+            Charm::Bell => self.oval(bell, V(2.56, 2.56, 2.56), GOLD),
+            Charm::Bow => {
+                for side in [-1., 1.] {
+                    self.sweep(
+                        bell,
+                        bell + right * (side * 5.4),
+                        1.0,
+                        3.1,
+                        self.coat.collar,
+                    );
+                }
+                self.oval(bell + f, V(2.1, 2.1, 2.1), GOLD);
+            }
+            Charm::None => {}
+        }
+        self.head::<false>(head, p, rest, run, raise, points);
     }
     pub fn draw(&mut self, dst: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32, outline: bool) {
         let scale = p.scale.clamp(0.1, 10.);
@@ -671,7 +789,13 @@ impl Volume {
             + 0.18 * p.dizzy as f32 * (17. * p.time as f32).sin()
             + 0.19 * p.lean as f32)
             .sin_cos();
-        self.cat(p);
+        let scale = self.rig.as_deref().map_or((1., 1., 1.), Rig::proportions);
+        let joints = self
+            .rig
+            .as_deref_mut()
+            .map(|rig| rig.pose(p))
+            .unwrap_or_default();
+        self.cat::<false>(p, scale, joints, &mut []);
         self.light_coat();
         if ss == 2 {
             self.composite::<2>(dst, left as usize, top as usize, outline);

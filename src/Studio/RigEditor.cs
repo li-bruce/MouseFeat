@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -16,25 +17,34 @@ namespace MouseFeat
 {
     // The only model being edited is the procedural ink cat. A missing clip
     // keeps the procedural animation, and an empty string clears the rig.
-    internal sealed class RigEditor
+    internal sealed partial class RigEditor
     {
         internal const int MaxBytes=32768;
         const int MaxFrames=16;
-        static readonly string[] Motions=Clips.AllStates;
-        static readonly string[] Titles=new[]{"待机","小步慢跑","大步狂奔","探爪","拖动","追尾","摇晃","蜷睡","追赶","加速","传送门"}.Concat(Clips.FreeTitles).ToArray();
-        static readonly string[] FreeHints={
-            "张望 · 2.4 秒。先抬头，身体稍后跟上，尾尖慢半拍回摆。",
-            "伸懒腰 · 2 秒。前腿向前，肩背压低，停一拍后收回。",
-            "洗脸 · 2.4 秒。先抬爪，再低头，两次轻擦后放下。",
-            "扑玩 · 1.6 秒。蓄力、伸爪、落地，末帧接回放松姿态。"
-        };
+        // The first 15 tracks are portable. Only this procedural cat has the
+        // final three, which follow the preview's transport commands 15–17.
+        static readonly string[] Motions=ActionIndex.Slots;
+        static readonly string[] Titles=new[]{"待机","小步慢跑","大步狂奔","探爪","拖动","追尾","摇晃","蜷睡","追赶","加速","传送门"}
+            .Concat(Clips.FreeTitles).Concat(new[]{"弓背吼叫","玩球","舔毛"}).ToArray();
+        internal static int PlayId(string slot)
+        {
+            return new ActionIndex.Item{Id=slot}.PlayId;
+        }
+        internal static string SlotForPlay(int id)
+        {
+            if(id==21)return "roll";
+            if(id>=0 && id<Clips.AllStates.Length)return Motions[id];
+            return id>=18 && id<=20?Motions[id-3]:null;
+        }
         static readonly string[] Shapes={"body","legs","tail"};
         static readonly string[] Bones={"head","spine","front","back","sway"};
         static readonly int[] Limits={30,20,40,40,60};
         static readonly string[] Labels={"躯干","腿长","尾长","抬头","仰身","前腿","后腿","摆尾"};
-        static readonly Brush Leaf=new SolidColorBrush(Color.FromRgb(19,105,90));
-        static readonly Brush Pale=new SolidColorBrush(Color.FromRgb(204,227,219));
-        static readonly Brush Warning=new SolidColorBrush(Color.FromRgb(158,68,49));
+        static readonly Brush Accent=new SolidColorBrush(Color.FromRgb(185,67,39));
+        static readonly Brush Ink=new SolidColorBrush(Color.FromRgb(49,54,67));
+        static readonly Brush Inactive=new SolidColorBrush(Color.FromRgb(241,240,237));
+        static readonly Brush Line=new SolidColorBrush(Color.FromRgb(215,214,209));
+        static readonly Brush Warning=new SolidColorBrush(Color.FromRgb(166,52,41));
 
         sealed class Rig
         {
@@ -180,20 +190,61 @@ namespace MouseFeat
 
         internal static void Validate(string json) { new Reader(json).Read(); }
 
+        // A motion carries its resolved offsets only. Never replace another
+        // pet's proportions or the slot from which these keys were inherited.
+        internal static string ExportClip(string json,string slot)
+        {
+            var rig=new Reader(json??"").Read();
+            var source=rig.Source(slot);
+            if(source==null)return "";
+            var single=new Rig();
+            single.Clips.Add(slot,rig.Clips[source]);
+            return single.Json();
+        }
+
+        internal static string ReplaceClip(string json,string slot,string data)
+        {
+            if(!Motions.Contains(slot))throw new InvalidDataException("未知关节动作。");
+            var target=new Reader(json??"").Read();
+            if(data==""){
+                target.Clips.Remove(slot);
+                // A zero-offset key shields a procedural action from an
+                // inherited custom walk/run while keeping the other keys.
+                if(target.Source(slot)!=null)
+                    target.Clips[slot]=new List<double[]>{new double[Bones.Length]};
+            }else{
+                var single=new Reader(data).Read();
+                if(single.Clips.Count!=1 || !single.Clips.ContainsKey(slot) || single.Scale.Any(v=>v!=1))
+                    throw new InvalidDataException("只可导入当前动作的关节帧。");
+                target.Clips[slot]=single.Clips[slot];
+            }
+            return target.IsDefault?"":target.Json();
+        }
+
         // Count only authored keys. Procedural and inherited poses are still
         // playable, but should not inflate the template's coverage indicator.
         internal static int[] FrameCounts(string json)
         {
             var rig=new Reader(json??"").Read();
-            return Motions.Select(key=>rig.Clips.ContainsKey(key)?rig.Clips[key].Count:0).ToArray();
+            return Clips.AllStates.Select(key=>rig.Clips.ContainsKey(key)?rig.Clips[key].Count:0).ToArray();
         }
 
         internal FrameworkElement Root {get; private set;}
+        internal string SelectedSlot {get{return key;}}
+        internal int SelectedFrame {get{return frame;}}
+        Action editSelectedFrame;
+        internal Action EditSelectedFrame {
+            get{return editSelectedFrame;}
+            set{
+                editSelectedFrame=value;
+                Get<Button>("EditSelectedFrame").Visibility=value==null?Visibility.Collapsed:Visibility.Visible;
+            }
+        }
         internal double Phase {get {return (double)frame / Math.Max(1,frames.Items.Count);}}
         readonly Window owner;
         readonly Action<string> change,preview;
         readonly Slider[] sliders=new Slider[Labels.Length];
-        readonly TextBlock[] amounts=new TextBlock[Labels.Length];
+        readonly TextBox[] amounts=new TextBox[Labels.Length];
         readonly ComboBox motions,frames;
         Rig rig;
         string key="idle";
@@ -204,7 +255,7 @@ namespace MouseFeat
         void Message(string text,bool error=false)
         {
             var status=Get<TextBlock>("Feedback");
-            status.Foreground=error?Warning:Leaf;
+            status.Foreground=error?Warning:Ink;
             status.Text=text;
             status.ToolTip=text;
         }
@@ -222,6 +273,7 @@ namespace MouseFeat
             motions=Get<ComboBox>("Motion");
             frames=Get<ComboBox>("Keyframe");
             for(int i=0;i<Labels.Length;i++)AddSlider(i);
+            SetupRigging();
             motions.SelectionChanged+=(s,e)=>{
                 if(syncing || motions.SelectedIndex<0)return;
                 string name=Motions[motions.SelectedIndex];
@@ -238,22 +290,29 @@ namespace MouseFeat
             Get<Button>("ResetRig").Click+=(s,e)=>Try(()=>Load(""));
             Get<Button>("ApplyRig").Click+=(s,e)=>Try(apply);
             Get<Button>("ClearClip").Click+=(s,e)=>{
-                rig.Clips.Remove(key); frame=0; Publish(true);
+                if(!rig.Clips.ContainsKey(key))return;
+                Remember(); rig.Clips.Remove(key); frame=0; Publish(true);
             };
-            Get<Button>("AddFrame").Click+=(s,e)=>AddFrame();
+            Get<Button>("AddFrame").Click+=(s,e)=>AddFrame(false);
+            Get<Button>("Between").Click+=(s,e)=>AddFrame(true);
             Get<Button>("RemoveFrame").Click+=(s,e)=>RemoveFrame();
             Refresh();
-            Message("调整后即时预览，应用后保存到桌面。");
+            Message("拖动圆点调整当前帧");
         }
 
         void AddSlider(int i)
         {
             bool shape=i<Shapes.Length;
             int j=i-Shapes.Length;
-            var row=new DockPanel{Height=26};
-            var label=new TextBlock{Text=Labels[i],Width=45,FontSize=13,VerticalAlignment=VerticalAlignment.Center};
-            var amount=amounts[i]=new TextBlock{Width=54,TextAlignment=TextAlignment.Right,FontSize=12,Foreground=Leaf,VerticalAlignment=VerticalAlignment.Center};
+            var row=new DockPanel{Height=27};
+            var label=new TextBlock{Text=Labels[i],Width=43,FontSize=13,VerticalAlignment=VerticalAlignment.Center};
+            var amount=amounts[i]=new TextBox{Width=55,Height=24,MaxLength=8,FontSize=12,Foreground=Ink,
+                BorderBrush=Line,VerticalContentAlignment=VerticalAlignment.Center,TextAlignment=TextAlignment.Right,
+                Padding=new Thickness(2,0,4,0),Margin=new Thickness(8,0,0,0),ToolTip="输入数值后回车，方向键微调"};
             DockPanel.SetDock(amount,Dock.Right);
+            var unit=new TextBlock{Text=shape?"%":"°",FontSize=12,Width=15,HorizontalAlignment=HorizontalAlignment.Right,
+                Foreground=Ink,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(3,0,0,0)};
+            DockPanel.SetDock(unit,Dock.Right);
             var slider=sliders[i]=new Slider{
                 Minimum=shape?75:-Limits[j], Maximum=shape?125:Limits[j],
                 SmallChange=1,LargeChange=5,TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,
@@ -261,21 +320,23 @@ namespace MouseFeat
             };
             Root.RegisterName("Rig_"+(shape?Shapes[i]:Bones[j]),slider);
             System.Windows.Automation.AutomationProperties.SetName(slider,Labels[i]);
+            Root.RegisterName("Value_"+(shape?Shapes[i]:Bones[j]),amount);
+            System.Windows.Automation.AutomationProperties.SetName(amount,Labels[i]+unit.Text);
+            ConnectValue(i,slider,amount);
             slider.ValueChanged+=(s,e)=>{
                 if(syncing)return;
+                Remember();
+                if(!shape)activeBone=j;
                 bool newClip=!shape && !rig.Clips.ContainsKey(key);
                 if(shape)rig.Scale[i]=slider.Value/100.0;
                 else Editable()[frame][j]=slider.Value;
-                amount.Text=ValueLabel(i,slider.Value);
+                amount.Text=Number(slider.Value);
                 Publish(newClip);
             };
-            row.Children.Add(label);row.Children.Add(amount);row.Children.Add(slider);
+            row.Children.Add(label);row.Children.Add(unit);row.Children.Add(amount);row.Children.Add(slider);
             Get<StackPanel>(shape?"Shape":"Angles").Children.Add(row);
         }
-        static string ValueLabel(int i,double value)
-        {
-            return value.ToString("0.#",CultureInfo.CurrentCulture)+(i<Shapes.Length?"%":"°");
-        }
+        static string Number(double value) {return value.ToString("0.###",CultureInfo.CurrentCulture);}
         List<double[]> Editable()
         {
             var source=rig.Source(key);
@@ -283,13 +344,15 @@ namespace MouseFeat
             else if(source!=key)rig.Clips[key]=rig.Clips[source].Select(f=>(double[])f.Clone()).ToList();
             return rig.Clips[key];
         }
-        void AddFrame()
+        void AddFrame(bool between)
         {
             string source=rig.Source(key);
             if(source!=null && rig.Clips[source].Count>=MaxFrames)return;
+            if(between && (source==null || rig.Clips[source].Count<2))return;
+            Remember();
             var list=Editable();
             if(source!=null) {
-                var copy=(double[])list[frame].Clone();
+                var copy=between?Midpoint(list,frame):(double[])list[frame].Clone();
                 list.Insert(++frame,copy);
             }
             Publish(true);
@@ -298,17 +361,20 @@ namespace MouseFeat
         {
             List<double[]> list;
             if(!rig.Clips.TryGetValue(key,out list))return;
+            Remember();
             list.RemoveAt(frame);
             if(list.Count==0)rig.Clips.Remove(key);
             frame=Math.Max(0,Math.Min(frame,list.Count-1));
             Publish(true);
         }
-        void Publish(bool refresh)
+        void Publish(bool refresh,bool pin=true)
         {
             if(refresh)Refresh();
+            else UpdateBones();
             Try(()=>{
+                if(pin && PinFrame!=null)PinFrame();
                 change(rig.IsDefault?"":rig.Json());
-                Message("预览已更新，点击「应用到桌面」保存。");
+                Message("已更新预览 · 尚未应用到桌面");
             });
         }
         internal void SelectMotion(string name)
@@ -316,10 +382,12 @@ namespace MouseFeat
             if(syncing || name==key || Array.IndexOf(Motions,name)<0)return;
             key=name;frame=0;Refresh();
         }
-        void SelectFrame(int index)
+        internal void SelectFrame(int index)
         {
-            if(index<0 || index==frame)return;
+            if(index<0 || index>=frames.Items.Count)return;
             frame=index;Refresh();
+            if(PinFrame!=null)PinFrame();
+            Message("已定格 · 拖动圆点调整当前帧");
         }
         void Refresh()
         {
@@ -329,29 +397,37 @@ namespace MouseFeat
                 foreach(string name in Motions) {
                     var source=rig.Source(name);
                     string status=source==null?"内置":source!=name?"沿用"+Titles[Array.IndexOf(Motions,source)]:rig.Clips[name].Count+" 帧";
-                    string group=Clips.FreeStates.Contains(name)?"自由 · ":Clips.ChaseStates.Contains(name)?"互动 · ":"";
-                    motions.Items.Add(group+Titles[Array.IndexOf(Motions,name)]+"  ·  "+status);
+                    motions.Items.Add(Titles[Array.IndexOf(Motions,name)]+"  ·  "+status);
                 }
                 motions.SelectedIndex=Array.IndexOf(Motions,key);
-                Get<TextBlock>("Coverage").Text="自制 "+rig.Clips.Count+" / "+Motions.Length;
+                int portable=Clips.AllStates.Count(rig.Clips.ContainsKey);
+                Get<TextBlock>("Coverage").Text="通用 "+portable+" / "+Clips.AllStates.Length+
+                    "  ·  猫咪 "+(rig.Clips.Count-portable)+" / "+(Motions.Length-Clips.AllStates.Length);
                 string src=rig.Source(key);
                 int count=src==null?0:rig.Clips[src].Count;
                 frames.Items.Clear();
                 if(count==0)frames.Items.Add("内置姿态");
-                for(int i=0;i<count;i++)frames.Items.Add("第 "+(i+1)+" / "+count+" 帧");
+                for(int i=0;i<count;i++)frames.Items.Add((i+1)+" / "+count+" 帧");
                 frame=Math.Min(frame,Math.Max(0,count-1));
                 frames.SelectedIndex=frame;
                 frames.IsEnabled=count>1;
+                Get<Button>("AddFrame").Content=count==0?"＋ 存帧":"＋ 复制帧";
                 Get<Button>("AddFrame").IsEnabled=count<MaxFrames;
+                Get<Button>("Between").IsEnabled=count>1 && count<MaxFrames;
+                Get<Button>("Ghost").IsEnabled=count>1;
                 Get<Button>("RemoveFrame").IsEnabled=src==key;
                 Get<Button>("ClearClip").IsEnabled=src==key;
                 var timeline=Get<System.Windows.Controls.Primitives.UniformGrid>("Timeline");
                 timeline.Children.Clear();
-                timeline.Columns=Math.Max(1,count);
+                timeline.Columns=Math.Max(1,Math.Min(count,10));
+                timeline.Rows=count>10?2:1;
+                if(count>10)timeline.Columns=(count+1)/2;
+                timeline.Height=count==0?0:timeline.Rows*25;
                 for(int i=0;i<count;i++) {
                     int index=i;
-                    var dot=new Button{Padding=new Thickness(0),Margin=new Thickness(1,5,1,5),BorderThickness=new Thickness(0),
-                        Background=i==frame?Leaf:Pale,ToolTip="第 "+(i+1)+" 帧"};
+                    var dot=new Button{Padding=new Thickness(0),Margin=new Thickness(1),BorderThickness=new Thickness(0),
+                        Background=i==frame?Accent:Inactive,Foreground=i==frame?Brushes.White:Ink,Content=(i+1).ToString(),
+                        ToolTip="第 "+(i+1)+" 帧",FontSize=12};
                     System.Windows.Automation.AutomationProperties.SetName(dot,(string)dot.ToolTip);
                     dot.Click+=(s,e)=>SelectFrame(index);
                     timeline.Children.Add(dot);
@@ -363,23 +439,22 @@ namespace MouseFeat
                     // rounding the user's saved proportions or joint data.
                     double val=i<Shapes.Length?Math.Round(rig.Scale[i]*100,10):angles[i-Shapes.Length];
                     sliders[i].Value=val;
-                    amounts[i].Text=ValueLabel(i,val);
+                    amounts[i].Text=Number(val);
                 }
-                int free=Array.IndexOf(Clips.FreeStates,key);
-                Get<TextBlock>("Hint").Text=free>=0?FreeHints[free]:src==null?
-                    "拖动关节滑杆可添加第一帧。其他动作仍会自动播放。":src!=key?
-                    "此动作沿用已有关键帧。调整滑杆会创建独立副本，原动作保持不变。":count==1?
-                    "单帧会保持当前偏移。点「加帧」复制这一帧，再拖动滑杆制作变化。":
-                    "关键帧等间隔平滑衔接。走跑跟随步态，其余动作按自身周期播放。";
+                Get<TextBlock>("Hint").Text=Titles[Array.IndexOf(Motions,key)]+" · "+(src==null?
+                    "内置姿态，调整后自动存为首帧":src!=key?
+                    "修改后独立保存，原动作保持不变":count==1?"当前为固定偏移，复制帧可制作变化":"等时循环 · 平滑插值");
+                UpdateBones();
             } finally {syncing=false;}
         }
 
         internal void Load(string json)
         {
             var next=new Reader(json).Read();
+            Remember();
             rig=next; frame=0;
             key=Motions.FirstOrDefault(k=>rig.Clips.ContainsKey(k))??"idle";
-            Publish(true);
+            Publish(true,false);
             preview(key);
         }
         void Open()

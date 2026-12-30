@@ -1,14 +1,14 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-  Width="1080" Height="773" MinWidth="660" MinHeight="510" WindowStartupLocation="CenterScreen"
-  Title="MouseFeat · 桌宠工坊  v0.11.2" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#172D28"
-  Background="#F5F7F6" AllowDrop="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  Width="1224" Height="803" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterScreen"
+  Title="MouseFeat · 桌宠工坊  v0.14.0" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#262830"
+  Background="#F8F8F6" AllowDrop="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
-    <SolidColorBrush x:Key="Leaf" Color="#13695A"/>
-    <SolidColorBrush x:Key="Ink" Color="#203332"/>
-    <SolidColorBrush x:Key="Muted" Color="#60736E"/>
+    <SolidColorBrush x:Key="Leaf" Color="#B94327"/>
+    <SolidColorBrush x:Key="Ink" Color="#262830"/>
+    <SolidColorBrush x:Key="Muted" Color="#686B72"/>
     <Style TargetType="Button">
-      <Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#203332"/>
-      <Setter Property="BorderBrush" Value="#DFE6E2"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#262830"/>
+      <Setter Property="BorderBrush" Value="#E7E6E2"/><Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Padding" Value="13,7"/><Setter Property="Cursor" Value="Hand"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="FontSize" Value="13"/><Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Template">
@@ -19,7 +19,7 @@
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#549F89"/><Setter TargetName="Frame" Property="Opacity" Value=".82"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#D07A5D"/><Setter TargetName="Frame" Property="Opacity" Value=".88"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Opacity" Value=".64"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value=".47"/></Trigger>
             </ControlTemplate.Triggers>
@@ -28,7 +28,7 @@
       </Setter>
     </Style>
     <Style x:Key="Flat" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#176E5E"/>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#B94327"/>
     </Style>
 
     <Style TargetType="Slider">
@@ -41,11 +41,11 @@
               <Border Height="5" Background="#E5ECE8" CornerRadius="3"/>
               <Track x:Name="PART_Track" VerticalAlignment="Center">
                 <Track.DecreaseRepeatButton>
-                  <RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#20846D" Height="5" CornerRadius="3"/></ControlTemplate></RepeatButton.Template></RepeatButton>
+                  <RepeatButton Command="Slider.DecreaseLarge"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="#B94327" Height="5" CornerRadius="3"/></ControlTemplate></RepeatButton.Template></RepeatButton>
                 </Track.DecreaseRepeatButton>
                 <Track.Thumb>
                   <Thumb Width="17" Height="17" Cursor="Hand">
-                    <Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="White" Stroke="#187361" StrokeThickness="4"/></ControlTemplate></Thumb.Template>
+                    <Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="White" Stroke="#B94327" StrokeThickness="4"/></ControlTemplate></Thumb.Template>
                   </Thumb>
                 </Track.Thumb>
                 <Track.IncreaseRepeatButton>
@@ -64,25 +64,62 @@
           <ControlTemplate TargetType="CheckBox">
             <Grid Height="36">
               <ContentPresenter VerticalAlignment="Center"/>
-              <Border HorizontalAlignment="Right" Width="37" Height="22" Background="#C1CEC9" CornerRadius="12" x:Name="Switch">
+              <Border HorizontalAlignment="Right" Width="37" Height="22" Background="#DEDAD5" CornerRadius="12" x:Name="Switch">
                 <Ellipse x:Name="Knob" Margin="3" Height="16" Width="16" HorizontalAlignment="Left" Fill="White"/>
               </Border>
             </Grid>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsChecked" Value="True"><Setter TargetName="Switch" Property="Background" Value="#197864"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="Switch" Property="Background" Value="#B94327"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".46"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
-    <Style TargetType="ComboBox"><Setter Property="Height" Value="30"/><Setter Property="Padding" Value="8,4"/><Setter Property="FontSize" Value="13"/></Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Height" Value="30"/><Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#262830"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton x:Name="Trigger" Focusable="False" ClickMode="Press" Cursor="Hand"
+                  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Box" Background="#FAFAF8" BorderBrush="#E7E6E2" BorderThickness="1" CornerRadius="7">
+                      <Path Data="M0 0 L4 4 L8 0" Stroke="#686B72" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#D07A5D"/></Trigger>
+                      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#B94327"/></Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                  VerticalAlignment="Center" Margin="10,0,25,0" IsHitTestVisible="False" ClipToBounds="True"/>
+              <Popup x:Name="PART_Popup" AllowsTransparency="True" Focusable="False" Placement="Bottom"
+                  IsOpen="{TemplateBinding IsDropDownOpen}">
+                <Border Background="White" BorderBrush="#DEDAD5" BorderThickness="1" CornerRadius="7" Padding="3"
+                    MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Trigger" Property="Opacity" Value=".55"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Para" TargetType="TextBlock">
       <Setter Property="Margin" Value="0,7,0,22"/><Setter Property="LineHeight" Value="23"/>
-      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Foreground" Value="#526D65"/>
+      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Foreground" Value="#686B72"/>
     </Style>
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="Background" Value="#176C59"/><Setter Property="BorderBrush" Value="#176C59"/>
+      <Setter Property="Background" Value="#B94327"/><Setter Property="BorderBrush" Value="#B94327"/>
       <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
     <Style x:Key="LineArt" TargetType="Path">
@@ -97,27 +134,9 @@
     <Style x:Key="Filter" TargetType="Button" BasedOn="{StaticResource Flat}">
       <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="13,6"/>
     </Style>
-    <Style x:Key="Section" TargetType="Button" BasedOn="{StaticResource Flat}">
-      <Setter Property="Height" Value="42"/><Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Margin" Value="0,2"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
-    </Style>
-    <Style x:Key="ResourceCard" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Margin" Value="7,0"/>
-      <Setter Property="Padding" Value="16,8"/>
-    </Style>
-    <Style x:Key="ResourceName" TargetType="TextBlock">
-      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
-    </Style>
-    <Style x:Key="Caption" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#60726C"/>
-      <Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="Margin" Value="0,4,0,0"/>
-    </Style>
-    <Style x:Key="Symbol" TargetType="Border">
-      <Setter Property="Width" Value="40"/><Setter Property="Height" Value="40"/><Setter Property="CornerRadius" Value="12"/>
-      <Setter Property="Margin" Value="0,0,14,0"/>
-    </Style>
+    <Style x:Key="Caption" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#686B72"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="Margin" Value="0,5,0,0"/></Style>
     <Style x:Key="Paper" TargetType="Border">
-      <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#DFE6E2"/>
+      <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="#E7E6E2"/>
       <Setter Property="CornerRadius" Value="15"/><Setter Property="BorderThickness" Value="1"/>
     </Style>
     <Style x:Key="Card" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -130,55 +149,194 @@
               <ContentPresenter/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#429B81"/></Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#176C59"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#DA987E"/><Setter TargetName="CardFrame" Property="Background" Value="#FFFDFB"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="CardFrame" Property="BorderBrush" Value="#B94327"/></Trigger>
               <Trigger Property="IsPressed" Value="True"><Setter TargetName="CardFrame" Property="Opacity" Value=".78"/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="RailTitle" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#838389"/><Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="14,17,0,6"/>
+    </Style>
+    <Style x:Key="Section" TargetType="Button" BasedOn="{StaticResource Flat}">
+      <Setter Property="Height" Value="40"/><Setter Property="FontSize" Value="14"/>
+      <Setter Property="Margin" Value="0,1"/><Setter Property="Foreground" Value="#50525A"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="RailBg" CornerRadius="10" Background="{TemplateBinding Background}">
+              <DockPanel Margin="14,0" VerticalAlignment="Center">
+                <Path Margin="0,0,12,0" Width="20" Height="20" VerticalAlignment="Center" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                  Data="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RailBg" Property="Background" Value="#F7F1EC"/><Setter Property="Foreground" Value="#AE3C21"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="RailBg" Property="BorderThickness" Value="1"/><Setter TargetName="RailBg" Property="BorderBrush" Value="#E7B6A4"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RailBg" Property="Opacity" Value=".5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="PageHeading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="26"/><Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="#24252C"/>
+    </Style>
+    <Style x:Key="Subheading" TargetType="TextBlock" BasedOn="{StaticResource PageHeading}">
+      <Setter Property="FontSize" Value="18"/>
+    </Style>
+    <Style x:Key="GuideText" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13"/><Setter Property="LineHeight" Value="22"/><Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="#686B72"/><Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <Style x:Key="PanelLink" TargetType="Button" BasedOn="{StaticResource Card}">
+      <Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="14"/>
+    </Style>
   </Window.Resources>
   <Viewbox Stretch="Uniform">
-    <Grid Name="Shell" Width="1064" Height="732" Background="#F5F7F6">
-      <Border Background="#FFFFFF" Height="68" VerticalAlignment="Top" BorderThickness="0,0,0,1" BorderBrush="#E2E9E6">
-        <DockPanel Margin="32,0">
-          <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Orientation="Horizontal">
-            <Button Name="SwitchStudio" Style="{StaticResource Flat}" ToolTip="打开另一个独立作品库">
-              <StackPanel Orientation="Horizontal">
-                <Path Style="{StaticResource Stroke}" Data="M1,5 L15,5 11,1 M15,11 L1,11 5,15"/>
-                <TextBlock Name="SwitchTitle" Text="切换到 3D 工坊"/>
-              </StackPanel>
-            </Button>
-            <Border Width="1" Background="#E1E8E4" Margin="8,6,12,6" Visibility="{Binding Visibility,ElementName=SwitchStudio}"/>
-            <Button Name="Pause" Style="{StaticResource Flat}" Foreground="#49605A" Content="暂停跟随"/>
-            <Button Name="Interactions" Style="{StaticResource Flat}" Foreground="#354C46" ToolTip="鼠标指令、指针道具、文字避让和快捷键">
-              <StackPanel Orientation="Horizontal">
-                <Path Style="{StaticResource Stroke}" Data="M1,4 H5 M9,4 H16 M1,12 H9 M13,12 H16 M5,4 A2,2 0 1 0 9,4 A2,2 0 1 0 5,4 M9,12 A2,2 0 1 0 13,12 A2,2 0 1 0 9,12"/>
-                <TextBlock Text="全局设置"/>
-              </StackPanel>
-            </Button>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Border Background="#176C59" Width="36" Height="36" CornerRadius="11" Name="Mark">
-              <Canvas Width="26" Height="26">
-                <Ellipse Width="5.4" Height="7" Canvas.Left="1" Canvas.Top="7" Fill="#FFFFF2"/>
-                <Ellipse Width="5.4" Height="7" Canvas.Left="7" Canvas.Top="2" Fill="#FFFFF2"/>
-                <Ellipse Width="5.4" Height="7" Canvas.Left="14" Canvas.Top="2" Fill="#FFFFF2"/>
-                <Ellipse Width="5.4" Height="7" Canvas.Left="20" Canvas.Top="7" Fill="#FFFFF2"/>
-                <Path Fill="#FFFFF2" Data="M 5 19 Q 13 4 21 19 Q 24 26 13 23 Q 2 26 5 19"/>
+    <Grid Name="Shell" Width="1208" Height="762" Background="#F8F8F6">
+
+      <Border Width="188" HorizontalAlignment="Left" Background="#FFFFFF" BorderBrush="#EAE9E5" BorderThickness="0,0,1,0">
+        <Grid Margin="14,0">
+          <StackPanel Margin="0,25,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,22">
+              <Canvas Width="35" Height="34">
+                <Path Fill="#24252D" Data="M2,17 L3,4 Q3,1 6,3 L13,8 Q18,7 22,8 L29,3 Q32,1 32,5 L33,18 C36,36 -1,36 2,17Z"/>
+                <Ellipse Canvas.Left="8" Canvas.Top="15" Width="6" Height="7" Fill="#FFD382"/>
+                <Ellipse Canvas.Left="21" Canvas.Top="15" Width="6" Height="7" Fill="#FFD382"/>
+                <Ellipse Canvas.Left="11" Canvas.Top="16" Width="2" Height="5" Fill="#24252D"/>
+                <Ellipse Canvas.Left="24" Canvas.Top="16" Width="2" Height="5" Fill="#24252D"/>
+                <Path Fill="#F38760" Data="M15 22 L20 22 L17.5 24 Z"/>
               </Canvas>
-            </Border>
-            <TextBlock Text="MouseFeat" FontSize="22" FontFamily="Segoe UI" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0,0,2"/>
-            <Border Background="#E5F3ED" Name="ModeBadge" CornerRadius="6" Padding="10,4" Margin="14,0,0,0" VerticalAlignment="Center">
-              <TextBlock Name="WorkspaceTitle" Text="2D 工坊" FontWeight="SemiBold" Foreground="#176C59" FontSize="13"/>
-            </Border>
+              <TextBlock Text="MouseFeat" FontFamily="Segoe UI" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Margin="8,0,0,2"/>
+            </StackPanel>
+            <Button Name="SwitchStudio" Height="41" Margin="2,0,2,14" Background="#FAFAF8" Padding="11,0" HorizontalContentAlignment="Stretch">
+
+              <DockPanel VerticalAlignment="Center">
+                <Path Name="SwitchGlyph" DockPanel.Dock="Right" Data="M1 4 H15 L11 0 M15 10 H1 L5 14" Stroke="#64666B" StrokeThickness="1.4" StrokeLineJoin="Round" VerticalAlignment="Center"/>
+                <Path Data="M2 6 L10 2 L18 6 V14 L10 18 L2 14 Z M2 6 L10 10 L18 6 M10 10 V18" Style="{StaticResource Stroke}" Stroke="#373941"/>
+                <TextBlock Name="WorkspaceTitle" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Button>
+            <StackPanel Name="LibraryNav">
+              <TextBlock Text="工作区" Style="{StaticResource RailTitle}"/>
+              <Button Name="HomeNav" Content="首页" Tag="M2 9 L10 2 L18 9 V17 Q18 18 17 18 H12 V12 H8 V18 H3 Q2 18 2 17 Z" Style="{StaticResource Section}" Height="46" Margin="0,2"/>
+              <Button Name="LibraryPageNav" Content="桌宠库" Tag="M2 2 H8 V8 H2 Z M12 2 H18 V8 H12 Z M2 12 H8 V18 H2 Z M12 12 H18 V18 H12 Z" Style="{StaticResource Section}" Height="46" Margin="0,2"/>
+              <Button Name="CreateNav" Content="创作中心" Tag="M4 13 L15 2 Q16 1 17.5 2.5 Q19 4 18 5 L7 16 L2 18 Z M13 4 L16 7 M11 18 H18" Style="{StaticResource Section}" Height="46" Margin="0,2"/>
+              <Button Name="LearnNav" Content="使用指南" Tag="M10 5 Q6 2 2 3 V16 Q6 15 10 18 Q14 15 18 16 V3 Q14 2 10 5 V18" Style="{StaticResource Section}" Height="46" Margin="0,2"/>
+            </StackPanel>
+            <StackPanel Name="Navigation" Visibility="Collapsed">
+              <TextBlock Text="行为" Style="{StaticResource RailTitle}"/>
+              <Button Name="FollowTab" Content="跟随与显示" Tag="M3 2 L17 9 L11 11 L9 17 Z M11 11 L17 17" Style="{StaticResource Section}"/>
+              <Button Name="RuleTab" Content="追赶规则" Tag="M2 15 Q4 5 10 7 T18 4 M13 2 L18 4 L17 9 M3 13 A2 2 0 1 0 3 17 A2 2 0 1 0 3 13" Style="{StaticResource Section}"/>
+              <Button Name="ActivityTab" Content="自由行为" Tag="M2 10 C2 3 9 3 12 8 S18 15 19 10 C18 5 14 5 10 10 S3 17 2 10 Z" Style="{StaticResource Section}"/>
+              <TextBlock Text="动作" Style="{StaticResource RailTitle}"/>
+              <Button Name="ActionTab" Content="动作编辑" Tag="M7 4 H18 M7 10 H18 M7 16 H18 M2 4 H3 M2 10 H3 M2 16 H3" Style="{StaticResource Section}"/>
+              <Button Name="BindingsTab" Content="事件绑定" Tag="M7 6 L10 3 A5 5 0 0 1 17 10 L14 13 M13 14 L10 17 A5 5 0 0 1 3 10 L6 7 M7 13 L13 7" Style="{StaticResource Section}"/>
+              <Button Name="RigTab" Content="关节动画" Tag="M4 12 L11 5 M8 16 L15 9 M4 12 C0 10 0 17 3 16 C3 20 9 20 8 16 M11 5 C9 1 16 0 16 3 C20 3 20 10 15 9" Style="{StaticResource Section}"/>
+              <TextBlock Text="创作" Style="{StaticResource RailTitle}"/>
+              <Button Name="SkinTab" Content="外观设计" Tag="M10 2 C-1 2 -1 18 10 18 C15 18 10 13 15 13 C21 13 19 2 10 2 Z M5 10 H6 M8 6 H9 M13 7 H14" Style="{StaticResource Section}"/>
+              <Button Name="AssistantTab" Content="AI 创作" Tag="M8 3 Q8 10 1 11 Q8 12 8 19 Q9 12 16 11 Q9 10 8 3 Z M16 1 V7 M13 4 H19" Style="{StaticResource Section}"/>
+              <Button Name="TemplateTab" Content="作品与道具" Tag="M2 6 L10 2 L18 6 V14 L10 18 L2 14 Z M2 6 L10 10 L18 6 M10 10 V18" Style="{StaticResource Section}"/>
+            </StackPanel>
           </StackPanel>
-        </DockPanel>
+          <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,18">
+            <Border Background="#EBEAE7" Height="1" Margin="10,0,10,10"/>
+            <Button Name="Pause" Content="暂停跟随" Tag="M10 1.8 A8.2 8.2 0 1 0 10 18.2 A8.2 8.2 0 1 0 10 1.8 M8 7 V13 M12 7 V13" Style="{StaticResource Section}"/>
+            <Button Name="Interactions" Content="全局设置" Tag="M2 5 H5 M9 5 H18 M2 15 H11 M15 15 H18 M7 2.7 A2.3 2.3 0 1 0 7 7.3 A2.3 2.3 0 1 0 7 2.7 M13 12.7 A2.3 2.3 0 1 0 13 17.3 A2.3 2.3 0 1 0 13 12.7" Style="{StaticResource Section}"/>
+            <TextBlock Margin="15,10,0,0" FontSize="11" FontFamily="Segoe UI" Foreground="#898A91" Text="MouseFeat    /    v0.14.0"/>
+          </StackPanel>
+        </Grid>
       </Border>
-      <Grid Name="Home" Margin="32,90,32,24">
+      <Grid Name="StartPage" Margin="224,28,36,32" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="24"/><RowDefinition Height="336"/><RowDefinition Height="82"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TextBlock Text="首页" Style="{StaticResource PageHeading}"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Ellipse Name="LiveDot" Width="7" Height="7" Fill="#448364" Margin="0,0,8,0"/>
+          <TextBlock Name="DesktopPet" Foreground="#5D6069" FontSize="13" MaxWidth="380" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          <Button Name="ManageDesktop" Margin="10,0,0,0" Content="调整当前桌宠  ›" FontSize="13" Padding="10,5" ToolTip="打开正在使用的作品，调整大小和行为"/>
+        </StackPanel>
+        <Border Name="Panorama" Grid.Row="2" CornerRadius="22" Background="#FFE5BF">
+          <Grid>
+            <Image Name="PlayArt" Width="427" Height="290" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="466,12,0,0" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
+            <StackPanel Margin="46,0,0,6" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M7 2 H16 Q21 2 22 12 Q23 18 19 16 L15 13 H8 L4 16 Q0 18 1 12 Q2 2 7 2 Z M5 8 H10 M7.5 5.5 V10.5 M15 9 H15.5 M18 6 H18.5" Style="{StaticResource LineArt}" Stroke="#A63E22"/>
+                <TextBlock Text="互动场景" FontWeight="SemiBold" Foreground="#A63E22" Margin="9,0,0,0"/>
+              </StackPanel>
+              <TextBlock Name="PlayTitle" Text="黑猫追激光" FontSize="39" FontWeight="Bold" Foreground="#28252E" Margin="-2,12,0,8"/>
+              <TextBlock Name="PlayIntro" Text="进入试玩后，在画布里移动鼠标。" Foreground="#634F49" FontSize="15"/>
+              <Button Name="StartPlay" Height="44" Padding="21,0" Background="#292932" BorderThickness="0" Foreground="White" Margin="0,28,0,0" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                  <Path Data="M2 1 Q2 -1 4 0 L14 6 Q16 7 14 8 L4 14 Q2 15 2 13 Z" Fill="#FFF" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                  <TextBlock Text="开始试玩" FontSize="14" FontWeight="SemiBold"/>
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <DockPanel Grid.Row="3" Margin="0,7,0,0" VerticalAlignment="Center">
+          <Button Name="LearnLink" DockPanel.Dock="Right" Style="{StaticResource Flat}" Padding="12,6,2,6" Foreground="#666973">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="使用指南" Margin="0,0,10,0"/><Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/></StackPanel>
+          </Button>
+          <TextBlock Text="快速开始" Style="{StaticResource Subheading}"/>
+        </DockPanel>
+        <UniformGrid Grid.Row="4" Columns="3" Rows="1" Margin="-8,0">
+          <Button Name="BrowsePets" Style="{StaticResource PanelLink}" Margin="8,0">
+              <Grid Margin="8">
+                <Grid.RowDefinitions><RowDefinition Height="123"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border Background="#FFF2DC" CornerRadius="11">
+                  <Image Name="ArtShelf" Width="153" Height="110" Stretch="Uniform"/>
+                </Border>
+                <Grid Grid.Row="1" Margin="12,0,14,0">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontWeight="SemiBold" FontSize="17" Text="挑选桌宠"/>
+                    <TextBlock Style="{StaticResource Caption}" Text="先预览，再应用到桌面" FontSize="13"/>
+                  </StackPanel>
+                  <Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </Grid>
+            </Button>
+          <Button Name="StartCreate" Style="{StaticResource PanelLink}" Margin="8,0">
+              <Grid Margin="8">
+                <Grid.RowDefinitions><RowDefinition Height="123"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border Background="#DFF2ED" CornerRadius="11">
+                  <Image Name="ArtFilm" Width="153" Height="110" Stretch="Uniform"/>
+                </Border>
+                <Grid Grid.Row="1" Margin="12,0,14,0">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontWeight="SemiBold" FontSize="17" Text="创作中心"/>
+                    <TextBlock Style="{StaticResource Caption}" Text="制作动作与自定义外观" FontSize="13"/>
+                  </StackPanel>
+                  <Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </Grid>
+            </Button>
+          <Button Name="StartAI" Style="{StaticResource PanelLink}" Margin="8,0">
+              <Grid Margin="8">
+                <Grid.RowDefinitions><RowDefinition Height="123"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border Background="#F0EAFB" CornerRadius="11">
+                  <Image Name="ArtWand" Width="153" Height="110" Stretch="Uniform"/>
+                </Border>
+                <Grid Grid.Row="1" Margin="12,0,14,0">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontWeight="SemiBold" FontSize="17" Text="AI 创作"/>
+                    <TextBlock Style="{StaticResource Caption}" Text="用一句话改造墨团" FontSize="13"/>
+                  </StackPanel>
+                  <Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </Grid>
+            </Button>
+        </UniformGrid>
+      </Grid>
+      <Grid Name="Home" Margin="224,28,36,18" Visibility="Collapsed">
         <Grid.RowDefinitions>
-          <RowDefinition Height="52"/><RowDefinition Height="*"/><RowDefinition Height="120"/>
+          <RowDefinition Height="52"/><RowDefinition Height="64"/><RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <DockPanel>
           <Button Name="ImportButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Height="38" Margin="12,0,0,0" Padding="16,6">
@@ -187,78 +345,195 @@
               <TextBlock Name="ImportTitle" Text="导入作品"/>
             </StackPanel>
           </Button>
-          <Border DockPanel.Dock="Right" BorderBrush="#DFE6E2" Background="White" CornerRadius="9" Height="38" Width="196" BorderThickness="1">
+          <Border DockPanel.Dock="Right" BorderBrush="#E7E6E2" Background="White" CornerRadius="9" Height="38" Width="196" BorderThickness="1">
             <DockPanel Margin="11,0,5,0">
-              <Path Style="{StaticResource Stroke}" Stroke="#758882" Data="M1,6.5 A5.5,5.5 0 1 0 12,6.5 A5.5,5.5 0 1 0 1,6.5 M11,11 L15,15"/>
+              <Path Style="{StaticResource Stroke}" Stroke="#686B72" Data="M1,6.5 A5.5,5.5 0 1 0 12,6.5 A5.5,5.5 0 1 0 1,6.5 M11,11 L15,15"/>
               <Button DockPanel.Dock="Right" Name="ClearSearch" Content="×" Padding="5,1" FontSize="16" Style="{StaticResource Flat}" Visibility="Collapsed" ToolTip="清空搜索"/>
               <Grid>
-                <TextBlock Name="SearchHint" Text="搜索当前工坊" Foreground="#71857E" FontSize="13" VerticalAlignment="Center"/>
+                <TextBlock Name="SearchHint" Text="搜索名称或标签" Foreground="#686B72" FontSize="13" VerticalAlignment="Center"/>
                 <TextBox Name="Search" BorderThickness="0" VerticalContentAlignment="Center" FontSize="13" Background="Transparent" MaxLength="60" AutomationProperties.Name="搜索当前工坊"/>
               </Grid>
             </DockPanel>
           </Border>
-          <TextBlock Text="桌宠库" FontSize="25" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,24,2"/>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Name="All" Content="全部" Style="{StaticResource Filter}"/>
-            <Button Name="Mine" Content="个人库" Style="{StaticResource Filter}" Margin="6,0,0,0"/>
+          <StackPanel>
+            <TextBlock Text="桌宠库" Style="{StaticResource PageHeading}"/>
+            <TextBlock Name="LibraryCurrent" FontSize="12" Margin="1,4,0,0" Foreground="#686B72" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </DockPanel>
-        <Grid Grid.Row="1" Margin="-7,12,-7,0">
+        <DockPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,8,0,0">
+          <ComboBox DockPanel.Dock="Right" Width="156" Name="TagFilter" Height="35" FontSize="13" AutomationProperties.Name="按标签筛选"/>
+          <Border HorizontalAlignment="Left" Background="#EFEEEB" CornerRadius="10" Padding="3">
+            <StackPanel Orientation="Horizontal">
+              <Button Name="All" Style="{StaticResource Filter}" Height="32"/>
+              <Button Name="BuiltIn" Style="{StaticResource Filter}" Height="32"/>
+              <Button Name="Mine" Style="{StaticResource Filter}" Height="32"/>
+            </StackPanel>
+          </Border>
+        </DockPanel>
+        <Grid Grid.Row="2" Margin="-7,6,-7,0">
           <ScrollViewer Name="Shelf" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
             <WrapPanel Name="Cards" ItemWidth="337" Orientation="Horizontal" VerticalAlignment="Top"/>
           </ScrollViewer>
           <StackPanel Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
-            <Path Data="M2,13 V6 Q2,3 6,3 H16 L21,8 H38 Q41,8 41,11 V13 M1,14 H43 L40,32 Q40,35 36,35 H8 Q4,35 4,32 Z M18,21 H26" Stroke="#689D8E" StrokeThickness="2" StrokeLineJoin="Round" HorizontalAlignment="Center"/>
+            <Path Data="M2,13 V6 Q2,3 6,3 H16 L21,8 H38 Q41,8 41,11 V13 M1,14 H43 L40,32 Q40,35 36,35 H8 Q4,35 4,32 Z M18,21 H26" Stroke="#D07A5D" StrokeThickness="2" StrokeLineJoin="Round" HorizontalAlignment="Center"/>
             <TextBlock Name="LibraryStatus" FontSize="17" TextAlignment="Center" Margin="0,14,0,6" FontWeight="SemiBold"/>
-            <TextBlock Name="EmptyHint" TextAlignment="Center" Foreground="#64756F" FontSize="13"/>
+            <TextBlock Name="EmptyHint" TextAlignment="Center" Foreground="#686B72" FontSize="13"/>
             <Button Name="EmptyAll" Content="查看全部作品" Margin="0,16,0,0" HorizontalAlignment="Center"/>
           </StackPanel>
         </Grid>
-        <Grid Grid.Row="2">
-          <TextBlock Text="创作工具" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Top" Margin="0,7"/>
-          <UniformGrid Columns="3" Margin="-7,41,-7,0" Rows="1">
-            <Button Name="ExampleCard" Style="{StaticResource ResourceCard}">
-              <DockPanel>
-                <Border Style="{StaticResource Symbol}" Background="#EEE9FC">
-                  <Path Data="M1,1 H19 V19 H1 Z M1,6 H19 M1,14 H19 M6,1 V6 M14,1 V6 M6,14 V19 M14,14 V19" Style="{StaticResource LineArt}" Stroke="#715AA8"/>
-                </Border>
-                <StackPanel VerticalAlignment="Center">
-                  <TextBlock Name="ExampleTitle" Text="墨团逐帧示例" Style="{StaticResource ResourceName}"/>
-                  <TextBlock Name="ExampleCaption" Style="{StaticResource Caption}" Text="查看 15 组动作与原始帧图"/>
-                </StackPanel>
-              </DockPanel>
-            </Button>
-            <Button Name="Guide" Style="{StaticResource ResourceCard}">
-              <DockPanel>
-                <Border Style="{StaticResource Symbol}" Background="#FCEFD8">
-                  <Path Data="M1,19 L2,14 15,1 Q16,0 17,1 L20,4 6,18 Z M12,4 L16,8 M2,14 L6,18 M10,19 H20" Style="{StaticResource LineArt}" Stroke="#A7722F"/>
-                </Border>
-                <StackPanel VerticalAlignment="Center">
-                  <TextBlock Name="GuideTitle" Style="{StaticResource ResourceName}" Text="动画制作指南"/>
-                  <TextBlock Name="GuideCaption" Style="{StaticResource Caption}" Text="画布、分镜、帧数与 AI 提示词"/>
-                </StackPanel>
-              </DockPanel>
-            </Button>
-            <Button Name="Kit" Style="{StaticResource ResourceCard}">
-              <DockPanel>
-                <Border Style="{StaticResource Symbol}" Background="#E1F1EB">
-                  <Path Data="M10,1 V14 M5,9 L10,14 15,9 M1,13 V19 H19 V13" Style="{StaticResource LineArt}" Stroke="#176C59"/>
-                </Border>
-                <StackPanel VerticalAlignment="Center">
-                  <TextBlock Name="KitTitle" Text="导出 2D 模板" Style="{StaticResource ResourceName}"/>
-                  <TextBlock Name="KitCaption" Text="离线绘制工具与空白帧条" Style="{StaticResource Caption}"/>
-                </StackPanel>
-              </DockPanel>
-            </Button>
-          </UniformGrid>
-        </Grid>
       </Grid>
-      <Grid Name="Subpage" Margin="32,81,32,24" Visibility="Collapsed">
-        <DockPanel Height="49" VerticalAlignment="Top">
+      <Grid Name="CreatePage" Margin="224,28,36,34" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="26"/><RowDefinition Height="*"/><RowDefinition Height="20"/><RowDefinition Height="108"/></Grid.RowDefinitions>
+        <TextBlock Text="创作中心" Style="{StaticResource PageHeading}"/>
+        <Button Name="Kit" HorizontalAlignment="Right" VerticalAlignment="Center" Height="39" Padding="15,0">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Stroke}" Data="M8 1 V11 M3 6 L8 11 L13 6 M1 11 V16 H15 V11"/>
+            <TextBlock Name="KitTitle" FontWeight="SemiBold"/>
+          </StackPanel>
+        </Button>
+        <Grid Grid.Row="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="418"/><ColumnDefinition Width="22"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Paper}" Padding="10">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="136"/></Grid.RowDefinitions>
+              <Border Background="#F7EBD6" CornerRadius="11" Name="StudyPanel">
+                <Grid>
+                  <TextBlock Name="StudyCaption" Text="墨团  /  探爪" VerticalAlignment="Top" Margin="20" FontSize="13" FontWeight="SemiBold" Foreground="#7E573D"/>
+                  <TextBlock Name="StudyFrameLabel" Foreground="#8C6A50" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="20" FontWeight="SemiBold" FontSize="12"/>
+                  <Image Name="StudyCat" Width="358" Margin="0,38,0,62" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                  <UniformGrid Name="StudyFrames" Rows="1" Columns="6" Margin="15" Height="50" VerticalAlignment="Bottom"/>
+                </Grid>
+              </Border>
+              <StackPanel Grid.Row="1" Margin="14,16,14,4">
+                <TextBlock Name="ExampleTitle" Style="{StaticResource Subheading}"/>
+                <TextBlock Name="ExampleCaption" Style="{StaticResource GuideText}"/>
+                <Button Name="ExampleCard" Content="打开完整示例" Style="{StaticResource Primary}" Margin="0,15,0,0" Height="39"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Grid Grid.Column="2">
+            <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+            <TextBlock Text="选择创作方式" Style="{StaticResource Subheading}" VerticalAlignment="Top" Margin="1,4,0,0"/>
+            <Grid Grid.Row="1"><Button Name="CreateMotion" Style="{StaticResource PanelLink}" Margin="0,0,0,12">
+            <DockPanel Margin="21,0,24,0">
+              <Grid Width="46" Height="46" Margin="0,0,17,0"><Border Background="#DDF1EB" CornerRadius="14"/>
+              <Viewbox Width="24" Height="24"><Path Data="M7 4 H18 M7 10 H18 M7 16 H18 M2 4 H3 M2 10 H3 M2 16 H3" Style="{StaticResource LineArt}" Stroke="#373640"/></Viewbox></Grid>
+              <Grid DockPanel.Dock="Right" Width="20"><Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/></Grid>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Name="MotionToolTitle" FontWeight="SemiBold" FontSize="16" Text="关节与关键帧"/>
+                <TextBlock Name="MotionToolCaption" Style="{StaticResource Caption}" FontSize="13" Text="旋转骨架，逐帧调整姿态"/>
+              </StackPanel>
+            </DockPanel>
+          </Button></Grid>
+            <Grid Grid.Row="2"><Button Name="CreateSkin" Style="{StaticResource PanelLink}" Margin="0,0,0,12">
+            <DockPanel Margin="21,0,24,0">
+              <Grid Width="46" Height="46" Margin="0,0,17,0"><Border Background="#FFEADA" CornerRadius="14"/>
+              <Viewbox Width="24" Height="24"><Path Data="M10 2 C-1 2 -1 18 10 18 C15 18 10 13 15 13 C21 13 19 2 10 2 Z M5 10 H6 M8 6 H9 M13 7 H14" Style="{StaticResource LineArt}" Stroke="#373640"/></Viewbox></Grid>
+              <Grid DockPanel.Dock="Right" Width="20"><Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/></Grid>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock  FontWeight="SemiBold" FontSize="16" Text="外观设计"/>
+                <TextBlock  Style="{StaticResource Caption}" FontSize="13" Text="给墨团换毛色、画花纹、戴配饰"/>
+              </StackPanel>
+            </DockPanel>
+          </Button></Grid>
+            <Grid Grid.Row="3"><Button Name="CreateAI" Style="{StaticResource PanelLink}" Margin="0,0,0,12">
+            <DockPanel Margin="21,0,24,0">
+              <Grid Width="46" Height="46" Margin="0,0,17,0"><Border Background="#EDE7FB" CornerRadius="14"/>
+              <Viewbox Width="24" Height="24"><Path Data="M8 3 Q8 10 1 11 Q8 12 8 19 Q9 12 16 11 Q9 10 8 3 Z M16 1 V7 M13 4 H19" Style="{StaticResource LineArt}" Stroke="#373640"/></Viewbox></Grid>
+              <Grid DockPanel.Dock="Right" Width="20"><Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/></Grid>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock  FontWeight="SemiBold" FontSize="16" Text="AI 创作"/>
+                <TextBlock  Style="{StaticResource Caption}" FontSize="13" Text="从描述生成方案，预览后保存"/>
+              </StackPanel>
+            </DockPanel>
+          </Button></Grid>
+            <Grid Grid.Row="4" Margin="0,0,0,-12"><Button Name="CreateImport" Style="{StaticResource PanelLink}" Margin="0,0,0,12">
+            <DockPanel Margin="21,0,24,0">
+              <Grid Width="46" Height="46" Margin="0,0,17,0"><Border Background="#E5EEFB" CornerRadius="14"/>
+              <Viewbox Width="24" Height="24"><Path Data="M2 6 L10 2 L18 6 V14 L10 18 L2 14 Z M2 6 L10 10 L18 6 M10 10 V18" Style="{StaticResource LineArt}" Stroke="#373640"/></Viewbox></Grid>
+              <Grid DockPanel.Dock="Right" Width="20"><Path Data="M1 7 H16 M10 1 L16 7 L10 13" Style="{StaticResource LineArt}" Stroke="#85858D" HorizontalAlignment="Right" VerticalAlignment="Center"/></Grid>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Name="AssetToolTitle" FontWeight="SemiBold" FontSize="16" Text="导入模型"/>
+                <TextBlock Name="AssetToolCaption" Style="{StaticResource Caption}" FontSize="13" Text="绑定自己的角色与动作"/>
+              </StackPanel>
+            </DockPanel>
+          </Button></Grid>
+          </Grid>
+        </Grid>
+        <Border Grid.Row="4" CornerRadius="15" Background="#F0EFED" Padding="24,0">
+          <DockPanel>
+            <Button Name="Guide" Content="查看制作指南" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Name="GuideTitle" FontSize="16" FontWeight="SemiBold"/>
+              <TextBlock Name="GuideCaption" Style="{StaticResource GuideText}"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+      </Grid>
+      <Grid Name="LearnPage" Margin="224,28,36,34" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="94"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TextBlock Text="使用指南" Style="{StaticResource PageHeading}"/>
+        <StackPanel Name="Lessons" Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Name="Lesson0" Height="37" FontSize="14" Padding="17,0" Margin="0,0,7,0" Style="{StaticResource Filter}" Content="快速上手"/>
+          <Button Name="Lesson1" Height="37" FontSize="14" Padding="17,0" Margin="0,0,7,0" Style="{StaticResource Filter}" Content="动作制作"/>
+          <Button Name="Lesson2" Height="37" FontSize="14" Padding="17,0" Margin="0,0,7,0" Style="{StaticResource Filter}" Content="AI 指令"/>
+          <Button Name="Lesson3" Height="37" FontSize="14" Padding="17,0" Margin="0,0,7,0" Style="{StaticResource Filter}" Content="导入与导出"/>
+          <Button Name="Lesson4" Height="37" FontSize="14" Padding="17,0" Margin="0,0,7,0" Style="{StaticResource Filter}" Content="鼠标与快捷键"/>
+        </StackPanel>
+        <Border Style="{StaticResource Paper}" Grid.Row="2" Padding="10">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="356"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border Name="LessonPicture" CornerRadius="11" Background="#FFF2DC">
+              <StackPanel VerticalAlignment="Center" Margin="18">
+                <Image Name="LessonArt" Height="170" Width="248" Stretch="Uniform"/>
+                <TextBlock Name="LessonTip" FontSize="14" LineHeight="24" TextAlignment="Center" TextWrapping="Wrap" Margin="2,30,2,0" Foreground="#4E4643"/>
+              </StackPanel>
+            </Border>
+            <Grid Grid.Column="1" Margin="42,24,38,24">
+              <Grid.RowDefinitions><RowDefinition Height="76"/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition Height="56"/></Grid.RowDefinitions>
+              <TextBlock Name="LessonTitle" FontSize="23" FontWeight="Bold" VerticalAlignment="Center"/>
+              <DockPanel Grid.Row="1" Margin="0,17,0,0">
+                <Border VerticalAlignment="Top" Margin="0,0,16,0" Width="27" Height="27" Background="#FCEDDF" CornerRadius="14">
+                  <TextBlock Text="1" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#A33E25"/>
+                </Border>
+                <StackPanel>
+                  <TextBlock Name="Step1" FontSize="16" FontWeight="SemiBold" Margin="0,1,0,0"/>
+                  <TextBlock Name="Detail1" Style="{StaticResource GuideText}" FontSize="14" LineHeight="24"/>
+                </StackPanel>
+              </DockPanel>
+              <DockPanel Grid.Row="2" Margin="0,17,0,0">
+                <Border VerticalAlignment="Top" Margin="0,0,16,0" Width="27" Height="27" Background="#FCEDDF" CornerRadius="14">
+                  <TextBlock Text="2" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#A33E25"/>
+                </Border>
+                <StackPanel>
+                  <TextBlock Name="Step2" FontSize="16" FontWeight="SemiBold" Margin="0,1,0,0"/>
+                  <TextBlock Name="Detail2" Style="{StaticResource GuideText}" FontSize="14" LineHeight="24"/>
+                </StackPanel>
+              </DockPanel>
+              <DockPanel Grid.Row="3" Margin="0,17,0,0">
+                <Border VerticalAlignment="Top" Margin="0,0,16,0" Width="27" Height="27" Background="#FCEDDF" CornerRadius="14">
+                  <TextBlock Text="3" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#A33E25"/>
+                </Border>
+                <StackPanel>
+                  <TextBlock Name="Step3" FontSize="16" FontWeight="SemiBold" Margin="0,1,0,0"/>
+                  <TextBlock Name="Detail3" Style="{StaticResource GuideText}" FontSize="14" LineHeight="24"/>
+                </StackPanel>
+              </DockPanel>
+              <Button Grid.Row="4" Name="LessonGo" Style="{StaticResource Primary}" HorizontalAlignment="Left" Padding="20,0" Height="41"/>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+      <Grid Name="Subpage" Margin="188,0,0,0" Visibility="Collapsed">
+        <Border Height="66" VerticalAlignment="Top" Background="#FFF" BorderBrush="#E7E6E2" BorderThickness="0,0,0,1"/>
+        <DockPanel Height="66" Margin="18,0" VerticalAlignment="Top">
+          <Button Name="AiSettings" Content="AI 接口" DockPanel.Dock="Right" Visibility="Collapsed" VerticalAlignment="Center"/>
           <StackPanel Name="CaseCommands" Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+            <Button Name="TagPet" Content="标签" Style="{StaticResource Flat}"/>
             <Button Name="Remove" Style="{StaticResource Flat}" Foreground="#AB493C" Content="移除" Visibility="Collapsed"/>
             <Button Name="Export" Margin="7,0,0,0" Content="导出作品"/>
-            <Button Name="Keep" Margin="9,0,0,0" Content="存入个人库" Visibility="Collapsed"/>
+            <Button Name="SaveAs" Style="{StaticResource Primary}" Content="另存为" Margin="8,0,0,0" ToolTip="在个人库中创建副本"/>
+            <Button Name="SaveCurrentScene" Style="{StaticResource Primary}" Content="保存当前场景" Visibility="Collapsed" Margin="8,0,0,0" ToolTip="保留本场景的道具、跟随与动作设置，不切换桌宠"/>
           </StackPanel>
           <Button Name="PetsTab" Style="{StaticResource Flat}" Padding="0,7,5,7" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal">
@@ -266,17 +541,17 @@
               <TextBlock Name="LibraryLink" Text="桌宠库" FontSize="14"/>
             </StackPanel>
           </Button>
-          <TextBlock Text="/" Foreground="#AFBEB7" FontSize="18" VerticalAlignment="Center" Margin="9,0,15,0"/>
+          <TextBlock Text="/" Foreground="#DEDAD5" FontSize="18" VerticalAlignment="Center" Margin="9,0,15,0"/>
           <TextBlock Name="PageTitle" FontWeight="Bold" FontSize="22" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
-        <ContentControl Name="SettingsHost" Margin="0,62,0,0" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-        <Grid Name="ModelGuide" Margin="0,62,0,0" Visibility="Collapsed">
+        <ContentControl Name="SettingsHost" Margin="19,84,19,20" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <Grid Name="ModelGuide" Margin="19,84,19,20" Visibility="Collapsed">
           <Grid.ColumnDefinitions><ColumnDefinition Width="320"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <Border Style="{StaticResource Paper}" Margin="0,0,20,0" Padding="20">
             <StackPanel>
               <Border Background="#FAEAD2" CornerRadius="11" Height="200"><Image Name="GuideArt" Margin="12"/></Border>
               <TextBlock Text="从麦芽的工程开始" FontSize="19" FontWeight="SemiBold" Margin="0,22,0,10"/>
-              <TextBlock Text="模板包含 Blender 源工程、可直接导入的 GLB 和 15 个动作。可以用自己的模型和骨骼命名。" TextWrapping="Wrap" LineHeight="24" Foreground="#526D65"/>
+              <TextBlock Text="模板包含 Blender 源工程、可直接导入的 GLB 和 15 个动作。可以用自己的模型和骨骼命名。" TextWrapping="Wrap" LineHeight="24" Foreground="#686B72"/>
               <Button Name="GuideDog" Style="{StaticResource Primary}" Content="打开麦芽的动作映射" Height="42" Margin="0,25,0,10"/>
               <Button Name="GuideKit" Content="导出 3D 模板" Height="40"/>
             </StackPanel>
@@ -295,66 +570,97 @@
             </StackPanel>
           </Border>
         </Grid>
-        <Grid Name="CasePage" Margin="0,62,0,0">
+        <Grid Name="CasePage" Margin="0,66,0,0">
           <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="142"/><ColumnDefinition Width="*"/><ColumnDefinition Width="392"/>
+            <ColumnDefinition Width="189"/><ColumnDefinition Width="*"/><ColumnDefinition Width="414"/>
           </Grid.ColumnDefinitions>
-          <StackPanel Name="Navigation" Margin="0,10,8,0">
-            <TextBlock Text="行为设置" FontSize="12" Foreground="#61756F" Margin="12,0,0,9"/>
-            <Button Name="FollowTab" Content="跟随与显示" Style="{StaticResource Section}"/>
-            <Button Name="RuleTab" Content="追赶规则" Style="{StaticResource Section}"/>
-            <Button Name="ActivityTab" Content="自由行为" Style="{StaticResource Section}"/>
-            <Border Height="1" Background="#DFE6E2" Margin="9,18"/>
-            <TextBlock Text="作品编辑" FontSize="12" Foreground="#61756F" Margin="12,0,0,9"/>
-            <Button Name="SkinTab" Content="造型编辑" Style="{StaticResource Section}"/>
-            <Button Name="RigTab" Content="关节动画" Style="{StaticResource Section}"/>
-            <Button Name="TemplateTab" Content="动作与道具" Style="{StaticResource Section}"/>
-          </StackPanel>
-          <Border Grid.Column="1" Style="{StaticResource Paper}" Margin="8,0,18,0" Padding="16">
-            <Grid>
-              <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <StackPanel Name="Library">
-                <DockPanel Height="34" Margin="1,0,2,10">
-                  <TextBlock Name="PetType" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#61756F" FontSize="12"/>
-                  <TextBlock Name="PetName" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
-                <Border Name="Backdrop" CornerRadius="12" Height="262" Background="#DEF1E9">
-                  <Viewbox Stretch="Uniform">
-                    <Grid Width="482" Height="293">
-                      <Canvas Name="Stars" IsHitTestVisible="False">
-                        <Path Fill="#E9B252" Data="M 69 54 Q 71 67 81 70 Q 71 73 69 86 Q 66 73 56 70 Q 66 67 69 54"/>
-                        <Path Fill="White" Data="M 91 49 Q 92 56 98 57 Q 92 59 91 66 Q 89 59 84 57 Q 89 56 91 49"/>
-                        <Path Fill="White" Data="M 404 187 Q 406 200 416 203 Q 406 206 404 219 Q 401 206 391 203 Q 401 200 404 187"/>
-                      </Canvas>
-                      <Image Name="Preview" Stretch="Fill" Width="482" Height="293" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    </Grid>
-                  </Viewbox>
-                </Border>
-                <TextBlock Name="Tip" TextAlignment="Center" Foreground="#5C7069" FontSize="12" Margin="0,10,0,12" TextTrimming="CharacterEllipsis"/>
-                <UniformGrid Name="Actions" Columns="5" Rows="2" Height="78" Margin="-3,0"/>
-                <DockPanel Name="Transport" Height="36" Margin="0,3,0,0" Visibility="Collapsed">
-                  <Button Name="PauseDemo" Content="暂停" Padding="11,3" Width="61" Margin="0,0,6,0"/>
-                  <Button Name="RestartDemo" Content="重播" Padding="11,3" Margin="0,0,6,0"/>
-                  <ComboBox Name="DemoSpeed" Width="84" AutomationProperties.Name="预览速度" Height="34"/>
-                  <TextBlock Name="DemoLabel" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#35574F" FontSize="12"/>
-                </DockPanel>
-                <DockPanel Name="ChaseBar" Margin="0,2,0,0" Height="34" Visibility="Collapsed">
-                  <Button Name="Replay" DockPanel.Dock="Right" Content="重新播放" Padding="12,3"/>
-                  <TextBlock Name="ChaseInfo" Foreground="#35574F" FontSize="13" VerticalAlignment="Center"/>
-                </DockPanel>
-              </StackPanel>
-              <Border Grid.Row="1" BorderBrush="#E6EBE8" BorderThickness="0,1,0,0" Padding="0,13,0,0">
-                <StackPanel>
-                  <TextBlock Name="Applied" FontSize="13" FontWeight="SemiBold" Foreground="#176C59" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Name="Note" FontSize="12" Foreground="#61756F" Margin="0,6,0,0" TextWrapping="Wrap" LineHeight="18" MaxHeight="54" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
+          <Border Name="MotionRail" BorderBrush="#E7E6E2" BorderThickness="0,0,1,0" Background="White">
+            <DockPanel Margin="0,16,0,0">
+              <DockPanel DockPanel.Dock="Top" Margin="16,0,11,12">
+                <TextBlock Name="MotionCount" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#686B72" FontSize="12" Margin="0,0,6,0"/>
+                <TextBlock Text="动作列表" FontSize="16" FontWeight="SemiBold"/>
+              </DockPanel>
+              <Border Margin="12,0,12,10" Height="32" Background="#FAFAF8" CornerRadius="6" DockPanel.Dock="Top">
+                <Grid Margin="10,0,6,0">
+                  <TextBlock Name="FilterPlaceholder" Text="查找动作…" Foreground="#686B72" FontSize="12" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox Name="ClipFilter" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" FontSize="12" MaxLength="64" Padding="0" AutomationProperties.Name="按名称或动作 ID 查找"/>
+                </Grid>
               </Border>
-            </Grid>
+              <StackPanel DockPanel.Dock="Bottom" Margin="11,8,11,15">
+                <Button Name="NewMotion" Content="＋ 新建动作" Height="35" Style="{StaticResource Primary}" Margin="0,0,0,6"/>
+                <Button Name="ImportMotion" Content="导入动作" Height="33" Padding="3,4"/>
+              </StackPanel>
+              <ScrollViewer Name="RailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                <StackPanel Name="Actions" Margin="9,0,7,0"/>
+              </ScrollViewer>
+            </DockPanel>
           </Border>
-          <Border Name="ToolPanel" Grid.Column="2" Style="{StaticResource Paper}" Visibility="Collapsed">
+          <Grid Grid.Column="1" Background="#F2F6F5">
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Name="Backdrop" Background="#F8F8F6" ClipToBounds="True">
+              <Grid>
+                <Rectangle IsHitTestVisible="False" Opacity=".48">
+                  <Rectangle.Fill>
+                    <DrawingBrush TileMode="Tile" Viewport="0,0,20,20" ViewportUnits="Absolute">
+                      <DrawingBrush.Drawing>
+                        <GeometryDrawing Brush="#C9C2BA">
+                          <GeometryDrawing.Geometry><GeometryGroup><RectangleGeometry Rect="0,0,20,20" RadiusX="0" RadiusY="0"/><RectangleGeometry Rect="0,0,20,20"/><EllipseGeometry Center="10,10" RadiusX=".9" RadiusY=".9"/></GeometryGroup></GeometryDrawing.Geometry>
+                        </GeometryDrawing>
+                      </DrawingBrush.Drawing>
+                    </DrawingBrush>
+                  </Rectangle.Fill>
+                </Rectangle>
+                <DockPanel Height="30" VerticalAlignment="Top" Margin="20,17">
+                  <Border DockPanel.Dock="Right" Background="#CCFFFFFF" CornerRadius="6" Padding="9,5">
+                    <TextBlock Name="PetType" FontSize="12" Foreground="#686B72"/>
+                  </Border>
+                  <TextBlock Name="PetName" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Viewbox Stretch="Uniform" Margin="0,54,0,59">
+                  <Grid Width="482" Height="293">
+                    <Grid.RenderTransform>
+                      <ScaleTransform x:Name="PreviewZoom" CenterX="241" CenterY="146.5"/>
+                    </Grid.RenderTransform>
+                    <Canvas Name="Stars" IsHitTestVisible="False"/>
+                    <Image Name="Preview" Stretch="Fill" Width="482" Height="293" RenderOptions.BitmapScalingMode="HighQuality"/>
+                  </Grid>
+                </Viewbox>
+                <Border Background="#ECFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Bottom" CornerRadius="7" Margin="0,0,0,20" Padding="2">
+                  <StackPanel Orientation="Horizontal">
+                    <Button Name="ZoomOut" Content="−" FontSize="17" Width="33" Padding="2" Style="{StaticResource Flat}" ToolTip="缩小"/>
+                    <Button Name="ZoomLevel" Content="100%" Padding="4" Width="61" Style="{StaticResource Flat}" ToolTip="复原缩放"/>
+                    <Button Name="ZoomIn" Content="＋" FontSize="16" Padding="2" Width="33" Style="{StaticResource Flat}" ToolTip="放大"/>
+                  </StackPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border Grid.Row="1" Background="White" Padding="17,16,17,14" BorderThickness="0,1,0,0" BorderBrush="#E7E6E2">
+              <StackPanel Name="Library">
+                <DockPanel Margin="0,0,0,11">
+                  <TextBlock Name="DemoLabel" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#686B72" FontSize="12" MaxWidth="166" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Name="NowPlaying" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <DockPanel Name="Transport" Height="34">
+                  <Button Name="PauseDemo" Content="暂停" Padding="8,2" Width="57" Margin="0,0,6,0" Style="{StaticResource Primary}"/>
+                  <Button Name="RestartDemo" Content="重播" Padding="10,3" Margin="0,0,6,0"/>
+                  <ComboBox Name="DemoSpeed" Width="80" AutomationProperties.Name="预览速度" Height="34"/>
+                  <Button Name="ToggleInput" Content="鼠标互动" Padding="8,3" HorizontalAlignment="Right" ToolTip="切换画布互动和独立试播"/>
+                </DockPanel>
+                <DockPanel Name="ChaseBar" Margin="0,8,0,0" Height="28" Visibility="Collapsed">
+                  <Button Name="Replay" DockPanel.Dock="Right" Content="重播场景" Padding="10,2"/>
+                  <TextBlock Name="ChaseInfo" Foreground="#686B72" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Name="Tip" Foreground="#686B72" FontSize="12" Margin="0,11,0,0" TextTrimming="CharacterEllipsis"/>
+                <Border Height="1" Background="#E7E6E2" Margin="0,13,0,10"/>
+                <TextBlock Name="Applied" FontSize="12" FontWeight="SemiBold" Foreground="#B94327" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Name="Note" FontSize="12" Foreground="#686B72" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Border Name="ToolPanel" Grid.Column="2" Style="{StaticResource Paper}" BorderThickness="1,0,0,0" CornerRadius="0" Visibility="Collapsed">
             <ContentControl Name="ToolHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
           </Border>
-          <Border Name="RigPanel" Grid.Column="2" Style="{StaticResource Paper}" Visibility="Collapsed">
+          <Border Name="RigPanel" Grid.Column="2" Style="{StaticResource Paper}" BorderThickness="1,0,0,0" CornerRadius="0" Visibility="Collapsed">
             <Grid Margin="15,12,15,14">
               <DockPanel Height="32" VerticalAlignment="Top" Margin="5,0">
                 <Button DockPanel.Dock="Right" Name="FrameLock" Content="定格" Padding="12,2" ToolTip="在当前关键帧定格"/>
@@ -363,7 +669,7 @@
               <ContentControl Name="RigHost" Margin="0,43,0,0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
             </Grid>
           </Border>
-          <Border Name="Editor" Grid.Column="2" Style="{StaticResource Paper}">
+          <Border Name="Editor" Grid.Column="2" Style="{StaticResource Paper}" BorderThickness="1,0,0,0" CornerRadius="0">
             <Grid Margin="21,18">
               <DockPanel VerticalAlignment="Top" Height="32">
                 <Button Name="Reset" DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="重置" Padding="5,1"/>
@@ -381,7 +687,7 @@
                       </StackPanel>
                     </Border>
                     <Button Name="ReadingLink" Content="阅读与打字避让　›" Style="{StaticResource Flat}" HorizontalAlignment="Left" Padding="0,4" />
-                    <TextBlock Name="FollowHint" Foreground="#60736E" TextWrapping="Wrap" FontSize="12" LineHeight="20" Margin="0,6,0,0" Text="始终保留系统指针，自动避开鼠标落点。"/>
+                    <TextBlock Name="FollowHint" Foreground="#686B72" TextWrapping="Wrap" FontSize="12" LineHeight="20" Margin="0,6,0,0" Text="始终保留系统指针，自动避开鼠标落点。"/>
                   </StackPanel>
                   <StackPanel Name="Rules" Margin="0" Visibility="Collapsed">
                     <DockPanel Height="32">
@@ -409,22 +715,27 @@
                       <Button Name="TestPortal" Content="预览传送" Padding="4,3" Margin="4,0,0,0"/>
                     </UniformGrid>
                     <CheckBox Name="ChasePlay" Content="应用后为普通桌宠开启互动" Margin="0,9,0,0"/>
-                    <TextBlock Name="RuleContext" Foreground="#386554" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="0,6,0,0"/>
-                    <TextBlock Name="RuleCoverage" Foreground="#567069" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="0,5,0,0"/>
-                    <TextBlock Text="Ctrl + Alt + M 开关互动。点击仍传给原应用。" FontSize="12" Foreground="#657671" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock Name="RuleContext" Foreground="#686B72" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="0,6,0,0"/>
+                    <TextBlock Name="RuleCoverage" Foreground="#686B72" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="0,5,0,0"/>
+                    <TextBlock Text="Ctrl + Alt + M 开关互动。点击仍传给原应用。" FontSize="12" Foreground="#686B72" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <Button Name="ArrivalLink" Content="抵达鼠标后的随机动作　›" Visibility="Collapsed" HorizontalAlignment="Left" Style="{StaticResource Flat}" Padding="0,6" Margin="0,12,0,0"/>
                   </StackPanel>
                   <StackPanel Name="SceneEditor" Margin="0" Visibility="Collapsed">
                     <TextBlock Text="鼠标道具" FontWeight="SemiBold"/>
-                    <ComboBox Name="ScenePointer" Margin="0,8,0,18" Height="35"/>
-                    <TextBlock Text="场景名称" FontWeight="SemiBold"/>
-                    <TextBox Name="SceneName" MaxLength="32" Height="35" Padding="8,5" Margin="0,8,0,12" BorderBrush="#CFDAD2" VerticalContentAlignment="Center"/>
-                    <Button Name="SaveScene" Content="另存为个人场景" Background="#E0F1E9" Foreground="#13695A" BorderBrush="#C6E3D6" Height="40"/>
-                    <TextBlock TextWrapping="Wrap" LineHeight="22" Margin="0,14,0,0" Foreground="#566E67" FontSize="13" Text="另存会保留道具、跟随、自由行为和追赶规则，可在当前工坊的个人库中找回。"/>
-                    <TextBlock TextWrapping="Wrap" LineHeight="22" Margin="0,10,0,0" Foreground="#566E67" FontSize="13" Text="要换到桌面上，请点「应用到桌面」。鼠标按键和滚轮绑定由「全局设置」统一管理。"/>
+                    <ComboBox Name="ScenePointer" Margin="0,8,0,8" Height="35"/>
+                    <TextBlock Name="PointerHint" TextWrapping="Wrap" LineHeight="20" Foreground="#686B72" FontSize="13"/>
+                    <Button Name="PointerLink" Content="打开全局道具设置   ›" Style="{StaticResource Flat}" HorizontalAlignment="Left" Padding="0,6" Visibility="Collapsed"/>
+                    <Border Height="1" Background="#E7E6E2" Margin="0,20"/>
+                    <TextBlock Text="副本名称" FontWeight="SemiBold"/>
+                    <TextBox Name="SceneName" MaxLength="32" Height="35" Padding="8,5" Margin="0,8,0,12" BorderBrush="#E7E6E2" VerticalContentAlignment="Center"/>
+                    <Button Name="SaveScene" Content="另存为个人场景" Background="#FCE8DE" Foreground="#B94327" BorderBrush="#E7E6E2" Height="40"/>
+                    <TextBlock TextWrapping="Wrap" LineHeight="22" Margin="0,14,0,0" Foreground="#686B72" FontSize="13" Text="另存会在个人库中创建副本，原场景保持不变。"/>
+                    <TextBlock Margin="0,10,0,0" Foreground="#686B72" FontSize="13" Text="在「事件绑定」单独设置场景手势。"/>
                   </StackPanel>
                   <StackPanel Name="Skin" Margin="0" Visibility="Collapsed">
+                    <Button Name="PaintCoat" Content="手绘花纹 · 五官与配饰" Style="{StaticResource Primary}" Height="39" Margin="0,0,0,14"/>
                     <TextBlock FontSize="13" Text="桌宠名字" Margin="0,0,0,6"/>
-                    <TextBox Name="NameBox" MaxLength="32" Height="34" Padding="8,4" BorderBrush="#CFDAD2" VerticalContentAlignment="Center"/>
+                    <TextBox Name="NameBox" MaxLength="32" Height="34" Padding="8,4" BorderBrush="#E7E6E2" VerticalContentAlignment="Center"/>
                     <StackPanel Name="Parts" Margin="0,10,0,0" />
                     <StackPanel Name="Coat" Margin="0,20,0,0" Visibility="Collapsed">
                       <TextBlock Text="猫咪配色" FontWeight="SemiBold"/>
@@ -434,7 +745,7 @@
                         <Button Name="SnowCoat" Content="雪白" Margin="4,0,0,0"/>
                       </UniformGrid>
                       <StackPanel Name="CatSwatches" Orientation="Horizontal" HorizontalAlignment="Center"/>
-                      <TextBlock TextWrapping="Wrap" LineHeight="22" FontSize="13" Foreground="#566E67" Margin="0,16,0,0" Text="点击色块自定义颜色。换色会保留关节、动作和自由行为设置。给新猫咪取个名字，存入个人库即可复用。"/>
+                      <TextBlock TextWrapping="Wrap" LineHeight="22" FontSize="13" Foreground="#686B72" Margin="0,16,0,0" Text="点击色块选择其他颜色。"/>
                     </StackPanel>
                     <StackPanel Name="Details" Margin="0,10,0,0" Visibility="Collapsed"/>
                   </StackPanel>

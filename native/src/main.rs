@@ -4,10 +4,6 @@ mod chase;
 mod control;
 mod desktop;
 mod glb;
-// Exercise the editor-only transition model with the resident's Rust tests.
-#[cfg(test)]
-#[path = "scene/handoff.rs"]
-mod handoff;
 mod leisure;
 mod media;
 mod model;
@@ -15,7 +11,15 @@ mod motion;
 mod play;
 mod reading;
 mod rig;
+#[cfg(not(test))]
 mod scene;
+// Match preview_api.rs for tests only. Exercise the Studio renderer and
+// its transition model without linking the preview ABI into the resident.
+#[cfg(test)]
+mod scene {
+    include!("scene.rs");
+    mod studio;
+}
 mod surface;
 mod volume;
 

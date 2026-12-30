@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace MouseFeat
 {
@@ -17,6 +19,19 @@ namespace MouseFeat
         static void Click(FrameworkElement root,string name)
         {
             ((Button)root.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        static int[] KeyPixels(int id,string json)
+        {
+            var canvas=new WriteableBitmap(320,240,96,96,PixelFormats.Pbgra32,null);
+            using(var preview=new NativePreview(Packs.BuiltIns()[0],0)){
+                preview.Rig(json);
+                preview.Draw(canvas,new NativePreview.Frame{
+                    Cat3D=1,Action=id,Size=80,RigPhase=1.5,Time=0.5,Delta=1.0/60
+                });
+            }
+            var pixels=new int[canvas.PixelWidth*canvas.PixelHeight];
+            canvas.CopyPixels(pixels,canvas.PixelWidth*4,0);
+            return pixels;
         }
         internal static void Run()
         {
@@ -43,7 +58,7 @@ namespace MouseFeat
             var frames=(ComboBox)root.FindName("Keyframe");
             var head=(Slider)root.FindName("Rig_head");
             var tail=(Slider)root.FindName("Rig_tail");
-            Checks.Require(motions.Items.Count==15 && !frames.IsEnabled,"built-in 3D actions");
+            Checks.Require(motions.Items.Count==18 && !frames.IsEnabled,"15 portable and 3 feline tracks");
             Click(root,"Example");
             Checks.Require(jsonOut.Length>0 && motion.Length>0,"embedded rig example");
             Checks.Require(((TextBlock)root.FindName("Coverage")).Text.Contains("15 / 15"),"complete 3D demo");
@@ -52,6 +67,26 @@ namespace MouseFeat
                 Checks.Require(motion==Clips.FreeStates[i] && frames.Items.Count>=4,"free pose "+motion);
                 Checks.Require(((TextBlock)root.FindName("Hint")).Text.Contains(Clips.FreeTitles[i]),"free editing hint");
             }
+            foreach(int command in new[]{-1,15,16,17,22})
+                Checks.Require(RigEditor.SlotForPlay(command)==null,"transport command is not a rig slot");
+            Checks.Require(RigEditor.SlotForPlay(21)=="roll","right turn uses the same roll rig");
+            for(int i=0;i<3;i++){
+                string id=new[]{"arch","ball","lick"}[i];
+                int play=18+i;
+                motions.SelectedIndex=15+i;
+                Checks.Require(motion==id && RigEditor.PlayId(id)==play && RigEditor.SlotForPlay(play)==id,
+                    "cat rig transport "+id);
+                Click(root,"AddFrame");
+                Click(root,"AddFrame");
+                head.Value=18;
+                string file=RigEditor.ExportClip(jsonOut,id);
+                Checks.Require(!KeyPixels(play,"").SequenceEqual(KeyPixels(play,file)),
+                    "native 3D frame changed for "+id);
+                Click(root,"Between");
+                Checks.Require(head.Value==9 && frames.Items.Count==3,"cat midpoint "+id);
+            }
+            Checks.Require(RigEditor.FrameCounts(jsonOut).Length==15 &&
+                ((TextBlock)root.FindName("Coverage")).Text.Contains("3 / 3"),"separate portable and feline counts");
             editor.Load("{\"version\":1,\"clips\":{\"stretch\":[{\"head\":8}]}}");
             Checks.Require(motion=="stretch" && head.Value==8,"standalone stretch");
             editor.SelectMotion("look");

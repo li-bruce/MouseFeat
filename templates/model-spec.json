@@ -1,8 +1,18 @@
 {
   "format": "mousefeat-authoring-guide",
   "version": 1,
+  "actionBook": {
+    "version": 1,
+    "template": "templates/action-book.json",
+    "required": ["idle","walk","click","drag"],
+    "groups": {"base":["idle","walk","click","drag"],"rest":["sleep","look"],"random":["stretch","groom","play","arch","ball","lick"],"chase":["run","chase","boost","portal"],"input":["roll","dizzy"],"extra":[]},
+    "events": ["Press","Single","Double","Triple","Hold","Right","Middle","WheelUp","WheelDown"],
+    "source": "asset:<name>",
+    "storage": "Store the action book as a JSON string in ActionBook, and per-project event overrides as a JSON string in Profile.Bindings. Group is independent from event routing.",
+    "guide": "docs/BINDINGS.md"
+  },
   "proceduralCat": {
-    "description": "Shared by the procedural 2D and 3D cats. These overlays do not add slots to imported sprite sheets, GLB or .rig.json clips.",
+    "description": "Shared by the procedural 2D and 3D cats. The 3D procedural rig supports arch, ball and lick in addition to the 15 portable clips. Frame packs and GLB use the portable roles.",
     "vector": {"Ears":"point","Tail":"curve","palette":["Body","Belly","Inner","Iris"]},
     "model": {"Cat3D":true,"palette":["Body","Inner","Iris"]},
     "gait": {"trotSpeed":100, "blendToGallop":[145,260], "unit":"pet units per second"},
@@ -10,6 +20,16 @@
       "click":{"seconds":0.9,"action":"probe","beats":[0.23,0.32,0.56,0.65,0.88]},
       "roll":{"seconds":1.26,"wheelUp":"left","wheelDown":"right","duringChase":"ignore"},
       "sleep":{"action":"curl"}
+    },
+    "arrival": {
+      "trigger": "onceAfterPursuit",
+      "settleSeconds": 0.12,
+      "weightRange": [0,10],
+      "choices": [
+        {"id":"arrivalPounce","title":"扑击","seconds":0.74,"rig":"play","setting":"ArrivalPounceWeight","weight":4},
+        {"id":"arrivalSpin","title":"快速转圈","seconds":0.86,"rig":"roll","setting":"ArrivalSpinWeight","weight":2},
+        {"id":"arrivalProbe","title":"探爪","seconds":0.90,"rig":"click","setting":"ArrivalProbeWeight","weight":4}
+      ]
     },
     "extraLeisure": [
       {"id":"arch","title":"弓背吼叫","seconds":2.25,"setting":"ArchWeight","weight":1},
@@ -54,19 +74,19 @@
   "sequences": [
     {"id":"idle",   "group":"base",     "title":"待机",  "frames":8,  "fps":8,  "keys":4},
     {"id":"walk",   "group":"base",     "title":"移动",  "frames":24, "fps":32, "keys":4},
-    {"id":"run",    "group":"base",     "title":"冲刺",  "frames":16, "fps":40, "keys":4},
+    {"id":"run",    "group":"chase",     "title":"冲刺",  "frames":16, "fps":40, "keys":4},
     {"id":"click",  "group":"base",     "title":"点击",  "frames":6,  "fps":20, "keys":4},
-    {"id":"drag",   "group":"gesture",  "title":"拖动",  "frames":6,  "fps":12, "keys":2},
-    {"id":"roll",   "group":"gesture",  "title":"翻滚",  "frames":12, "fps":24, "keys":3},
-    {"id":"dizzy",  "group":"gesture",  "title":"摇晃",  "frames":10, "fps":10, "keys":2},
-    {"id":"sleep",  "group":"gesture",  "title":"睡眠",  "frames":8,  "fps":6,  "keys":2},
-    {"id":"chase",  "group":"pursuit",  "title":"追赶",  "frames":16, "fps":40, "keys":4},
-    {"id":"boost",  "group":"pursuit",  "title":"提速",  "frames":16, "fps":52, "keys":4},
-    {"id":"portal", "group":"pursuit",  "title":"传送",  "frames":12, "fps":24, "keys":4},
-    {"id":"look",   "group":"leisure",  "title":"张望",  "frames":24, "fps":10, "keys":8,  "seconds":2.4,"weight":4},
-    {"id":"stretch","group":"leisure",  "title":"伸懒腰","frames":24, "fps":12, "keys":8,  "seconds":2.0,"weight":3},
-    {"id":"groom",  "group":"leisure",  "title":"洗脸",  "frames":24, "fps":10, "keys":10, "seconds":2.4,"weight":2},
-    {"id":"play",   "group":"leisure",  "title":"扑玩",  "frames":24, "fps":15, "keys":8,  "seconds":1.6,"weight":1}
+    {"id":"drag",   "group":"base",  "title":"拖动",  "frames":6,  "fps":12, "keys":2},
+    {"id":"roll",   "group":"input",  "title":"翻滚",  "frames":12, "fps":24, "keys":3},
+    {"id":"dizzy",  "group":"input",  "title":"摇晃",  "frames":10, "fps":10, "keys":2},
+    {"id":"sleep",  "group":"rest",  "title":"睡眠",  "frames":8,  "fps":6,  "keys":2},
+    {"id":"chase",  "group":"chase",  "title":"追赶",  "frames":16, "fps":40, "keys":4},
+    {"id":"boost",  "group":"chase",  "title":"提速",  "frames":16, "fps":52, "keys":4},
+    {"id":"portal", "group":"chase",  "title":"传送",  "frames":12, "fps":24, "keys":4},
+    {"id":"look",   "group":"rest",  "title":"张望",  "frames":24, "fps":10, "keys":8,  "seconds":2.4,"weight":4},
+    {"id":"stretch","group":"random",  "title":"伸懒腰","frames":24, "fps":12, "keys":8,  "seconds":2.0,"weight":3},
+    {"id":"groom",  "group":"random",  "title":"洗脸",  "frames":24, "fps":10, "keys":10, "seconds":2.4,"weight":2},
+    {"id":"play",   "group":"random",  "title":"扑玩",  "frames":24, "fps":15, "keys":8,  "seconds":1.6,"weight":1}
   ],
   "pointer": {"preset":["", "laser", "bait", "wand", "none"], "custom":"local-png", "maxBytes":2097152, "sideMax":1024},
   "activity":{"FreeMode":1, "FreeDelay":5, "FreeInterval":9, "LookWeight":4, "StretchWeight":3, "GroomWeight":2, "PlayWeight":1},

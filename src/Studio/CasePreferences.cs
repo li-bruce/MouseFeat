@@ -17,9 +17,9 @@ namespace MouseFeat
         }
     }
 
-    // options.json is always authoritative for the running pet. When applying a
-    // different card, archive the outgoing card first. This also migrates the
-    // last active pre-workspace configuration without writing during browsing.
+    // options.json is authoritative for the desktop. Each scene also keeps a
+    // local record so an inactive card can be saved without changing selection.
+    // Archive the previous selection when switching to migrate older versions.
     // Neither the resident nor the library scan has to open these files.
     internal static class CasePreferences
     {
@@ -27,11 +27,12 @@ namespace MouseFeat
         // identity and dimension. Media, GLB mappings and global keys stay put.
         sealed class Record
         {
-            public string Source, ScenePointer, CatRig;
+            public string Source, ScenePointer, CatRig, Bindings, Grouping;
             public int Version, Size, Sleep, Distance, Response, BoostPercent, PortalClicks;
             public bool Outline, Gestures, Economy, ChasePlay;
             public int FreeMode, FreeDelay, FreeInterval, LookWeight, StretchWeight, GroomWeight, PlayWeight;
             public int ArchWeight, BallWeight, LickWeight;
+            public int ArrivalPounceWeight, ArrivalSpinWeight, ArrivalProbeWeight;
         }
 
         static bool Same(Options a,Options b)
@@ -56,6 +57,7 @@ namespace MouseFeat
                 opt.Cat3D=scene=="laser" && (named?opt.Cat3D:is3D);
             }
             if(!fresh && !reset)opt=Same(opt,active)?active.Copy():Restore(opt);
+            opt.StartupMode=""; // A desktop preference must not leak into a draft.
             if(!opt.Cat3D)opt.CatRig="";
             if(scene!=""){
                 // The resident uses Selected, Distance and Response when the
@@ -137,28 +139,53 @@ namespace MouseFeat
             return basis;
         }
 
-        static void Archive(Options value)
+        static void Archive(Options value,bool requireSource=false)
         {
             string stamp;
             string file=Storage(value,out stamp);
-            if(file==null)return;
+            if(file==null){
+                if(requireSource)throw new InvalidDataException("原场景文件已移除，请另存为个人场景。");
+                return;
+            }
             Packs.WriteJson(file,new Record{
                 Version=1,Source=stamp,Size=value.Size,Sleep=value.Sleep,
                 Distance=value.Scene==""?value.Distance:value.SceneDistance,
                 Response=value.Scene==""?value.Response:value.SceneResponse,
                 Outline=value.Outline,Gestures=value.Gestures,Economy=value.Economy,
                 ChasePlay=value.ChasePlay,ScenePointer=value.ScenePointer,
+                Bindings=value.Bindings,Grouping=value.Grouping,
                 BoostPercent=value.BoostPercent,PortalClicks=value.PortalClicks,
                 CatRig=value.Cat3D?value.CatRig:"",
                 FreeMode=value.FreeMode,FreeDelay=value.FreeDelay,FreeInterval=value.FreeInterval,
                 LookWeight=value.LookWeight,StretchWeight=value.StretchWeight,
                 GroomWeight=value.GroomWeight,PlayWeight=value.PlayWeight,
-                ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight
+                ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight,
+                ArrivalPounceWeight=value.ArrivalPounceWeight,ArrivalSpinWeight=value.ArrivalSpinWeight,
+                ArrivalProbeWeight=value.ArrivalProbeWeight
             });
+        }
+
+        // Save a scene in place. Personal scene sources are kept intact so
+        // Reset can still restore the original artwork and behavior.
+        internal static bool SaveScene(Options active,Options draft)
+        {
+            if(draft.Scene=="")throw new InvalidDataException("请先打开一个场景。");
+            Packs.ValidateSceneSettings(draft);
+            Archive(draft,true);
+            if(!Same(active,draft))return false;
+            var desktop=draft.Copy();
+            desktop.StartupMode=active.StartupMode;
+            Packs.SaveOptions(desktop);
+            return true;
         }
 
         internal static void Apply(Options previous,Options next)
         {
+            next.StartupMode="";
+            if(next.Scene!=""){
+                Packs.ValidateSceneSettings(next);
+                Archive(next,true);
+            }
             if(!Same(previous,next) && File.Exists(Path.Combine(Packs.Root,"options.json")))Archive(previous);
             // The resident recognizes personal procedural models by the rig
             // in options.json, even when the only change was the coat.

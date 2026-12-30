@@ -17,10 +17,19 @@ namespace MouseFeat
                 ActivityPolicy.Read(legacy,new System.Collections.Generic.Dictionary<string,object>{
                     {"LookWeight",0},{"StretchWeight",0},{"GroomWeight",0},{"PlayWeight",0}});
                 Checks.Require(ActivityPolicy.Weights(legacy).Sum()==0,"disabled legacy library stays disabled");
+                Checks.Require(ActivityPolicy.ArrivalWeights(legacy).SequenceEqual(new[]{4,2,4}),
+                    "legacy files get separate arrival defaults");
+                foreach(int bad in new[]{-1,11}){
+                    bool rejected=false;
+                    try{ActivityPolicy.Validate(new Options{ArrivalSpinWeight=bad});}
+                    catch(InvalidDataException){rejected=true;}
+                    Checks.Require(rejected,"reject out-of-range arrival weight");
+                }
                 ActivityPolicy.Copy(legacy,new Options());
                 Checks.Require(ActivityPolicy.Weights(legacy).SequenceEqual(new[]{4,3,2,1,1,2,3}),"default feline weights");
                 // Simulate an existing installation with only options.json.
                 var flat=new Options{Size=149,Distance=76,Response=29,FreeMode=2,LookWeight=9,
+                    ArrivalPounceWeight=0,ArrivalSpinWeight=0,ArrivalProbeWeight=0,
                     ArchWeight=5,BallWeight=7,LickWeight=9,BoostPercent=48,PortalClicks=6,Economy=false,ScenePointer="wand"};
                 Packs.SaveOptions(flat);
                 var model=CasePreferences.Open(cat,false,"",null,true,flat);
@@ -35,6 +44,7 @@ namespace MouseFeat
                 var active=Packs.LoadOptions();
                 var restored=CasePreferences.Open(cat,false,"",null,false,active);
                 Checks.Require(restored.Size==149 && restored.FreeMode==2 && restored.LookWeight==9 &&
+                    ActivityPolicy.ArrivalWeights(restored).Sum()==0 && ActivityPolicy.ArrivalWeights(active).Sum()==10 &&
                     restored.ArchWeight==5 && restored.BallWeight==7 && restored.LickWeight==9 &&
                     restored.BoostPercent==48 && restored.PortalClicks==6 && restored.ScenePointer=="wand" &&
                     restored.CatRig=="" && !restored.Economy,"first switch preserves the legacy 2D configuration");
@@ -55,7 +65,10 @@ namespace MouseFeat
                     "3D ink-cat rig survives a roundtrip");
 
                 var preset=laser.Copy();preset.SceneName="追羽毛";preset.SceneResponse=34;preset.BallWeight=9;
+                preset.ArrivalPounceWeight=7;preset.ArrivalSpinWeight=0;preset.ArrivalProbeWeight=8;
                 LocalScenes.Save(preset);
+                Checks.Require(ActivityPolicy.ArrivalWeights(LocalScenes.All().Single()).SequenceEqual(new[]{7,0,8}),
+                    "personal scenes carry arrival gestures");
                 var custom=CasePreferences.Open(cat,false,"laser",preset,true,laser2D);
                 custom.SceneResponse=66;
                 CasePreferences.Apply(laser2D,custom);
@@ -77,8 +90,8 @@ namespace MouseFeat
                 string source=Path.Combine(Packs.Folder,"pet-"+project.Name+".pet.json");
                 File.SetLastWriteTimeUtc(source,DateTime.UtcNow.AddDays(-1));
                 var replaced=CasePreferences.Open(project,false,"",null,true,flat);
-                Checks.Require(replaced.Size==100 && replaced.CatRig==model.CatRig,
-                    "changed project uses its embedded rig and factory follow defaults");
+                Checks.Require(replaced.Size==model.Size && replaced.CatRig==model.CatRig,
+                    "changed project uses its embedded rig and authored follow defaults");
                 foreach(string file in Directory.GetFiles(Path.Combine(temp,"Cases"),"case-*.json"))
                     File.WriteAllText(file,"{\"Size\":-1}");
                 Checks.Require(CasePreferences.Open(cat,false,"",null,true,flat).Size==100 &&

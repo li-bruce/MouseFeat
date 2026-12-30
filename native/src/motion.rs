@@ -111,14 +111,12 @@ impl Pursuit {
             let ratio = approach * distance / cruise;
             let speed = approach * distance / (1. + ratio.powi(4)).sqrt().sqrt();
             let forward = (dx * cos + dy * sin) / distance;
-            // A short backstep can finish without turning around. Avoid
-            // spending seconds creeping through the last few pixels.
+            // A short backstep can finish without turning around. Cap
+            // the backstep speed smoothly: a distance-based gain used to
+            // accelerate again while crossing the last 30 pixels.
             let alignment = 0.16 + 0.84 * ease((forward + 0.88) / 1.65);
-            let alignment = if self.active {
-                alignment
-            } else {
-                alignment.max(0.78 * (1. - ease((distance / scale - 14.) / 19.)))
-            };
+            let backstep = 0.78 / (1. + (speed / (18. * approach * scale)).powi(2)).sqrt();
+            let alignment = alignment.max(backstep);
             let factor = drive * speed * alignment / distance;
             let ax = dx * factor - self.vx;
             let ay = dy * factor - self.vy;
@@ -164,6 +162,51 @@ impl Pursuit {
     }
 }
 
+/// Cache the final bearing before braking finishes. Steering from the
+/// changing chin position feeds the edge bias back into the next target,
+/// which otherwise makes the feet orbit an entirely stationary pointer.
+struct Landing {
+    face: f64,
+    planted: bool,
+}
+
+/// The destination, never the cat's head or an animated paw, owns the
+/// stationary area. Keep the centre fixed until the *raw* cursor leaves.
+/// A few quiet samples on the way in also give us an aim for the final
+/// stride if the hand starts trembling before the feet have settled.
+#[derive(Default)]
+struct QuietZone {
+    center: (f64, f64),
+    radius: f64,
+    dwell: f64,
+}
+impl QuietZone {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.radius > 0.
+            && (x - self.center.0).powi(2) + (y - self.center.1).powi(2)
+                <= self.radius * self.radius
+    }
+
+    fn update(&mut self, point: (f64, f64), radius: f64, dt: f64, near: bool) {
+        let delta = length(point.0 - self.center.0, point.1 - self.center.1);
+        let limit = if self.dwell >= 0.12 {
+            radius
+        } else {
+            0.2 * radius
+        };
+        if delta > limit || self.dwell == 0. {
+            self.center = point;
+            self.dwell = 0.;
+        }
+        self.dwell += dt;
+        self.radius = if self.dwell >= 0.12 && near {
+            radius
+        } else {
+            0.
+        };
+    }
+}
+
 #[derive(Default)]
 pub struct Motion {
     pose: Pose,
@@ -187,6 +230,9 @@ pub struct Motion {
     aim_vx: f64,
     aim_vy: f64,
     follow_target: (f64, f64),
+    pointer_center: (f64, f64),
+    zone: QuietZone,
+    landing: Option<Landing>,
     gait_vx: f64,
     gait_vy: f64,
     reversals: u8,
@@ -206,6 +252,19 @@ impl Motion {
     }
     pub fn chasing(&self) -> bool {
         self.pursuit.active || self.resuming
+    }
+    /// Safe to start a local gesture. Neither a mid-turn pause nor the
+    /// anticipation before a run counts as arriving at the pointer.
+    pub fn settled(&self) -> bool {
+        self.landing.as_ref().is_some_and(|s| s.planted)
+    }
+
+    pub fn quiet_radius(&self) -> f64 {
+        self.zone.radius
+    }
+
+    pub fn quiet_target(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.zone.contains(x, y).then_some(self.zone.center)
     }
 
     pub fn moved_while_held(&self, slop: f64) -> bool {
@@ -385,6 +444,7 @@ impl Motion {
             self.old_x = x;
             self.old_y = y;
         }
+        let resized = self.pose.scale != scale;
         self.pose.scale = scale;
         let scale = scale as f64;
         self.pose.cue = None;
@@ -392,11 +452,43 @@ impl Motion {
         let dx = x - self.old_x;
         let dy = y - self.old_y;
         let travel = length(dx, dy);
+        let raw = (x, y);
+        let pad =
+            (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
+        let outside = self.pose.x < bounds.left + pad
+            || self.pose.x > bounds.right - pad
+            || self.pose.y < bounds.top + pad
+            || self.pose.y > bounds.bottom - pad;
+        // 18 DIP at normal size. Keep a margin for a small body or a
+        // compact playfield. An actual drag or display change always wins.
+        let dpi = scale * 100. / opt.size.max(1) as f64;
+        let zone_radius = (14. * dpi + 4. * scale).min(0.5 * gap);
+        if outside
+            || resized
+            || down
+            || self.held
+            || self.pose.pass_age < PASS_DURATION
+            || self.zone.radius > 0. && !self.zone.contains(x, y)
+        {
+            self.landing = None;
+            self.zone = QuietZone::default();
+        }
+        if self.zone.radius == 0. && !down && !outside && self.pose.pass_age >= PASS_DURATION {
+            let near =
+                self.pursuit.active && length(x - self.pose.x, y - self.pose.y) < gap + 24. * scale;
+            self.zone.update(raw, zone_radius, dt, near);
+        }
+        // Gate the input *before* predicting passes, shakes and idle time.
+        // Retain the physical sample separately so leaving the zone at one
+        // pixel per frame will not look like a sudden 18-pixel swipe.
+        let quiet = self.quiet_target(x, y);
+        let (x, y) = quiet.unwrap_or(raw);
         // Signed velocity cancels alternating noise. A discontinuity from
         // a page landmark, a monitor change or a button release has no
         // useful tangent; it must not arm a dodge on the next small move.
         if first || resumed {
             self.follow_target = (x, y);
+            self.pointer_center = (x, y);
         }
         if down || self.held || travel > (4. + 2400. * dt) * scale {
             self.aim_vx = 0.;
@@ -406,8 +498,15 @@ impl Motion {
             self.aim_vx += (dx / dt - self.aim_vx) * gain;
             self.aim_vy += (dy / dt - self.aim_vy) * gain;
         }
-        let intent = length(self.aim_vx, self.aim_vy) / scale;
+        // Keep the actual tangent for a real sweep out of a compact
+        // zone. While inside, it cannot steer the head or launch a dodge.
+        let intent = if quiet.is_some() {
+            0.
+        } else {
+            length(self.aim_vx, self.aim_vy) / scale
+        };
         if opt.gestures
+            && quiet.is_none()
             && !down
             && !self.held
             && wheel == 0
@@ -422,14 +521,15 @@ impl Motion {
         } else {
             elapsed
         };
-        self.idle = if resumed || travel > 0.1 || down || clicks != 0 || wheel != 0 {
-            0.0
-        } else {
-            self.idle + elapsed
-        };
+        self.idle =
+            if resumed || (travel > 0.1 && quiet.is_none()) || down || clicks != 0 || wheel != 0 {
+                0.0
+            } else {
+                self.idle + elapsed
+            };
         // A drag can contain many reversals, especially while selecting
         // text. Don't bank them for a shake on the first free sample.
-        if down || self.held || !opt.gestures {
+        if down || self.held || quiet.is_some() || !opt.gestures {
             self.reversals = 0;
             self.drift = 0.;
             self.last_dx = 0.;
@@ -437,8 +537,7 @@ impl Motion {
         } else {
             self.shake(dx, dy, travel, dt);
         }
-        self.old_x = x;
-        self.old_y = y;
+        (self.old_x, self.old_y) = raw;
 
         self.hit_age += elapsed;
         self.spin_age += elapsed;
@@ -492,18 +591,43 @@ impl Motion {
         // always use raw coordinates. Compare against the last *target*,
         // not the previous mouse sample, so a slow, steady pull still wins.
         let (a, b) = self.follow_target;
-        let offset = length(x - a, y - b) / scale;
-        let gain = if down {
-            1. - (-5.4 * dt).exp()
-        } else if self.pursuit.active || offset >= 24. || resumed {
-            1.
-        } else if offset < 3.25 && p.speed < 4. && intent < 65. {
-            0.
+        let unit = scale.max(1.);
+        let offset = length(x - a, y - b) / unit;
+        // Use a short running centre and a continuous dead band. Switching
+        // filters at a particular gait speed made a shaky hand steer the
+        // head repeatedly as the feet slowed down. A real pull blends
+        // back to the raw destination before any long chase starts.
+        let direct = ease((offset - 6.) / 14.);
+        let (cx, cy) = if down || direct == 1. {
+            (x, y)
         } else {
-            let local = 1. - (-14. * dt).exp();
-            local + (1. - local) * ease((offset - 8.) / 16.)
+            (
+                mix(self.pointer_center.0, x, 12., dt),
+                mix(self.pointer_center.1, y, 12., dt),
+            )
         };
-        let (dx, dy) = ((x - a) * gain, (y - b) * gain);
+        self.pointer_center = (cx, cy);
+        // Keep the raw cursor available to the compositor. A pull releases
+        // the feet by displacement from a fixed point, even when the user
+        // moves just one physical pixel per event.
+        let radius = length(cx - a, cy - b) / unit;
+        let can_land =
+            !outside && !down && p.pass_age >= PASS_DURATION && p.hit == 0. && p.grip < 0.01;
+        if !can_land {
+            self.landing = None;
+        }
+        let (dx, dy) = if self.landing.is_some() {
+            (0., 0.)
+        } else if down {
+            let pull = 1. - (-5.4 * dt).exp();
+            ((x - a) * pull, (y - b) * pull)
+        } else {
+            let local = (1. - direct) * (1. - 2.65 / radius.max(2.65));
+            (
+                (cx - a) * local + (x - a) * direct,
+                (cy - b) * local + (y - b) * direct,
+            )
+        };
         let (x, y) = (a + dx, b + dy);
         self.follow_target = (x, y);
         let vx = x - p.x;
@@ -525,16 +649,37 @@ impl Motion {
         };
         let mut target = p.face + weight * wrap(vy.atan2(vx) - p.face);
         let blend = 1.0 - (-32.0 * dt).exp();
-        let aim = ease((intent - 125.) / 110.) * ease((1.55 - dist / gap) / 0.2);
+        let aim = ease((intent - 125.) / 110.)
+            * ease((1.55 - dist / gap) / 0.2)
+            * ease(length(dx, dy) / (scale * dt * 55.));
         if aim > 0.0 {
             target = turn(target, self.aim_vy.atan2(self.aim_vx), 42.0 * aim, dt);
         }
         if edge > 0.0 {
             target = turn(target, edge_y.atan2(edge_x), 1.0, 5.0 * edge);
         }
+        if self.landing.is_none()
+            && can_land
+            && length(dx, dy) < 4. * dt * unit
+            && (offset < 3.2 || radius < 2.4 && offset < 5.)
+            && (dist - gap).abs() < 18. * scale
+            && wrap(target - p.face).abs() < 0.07
+            && self.pursuit.yaw.abs() < 0.65
+        {
+            if self.zone.radius == 0. {
+                self.zone.center = raw;
+                self.zone.radius = zone_radius;
+            }
+            self.landing = Some(Landing {
+                face: target,
+                planted: false,
+            });
+        }
+        let planted = self.landing.as_ref().is_some_and(|s| s.planted);
+        if let Some(stop) = &self.landing {
+            target = if planted { p.face } else { stop.face };
+        }
         let reach = gap - scale * (p.hit * 3.0 + p.grip * 4.0);
-        let pad =
-            (26.0 * scale).min(0.4 * (bounds.right - bounds.left).min(bounds.bottom - bounds.top));
         let (old_x, old_y) = (p.x, p.y);
         let u = (p.pass_age / PASS_DURATION).clamp(0.0, 1.0);
         self.pursuit.look(p, target, dt);
@@ -551,7 +696,7 @@ impl Motion {
             p.y = self.pass_start.1 + self.pass_velocity.1 * slide + self.pass_side.1 * side;
             self.pursuit.vx = (p.x - old_x) / dt;
             self.pursuit.vy = (p.y - old_y) / dt;
-        } else {
+        } else if !planted {
             p.lift = 0.0;
             p.squash = 0.0;
             p.lean = 0.0;
@@ -559,7 +704,8 @@ impl Motion {
                 (x - p.face.cos() * reach).clamp(bounds.left + pad, bounds.right - pad),
                 (y - p.face.sin() * reach).clamp(bounds.top + pad, bounds.bottom - pad),
             );
-            if nearby && dist < reach && intent > 0. {
+            let mut goal_travel = (dx, dy);
+            if nearby && dist < reach && (dx != 0. || dy != 0.) {
                 // While the pointer is coming towards the cat, plant its
                 // feet rather than sliding backwards indefinitely. The
                 // exact cursor mask still protects the user's destination.
@@ -567,24 +713,38 @@ impl Motion {
                 let plant = ease((closing - 4.) / 18.) * ease((reach - dist) / (0.38 * gap));
                 goal.0 += (p.x - goal.0) * plant;
                 goal.1 += (p.y - goal.1) * plant;
+                // Substeps must approach the same softened target. Keeping
+                // the full pointer delta here kicks the cat forward first.
+                goal_travel = (dx * (1. - plant), dy * (1. - plant));
             }
             let error = length(goal.0 - p.x, goal.1 - p.y) / scale;
             if !self.pursuit.active
                 && !first
                 && (error > 56.
-                    || p.x < bounds.left + pad
-                    || p.x > bounds.right - pad
-                    || p.y < bounds.top + pad
-                    || p.y > bounds.bottom - pad
+                    || outside
                     || (resumed && error > 5.)
                     || (intent > 740. && travel > 2. * scale))
             {
                 self.pursuit.start(scale);
             }
             self.pursuit
-                .advance(p, goal, (dx, dy), opt.response as f64 / 100., dt);
+                .advance(p, goal, goal_travel, opt.response as f64 / 100., dt);
             if self.pursuit.active {
                 self.idle = 0.;
+            } else if let Some(stop) = &mut self.landing {
+                // Leave the last fraction of a pixel where it is. Snapping
+                // to the mathematically exact goal can flip a rounded pixel.
+                if error < 0.09
+                    && length(self.pursuit.vx, self.pursuit.vy) < 1.8 * scale
+                    && self.pursuit.yaw.abs() < 0.003
+                    && wrap(stop.face - p.face).abs() < 0.0005
+                    && p.speed < 10.
+                {
+                    self.pursuit.vx = 0.;
+                    self.pursuit.vy = 0.;
+                    self.pursuit.yaw = 0.;
+                    stop.planted = true;
+                }
             }
         }
         // The gaze leads the shoulders; a runner can lean into a turn while
@@ -957,8 +1117,9 @@ mod tests {
                     assert_eq!((p.x, p.y, p.lift, p.run), (x, 450., 0., 0.));
                     assert!(!m.chasing());
                 }
+                let shift_total = m.quiet_radius() + 3.;
                 for i in 0..hz {
-                    let shift = (45. * i as f64 * dt).round().min(14.);
+                    let shift = (45. * i as f64 * dt).round().min(shift_total);
                     let p = m.advance(
                         -720. - shift,
                         450.,
@@ -981,16 +1142,87 @@ mod tests {
                 // pointer stops, the remaining gap must close monotonically.
                 for _ in 0..hz * 3 {
                     let before = m.pose.x;
-                    let p = m.advance(-734., 450., SCREEN, dt, 1., &opt, 0, 0, false, false);
-                    assert!(p.x <= before + 1e-6 && p.x >= x - 14.1);
+                    let p = m.advance(
+                        -720. - shift_total,
+                        450.,
+                        SCREEN,
+                        dt,
+                        1.,
+                        &opt,
+                        0,
+                        0,
+                        false,
+                        false,
+                    );
+                    assert!(p.x <= before + 1e-6 && p.x >= x - shift_total - 0.1);
                     assert_eq!(p.lift, 0.);
                 }
                 assert!(
-                    m.pose.x < x - 10.,
+                    m.pose.x < x - shift_total + 4.,
                     "{hz} Hz, gap={gap}, dx={}",
                     m.pose.x - x
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_short_backstep_never_kicks_forward_or_speeds_up_at_touchdown() {
+        // Isolate a closing approach from the separate fly-by dodge.
+        let opt = Options {
+            gestures: false,
+            ..Default::default()
+        };
+        for hz in RATES {
+            let mut m = Motion::new();
+            m.resume_from(Pose {
+                x: -900.,
+                y: 450.,
+                scale: 1.,
+                ..Default::default()
+            });
+            let dt = 1. / hz as f64;
+            let mut prev = m.advance(-853., 450., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            let mut last = 0.;
+            for i in 1..=2 * hz {
+                let p = m.advance(-888., 450., SCREEN, dt, 1., &opt, 0, 0, false, false);
+                let speed = (prev.x - p.x) / dt;
+                assert!(speed >= -1e-6, "{hz}Hz, frame {i} reversed by {speed}");
+                if prev.x <= -915. {
+                    assert!(speed <= last + 1e-6, "{hz}Hz, {last} to {speed}");
+                }
+                last = speed;
+                prev = p;
+            }
+            assert!(m.settled() && (-935.1..-933.).contains(&prev.x));
+        }
+    }
+
+    #[test]
+    fn switching_monitors_by_a_single_pixel_releases_the_previous_footing() {
+        let opt = Options::default();
+        let next = Bounds {
+            left: 0.,
+            right: 1920.,
+            ..SCREEN
+        };
+        for hz in RATES {
+            let dt = 1. / hz as f64;
+            let mut m = Motion::new();
+            for _ in 0..3 * hz {
+                m.advance(-1., 450., SCREEN, dt, 1., &opt, 0, 0, false, false);
+            }
+            assert!(m.settled() && m.pose.x < -26.);
+            let mut last = m.pose;
+            for i in 0..3 * hz {
+                let p = m.advance(0., 450., next, dt, 1., &opt, 0, 0, false, false);
+                if i == 0 {
+                    assert!(m.chasing() && !m.settled());
+                }
+                assert!(length(p.x - last.x, p.y - last.y) < 338. * dt);
+                last = p;
+            }
+            assert!(m.settled() && m.pose.x > 26.);
         }
     }
 

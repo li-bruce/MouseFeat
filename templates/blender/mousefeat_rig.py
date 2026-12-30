@@ -12,7 +12,7 @@ from mathutils import Vector
 bl_info = {
     "name": "MouseFeat · 墨团关节动画",
     "blender": (5, 1, 0),
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "location": "3D View > Sidebar > MouseFeat",
     "category": "Import-Export",
 }
@@ -20,8 +20,11 @@ bl_info = {
 LIMITS = {"head": 30, "spine": 20, "front": 40, "back": 40, "sway": 60}
 TITLES = {"head": "抬头", "spine": "仰身", "front": "前腿", "back": "后腿", "sway": "摆尾"}
 SCALES = {"body": "躯干", "legs": "腿长", "tail": "尾长"}
+# Append cat-only actions so all original markers and panel indices stay put.
+# Missing actions stay procedural, including in the legacy 15-track demo.
 CLIPS = ("idle", "walk", "run", "click", "drag", "roll", "dizzy", "sleep",
-         "chase", "boost", "portal", "look", "stretch", "groom", "play")
+         "chase", "boost", "portal", "look", "stretch", "groom", "play",
+         "arch", "ball", "lick")
 STEP = 6  # Blender frames per authored pose. The desktop supplies the clock.
 MAX_BYTES = 32768
 SOURCE = "mousefeat_v1_source"

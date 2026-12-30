@@ -1,5 +1,9 @@
+#[path = "scene/arrival.rs"]
+mod arrival;
 #[path = "scene/feline.rs"]
 mod feline;
+#[path = "scene/parking.rs"]
+mod parking;
 #[path = "scene/vault.rs"]
 mod vault;
 use crate::{
@@ -94,7 +98,8 @@ impl Appearance {
                 let path = base
                     .join("Pets")
                     .join(format!("pet-{}.pet.json", opt.selected));
-                limited(&path, 128 * 1024)
+                // A portable profile can include a rig and painted layers.
+                limited(&path, 512 * 1024)
                     .and_then(|v| {
                         serde_json::from_slice::<Pet>(
                             v.strip_prefix(&[239, 187, 191]).unwrap_or(&v),
@@ -196,6 +201,7 @@ pub struct Input {
 }
 struct Guard {
     prev: Option<(i32, i32)>,
+    quiet: Option<(f64, f64)>,
     projection: (f64, f64),
     settling: bool,
     alpha: f64,
@@ -204,6 +210,7 @@ impl Default for Guard {
     fn default() -> Self {
         Self {
             prev: None,
+            quiet: None,
             projection: (0., 0.),
             settling: false,
             alpha: 1.,
@@ -211,6 +218,15 @@ impl Default for Guard {
     }
 }
 impl Guard {
+    /// The previous transparent cutout still covers the actual hotspot
+    /// with at least eight DIP to spare. No forecast is in flight here.
+    fn covered(&self, f: Input) -> bool {
+        self.quiet.is_some()
+            && !self.settling
+            && self.prev.is_some_and(|(x, y)| {
+                (x as f64 - f.x as f64).hypot(y as f64 - f.y as f64) <= 7. * f.dpi as f64
+            })
+    }
     // Keep the real hotspot exact. Only extrapolate a filtered velocity:
     // one pixel at 240 Hz would otherwise punch a 20 px tunnel for one frame.
     fn forecast(&mut self, dx: f64, dy: f64, dt: f64, dpi: f64) -> (f64, f64, f64) {
@@ -252,8 +268,16 @@ impl Guard {
         let (dx, dy) = ((frame.x - x) as f64, (frame.y - y) as f64);
         let dt = dt.clamp(0.001, 0.1);
         let dpi = f64::from(frame.dpi).max(0.1);
-        let (ux, uy, mut ahead) = self.forecast(dx, dy, dt, dpi);
-        let (hx, hy) = (p.x - frame.x as f64, p.y - frame.y as f64);
+        // The physical hotspot is always cleared. Hand tremor should
+        // neither cut a projected tunnel nor pulse the whole pet's alpha.
+        let (ux, uy, mut ahead) = if self.quiet.is_some() {
+            self.projection = (0., 0.);
+            (0., 0., 0.)
+        } else {
+            self.forecast(dx, dy, dt, dpi)
+        };
+        let (x, y) = self.quiet.unwrap_or((frame.x as f64, frame.y as f64));
+        let (hx, hy) = (p.x - x, p.y - y);
         let t = (hx * ux + hy * uy).clamp(0., ahead);
         let nearest = ((hx - t * ux).powi(2) + (hy - t * uy).powi(2)).sqrt();
         let close = 1.
@@ -295,6 +319,7 @@ struct Rest {
     // Last sampled anchor, never a screenshot or a history of user input.
     anchor: Option<(i32, i32)>,
     mouse: Option<(i32, i32)>,
+    quiet_mouse: Option<(i32, i32)>,
     caret: Option<(i32, i32)>,
     caret_lost: bool,
     outside: f64,
@@ -308,6 +333,10 @@ struct Rest {
     last: Pose,
     elapsed: f64,
     flight: f64,
+    // One shared turn through the landing, with the shoulders and tail
+    // following the head. None during the approach.
+    landing: Option<[f64; 4]>,
+    turning: bool,
     bend: (f64, f64),
     velocity: (f64, f64),
     veil: f64,
@@ -327,10 +356,20 @@ impl Rest {
             || self.exiting.is_some()
             || self.outside > 0.
             || self.elapsed < self.flight
+            || self.turning
             || (self.veil - goal).abs() > 0.002
             // A single caret event must be enough to finish the short dwell
             // when an otherwise idle renderer has cancelled its sleep timer.
             || (self.caret.is_some() && self.target.is_none() && !self.checked)
+    }
+
+    fn resting_at_margin(&self) -> bool {
+        // Briefly brushing the edge keeps the exit timer awake, but the
+        // visible cat is still stationary until the paragraph is released.
+        self.target.is_some_and(|site| site.alpha >= 1.)
+            && self.elapsed >= self.flight
+            && self.leap.is_none()
+            && !self.turning
     }
 
     fn opacity(&self) -> f64 {
@@ -341,6 +380,43 @@ impl Rest {
         if self.leap.as_mut().is_some_and(|leap| leap.draw(p, f, dt)) {
             self.leap = None;
         }
+    }
+
+    fn orient(&mut self, p: &mut Pose, heading: f64, goal: f64, dt: f64) {
+        let wrap = |a: f64| a.sin().atan2(a.cos());
+        let age = self.elapsed - self.flight + (0.24 * self.flight).min(0.32);
+        if age < 0. {
+            let steer = |a: f64, b: f64, rate: f64| {
+                a + (wrap(b - a) * (1. - (-rate * dt).exp())).clamp(-9. * dt, 9. * dt)
+            };
+            p.face = steer(self.last.face, heading, 14.);
+            p.spine = steer(self.last.spine, p.face, 10.);
+            p.tail = steer(self.last.tail, p.spine, 6.4);
+            return;
+        }
+        // The safe perch often faces back across the paragraph. Choose
+        // the shoulder once, so a near-180° turn can't change direction
+        // between joints or flip when a last subpixel step rounds to zero.
+        let [head, spine, tail, end] = *self.landing.get_or_insert_with(|| {
+            let head = self.last.face;
+            let spine = head + wrap(self.last.spine - head);
+            let tail = spine + wrap(self.last.tail - self.last.spine);
+            [head, spine, tail, head + wrap(goal - head)]
+        });
+        let span = (end - head)
+            .abs()
+            .max((end - spine).abs())
+            .max((end - tail).abs());
+        let length = 0.18 + 0.16 * span;
+        let turn = |from: f64, lag: f64| {
+            let u = ((age - lag) / length).clamp(0., 1.);
+            end + (from - end) * (1. - u * u * (3. - 2. * u))
+        };
+        p.face = turn(head, 0.);
+        p.spine = turn(spine, 0.065);
+        p.tail = turn(tail, 0.14);
+        // Keep the display clock awake through the last visible movement.
+        self.turning = span > 0. && age < length + 0.14;
     }
 
     // A cleared target hands its final visible pose back to the pursuit
@@ -354,28 +430,19 @@ impl Rest {
         self.checked = false;
         self.quiet = 0.;
         self.flight = 0.;
+        self.landing = None;
+        self.turning = false;
         self.caret_lost = false;
         self.outside = 0.;
         if self.target.take().is_none() {
             return false;
         }
-        p.x = self.last.x;
-        p.y = self.last.y;
-        p.face = self.last.face;
-        p.spine = self.last.spine;
-        p.tail = self.last.tail;
-        p.tail_load = self.last.tail_load;
-        p.tail_sway = self.last.tail_sway;
+        // A hidden follower may have dodged, blinked or felt dizzy while
+        // the visible pet was on the corner. Inherit only its clock.
+        let time = p.time;
+        *p = self.last;
+        p.time = time;
         p.pass_age = 1.;
-        p.scale = self.last.scale;
-        p.step = self.last.step;
-        p.bank = self.last.bank;
-        p.run = self.last.run;
-        p.speed = self.last.speed;
-        p.lift = 0.;
-        p.squash = 0.;
-        p.lean = 0.;
-        p.nap = self.last.nap;
         true
     }
 
@@ -392,7 +459,9 @@ impl Rest {
     ) -> bool {
         let dt = dt.clamp(0., 0.1);
         let dpi = f.dpi as f64;
-        let mouse = (f.x, f.y);
+        // Route around the real cursor, but debounce reading and caret
+        // changes against the same stationary aim as the motion controller.
+        let mouse = self.quiet_mouse.unwrap_or((f.x, f.y));
         let old = self.mouse.get_or_insert(mouse);
         let goal = self.target.map_or(0., |advice| 1. - advice.alpha);
         self.veil += (goal - self.veil) * (1. - (-16. * dt).exp());
@@ -401,7 +470,7 @@ impl Rest {
             self.caret = None;
             return self.release(p);
         }
-        if (old.0 as f64 - f.x as f64).hypot(old.1 as f64 - f.y as f64) > dpi {
+        if (old.0 as f64 - mouse.0 as f64).hypot(old.1 as f64 - mouse.1 as f64) > dpi {
             *old = mouse;
             self.caret = None;
             self.caret_lost = false;
@@ -410,7 +479,7 @@ impl Rest {
             let b = f.bounds;
             !(b.left..b.right).contains(&(x as f64))
                 || !(b.top..b.bottom).contains(&(y as f64))
-                || (x as f64 - f.x as f64).hypot(y as f64 - f.y as f64) > 280. * dpi
+                || (x as f64 - mouse.0 as f64).hypot(y as f64 - mouse.1 as f64) > 280. * dpi
         }) {
             self.caret = None;
         }
@@ -538,7 +607,7 @@ impl Rest {
             }
         }
         let to = self.target.unwrap();
-        self.elapsed += if self.elapsed < self.flight {
+        self.elapsed += if self.elapsed < self.flight || self.turning {
             dt.min(1. / 24.)
         } else {
             dt
@@ -563,27 +632,24 @@ impl Rest {
         };
         p.x = at(from.x, to.x, self.bend.0, b.left, b.right);
         p.y = at(from.y, to.y, self.bend.1, b.top, b.bottom);
-        let (dx, dy) = (p.x - self.last.x, p.y - self.last.y);
+        // The end of the smoothstep is stationary even if the final
+        // sample covers a fraction of a pixel.
+        let (dx, dy) = if u >= 1. {
+            (0., 0.)
+        } else {
+            (p.x - self.last.x, p.y - self.last.y)
+        };
         let frame = dt.min(1. / 24.).max(0.0001);
         self.velocity = (dx / frame, dy / frame);
         let speed = dx.hypot(dy) / (frame * p.scale.max(0.1) as f64);
         // A slow first step already has a direction. Looking at the final
         // resting angle first and then at the path causes a double reversal.
-        let heading = if u < 0.85
-            && (to.x - from.x).hypot(to.y - from.y) > 24. * p.scale as f64
-            && speed > 0.
-        {
+        let heading = if (to.x - from.x).hypot(to.y - from.y) > 24. * p.scale as f64 && speed > 0. {
             dy.atan2(dx)
         } else {
             to.face
         };
-        let steer = |a: f64, b: f64, rate: f64| {
-            let d = (b - a).sin().atan2((b - a).cos());
-            a + (d * (1. - (-rate * frame).exp())).clamp(-9. * frame, 9. * frame)
-        };
-        p.face = steer(self.last.face, heading, 14.);
-        p.spine = steer(self.last.spine, p.face, 10.);
-        p.tail = steer(self.last.tail, p.spine, 6.4);
+        self.orient(p, heading, to.face, frame);
         p.bank = self.last.bank * (-12. * frame).exp();
         // The invisible follower is still responding to the pointer. Its
         // acceleration and dodge clock must not animate the resting tail.
@@ -592,7 +658,8 @@ impl Rest {
         p.tail_sway = self.last.tail_sway * decay;
         p.pass_age = 1.;
         p.speed = speed;
-        p.run = (speed / 125.).min(1.);
+        let stride = (speed / 125.).min(1.);
+        p.run = stride * stride * (3. - 2. * stride);
         p.step = (self.last.step + std::f64::consts::TAU * crate::motion::cadence(speed) * frame)
             % std::f64::consts::TAU;
         p.grip = 0.;
@@ -604,7 +671,11 @@ impl Rest {
         p.tuck = 0.;
         p.dizzy = 0.;
         p.cue = None;
-        p.nap = 1. - (-4. * (self.elapsed - self.flight - sleep).max(0.)).exp();
+        // A new insertion point can move a sleeping pet without a mouse
+        // wake-up. Uncurl from the visible pose before taking a full stride.
+        let wake = (self.elapsed / 0.225).min(1.);
+        let uncurl = from.nap * (1. - wake * wake * (3. - 2. * wake));
+        p.nap = uncurl.max(1. - (-4. * (self.elapsed - self.flight - sleep).max(0.)).exp());
         p.blink = p.nap.max(1. - (p.time % 4.71 - 2.16).abs() / 0.095);
         self.last = *p;
         false
@@ -627,9 +698,7 @@ struct Interaction {
     age: f64,
     sign: f64,
     serial: i32,
-    chase: f64,
-    stilled: f64,
-    pounce: Option<(f64, f64)>,
+    arrival: arrival::Arrival,
 }
 impl Interaction {
     const SLEEP_SPAN: f64 = 2.3;
@@ -638,13 +707,18 @@ impl Interaction {
         if self.action == Action::None {
             return;
         }
-        let span = duration.unwrap_or(match self.action {
+        let free = self
+            .action
+            .cue()
+            .and_then(leisure::slot)
+            .map(|i| i - leisure::FIRST);
+        let span = duration.unwrap_or_else(|| match self.action {
             Action::Click => 0.32,
             Action::Roll => 0.48,
             Action::Jump => 0.34,
             Action::Dizzy => 1.2,
             Action::Sleep => Self::SLEEP_SPAN,
-            _ => 0.92,
+            _ => free.map(leisure::duration).unwrap_or(0.92),
         });
         let u = (self.age / span).clamp(0., 1.);
         if u >= 1. {
@@ -662,6 +736,13 @@ impl Interaction {
         p.tuck = 0.;
         p.grip = 0.;
         p.hit = 0.;
+        if let Some(index) = free {
+            // Manual and random versions use the same authored clock or
+            // the same procedural fallback. Neither moves the anchor.
+            leisure::perform(p, index, u, duration.is_some());
+            p.cue = self.action.cue();
+            return;
+        }
         match self.action {
             Action::Idle => p.run = 0.,
             Action::Walk | Action::Run => {
@@ -726,45 +807,41 @@ pub struct Scene {
     /// Capture the target once when the user leaves the pet to itself.
     /// The live pointer is still supplied to the compositor's safety mask.
     pinned_input: Option<Input>,
+    last_cursor: Option<(i32, i32)>,
     opt: Options,
     motion: Motion,
     guard: Guard,
 }
 impl Scene {
     pub fn load(c: &mut Controls, probe: bool) -> Self {
-        let base = data_root();
-        let mut opt: Options = limited(&base.join("options.json"), 128 * 1024)
+        Self::load_at(&data_root(), c, probe)
+    }
+    fn load_at(base: &Path, c: &mut Controls, probe: bool) -> Self {
+        let path = base.join("options.json");
+        let mut opt = limited(&path, 128 * 1024)
             .and_then(|v| Options::read(v.strip_prefix(&[239, 187, 191]).unwrap_or(&v)))
-            .unwrap_or_default();
+            // First run starts with the 3D ink cat and the system cursor.
+            // Legacy profiles without Cat3D still describe the 2D renderer.
+            .unwrap_or_else(|| Options {
+                cat_3d: !path.exists(),
+                ..Options::default()
+            });
         opt.size = opt.size.clamp(60, 200);
         opt.sleep = opt.sleep.clamp(3, 120);
         opt.response = opt.response.clamp(0, 100);
         opt.distance = opt.distance.clamp(0, 80);
-        Self::restore(&base, opt, c, probe)
+        Self::restore(base, opt, c, probe)
     }
     fn restore(base: &Path, opt: Options, c: &mut Controls, probe: bool) -> Self {
-        c.pet_pointer.clear();
-        if opt.scene.is_empty()
-            && matches!(
-                opt.scene_pointer.as_str(),
-                "wand" | "laser" | "bait" | "none"
-            )
-        {
-            c.pet_pointer.clone_from(&opt.scene_pointer);
-        }
+        c.bind_project(&opt.scene, &opt.bindings, &opt.scene_pointer);
         c.switch(match opt.scene.as_str() {
-            "laser" if !probe => Mode::Laser,
-            "fish" if !probe => Mode::Fish,
-            "" if opt.chase_play && !probe => Mode::Pet,
+            _ if probe || opt.startup_mode == "off" => Mode::Off,
+            "laser" => Mode::Laser,
+            "fish" => Mode::Fish,
+            "" if opt.chase_play || opt.startup_mode == "on" => Mode::Pet,
             _ => Mode::Off,
         });
-        // Seed once. Cycling props while playing must survive subsequent frames.
         c.freestyle = !probe && opt.free_mode == 2;
-        if matches!(c.mode, Mode::Laser | Mode::Fish)
-            && matches!(opt.scene_pointer.as_str(), "wand" | "laser" | "bait")
-        {
-            c.pointer.clone_from(&opt.scene_pointer);
-        }
         // A saved chase starts directly in its own skin. Defer decoding a
         // potentially large imported pet until the user returns to it.
         let skin = if matches!(c.mode, Mode::Off | Mode::Pet) {
@@ -784,6 +861,7 @@ impl Scene {
             release: leisure::Release::default(),
             cat: Default::default(),
             pinned_input: None,
+            last_cursor: None,
             play: Interaction::default(),
             motion: Motion::new(),
             guard: Guard::default(),
@@ -793,15 +871,16 @@ impl Scene {
         let parked = c.fixed();
         if self.play.parked != parked || c.mode != self.play.mode {
             self.leisure.cancel();
-            self.cat = Default::default();
+            self.play.arrival.clear();
             self.pinned_input = None;
             self.play.action = Action::None;
             if parked {
                 self.play.rest = Rest::default();
-                if let Some(last) = self.play.last {
-                    self.motion.resume_from(last);
+                if let Some(last) = &mut self.play.last {
+                    self.cat.capture(last);
                 }
             }
+            self.cat = Default::default();
         }
         if c.mode != self.play.mode {
             self.release = leisure::Release::default();
@@ -860,8 +939,7 @@ impl Scene {
         if event != ChaseEvent::None && !parked && c.mode != Mode::Off {
             a.effects.start(event, a.last);
             a.action = Action::None;
-            a.pounce = None;
-            a.chase = 0.;
+            a.arrival.clear();
             c.action = Action::None;
         }
         if c.action != Action::None && !a.effects.crossing() {
@@ -888,6 +966,7 @@ impl Scene {
     }
     pub fn resume(&mut self) {
         self.leisure.cancel();
+        self.play.arrival.clear();
         self.release = leisure::Release::default();
         self.cat = Default::default();
         self.play.effects = Effects::default();
@@ -975,17 +1054,31 @@ impl Scene {
     pub fn resident_pose(&mut self, input: Input, dt: f64, now: f64, active: bool) -> Pose {
         let mut p = self.pose(input, dt);
         let a = &self.play;
+        let point = (input.x, input.y);
+        let moved = self
+            .last_cursor
+            .replace(point)
+            .is_some_and(|old| old != point);
+        // A quiet paragraph corner is a valid rest site. The hidden
+        // follower and insertion caret may keep moving while the cat stays
+        // there. Keep a faded cat still when no clear corner was available.
+        let resting = match a.rest.target {
+            Some(_) => a.rest.resting_at_margin(),
+            None => {
+                !active
+                    && (!moved || self.motion.settled())
+                    && !a.rest.animating()
+                    && !self.motion.chasing()
+                    && !a.arrival.pending()
+            }
+        };
         let may_play = a.parked
             || (self.opt.free_mode == 1
-                && !active
+                && resting
                 && !input.down
-                && a.rest.target.is_none()
-                && !a.rest.animating()
                 && a.action == Action::None
                 && !self.cat.active()
-                && a.pounce.is_none()
                 && !a.effects.busy()
-                && !self.motion.chasing()
                 && p.speed < 8.);
         if !may_play {
             self.leisure.cancel();
@@ -1007,19 +1100,10 @@ impl Scene {
         }
         p
     }
-    pub fn pose(&mut self, input: Input, dt: f64) -> Pose {
-        // K, F and mouse pins use the same frozen target. Only the final
-        // cursor mask sees live input, including when rendering fish.
-        let f = if self.play.parked {
-            *self.pinned_input.get_or_insert(Input {
-                down: false,
-                clicks: 0,
-                wheel: 0,
-                ..input
-            })
-        } else {
-            input
-        };
+    pub fn pose(&mut self, f: Input, dt: f64) -> Pose {
+        if self.play.parked {
+            return self.parked_pose(f, dt);
+        }
         if self.play.rest.target.is_some() && (f.down || f.clicks != 0 || f.wheel != 0) {
             // Reset pursuit before consuming the event so the first click or
             // roll survives the transition out of a paragraph.
@@ -1058,9 +1142,13 @@ impl Scene {
             a.last = Some(p);
             return p;
         }
+        let aim = self
+            .motion
+            .quiet_target(f.x as f64, f.y as f64)
+            .map(|(x, y)| (x.round() as i32, y.round() as i32));
         if a.reading || a.rest.target.is_some() || a.rest.animating() {
+            a.rest.quiet_mouse = aim;
             let enabled = a.reading
-                && !a.parked
                 && a.action == Action::None
                 && !self.cat.active()
                 && f.wheel == 0
@@ -1078,77 +1166,13 @@ impl Scene {
             }
             // Only the ground tangent is handed to the pursuit controller.
             a.rest.draw_leap(&mut p, f, dt);
-            if a.rest.target.is_some() {
-                a.chase = 0.;
-            }
         } else {
             a.rest = Rest::default();
-        }
-        if a.parked {
-            let fixed = a.fixed.get_or_insert_with(|| a.last.unwrap_or(p));
-            // Stop translating immediately on a manual pin. Let the feet
-            // gather, the torso settle and the gaze finish its last turn.
-            let u = ((p.time - fixed.time) / 0.24).clamp(0., 1.);
-            let settle = 1. - u * u * (3. - 2. * u);
-            p.x = fixed.x;
-            p.y = fixed.y;
-            p.face = fixed.face;
-            let offset = |a: f64| (a - fixed.face).sin().atan2((a - fixed.face).cos());
-            p.spine = fixed.spine - offset(fixed.spine) * (1. - settle) * fixed.run;
-            p.tail = fixed.tail - offset(fixed.tail) * (1. - settle).powi(2) * fixed.run;
-            p.step = fixed.step + 1.9 * (1. - settle) * fixed.run;
-            p.bank = fixed.bank * settle;
-            a.chase = 0.;
-            a.pounce = None;
-            p.run = fixed.run * settle;
-            p.speed = fixed.speed * settle;
-            p.lift = fixed.lift * settle;
-            p.squash = fixed.squash * settle + fixed.run * 0.24 * (u * std::f64::consts::PI).sin();
-            p.grip = 0.;
-            p.dizzy = 0.;
-            p.cue = None;
-        } else {
-            a.fixed = None;
-            if a.mode == Mode::Laser && !f.down && a.rest.target.is_none() && a.rest.leap.is_none()
-            {
-                // Commit the short lunge to the nearby spot. A cursor flick
-                // during the pounce cannot pull the cat across the monitor.
-                if a.pounce.is_none() {
-                    if p.speed > 220. {
-                        a.chase = 0.65;
-                    } else if a.chase > 0. {
-                        a.chase -= dt;
-                        let (dx, dy) = (f.x as f64 - p.x, f.y as f64 - p.y);
-                        let distance = dx.hypot(dy).max(1.);
-                        if p.speed < 90. && distance < 110. * p.scale as f64 {
-                            let reach = 0.15_f64.min(10. * p.scale as f64 / distance);
-                            a.pounce = Some((dx * reach, dy * reach));
-                            a.stilled = 0.;
-                            a.chase = 0.;
-                        }
-                    }
-                }
-                if let Some((dx, dy)) = a.pounce {
-                    a.stilled += dt.min(0.05);
-                    let u = (a.stilled / 0.40).min(1.);
-                    let lunge = (u * std::f64::consts::PI).sin().powi(2);
-                    p.hit = p.hit.max(lunge);
-                    p.x += dx * lunge;
-                    p.y += dy * lunge;
-                    p.lift = p.lift.max(lunge * 0.5);
-                    if u >= 1. {
-                        a.pounce = None;
-                    }
-                }
-            } else {
-                a.chase = 0.;
-                a.pounce = None;
-            }
         }
         // A cat never enters the generic screen-space spin. Keep the
         // displayed offsets out of a.last, which owns the pin/resume anchor.
         let mut request = None;
-        if cat && !a.parked {
+        if cat {
             if matches!(a.action, Action::Roll | Action::Click) {
                 request = Some((std::mem::take(&mut a.action), a.sign));
             } else if !playing && opt.gestures {
@@ -1172,12 +1196,9 @@ impl Scene {
             a.age = a.age.max(span - a.age.min(0.25));
         }
         a.animate(&mut p, dt, duration);
-        p.state = chase::state(
-            &p,
-            !a.parked && a.rest.target.is_none() && self.motion.chasing(),
-        );
+        p.state = chase::state(&p, a.rest.target.is_none() && self.motion.chasing());
         a.last = Some(p);
-        if cat && !a.parked {
+        if cat {
             let busy = self.motion.chasing()
                 || a.rest.leap.is_some()
                 || p.speed > 68.
@@ -1185,9 +1206,32 @@ impl Scene {
                 || p.lift > 0.1
                 || p.grip > 0.15
                 || a.effects.busy()
-                || a.pounce.is_some()
                 || a.action != Action::None
                 || a.rest.target.is_some();
+            // Do not let a drag, dodging the pointer or a text detour
+            // count as catching the mouse. A new chase can start while
+            // the previous gesture is still easing out.
+            if f.down
+                || f.clicks != 0
+                || f.wheel != 0
+                || request.is_some()
+                || a.action != Action::None
+                || p.grip > 0.02
+            {
+                a.arrival.interrupt(self.motion.chasing());
+            } else if a.rest.target.is_some()
+                || a.rest.leap.is_some()
+                || a.rest.exiting.is_some()
+                || p.lift > 0.01
+                || p.dizzy > 0.
+                || (!self.motion.chasing() && (self.cat.active() || a.effects.busy()))
+            {
+                a.arrival.clear();
+            } else if let Some(trick) = a.arrival.sample(&self.motion, &p, &self.opt, dt) {
+                let (x, y) = aim.unwrap_or((f.x, f.y));
+                self.cat.arrive(trick, &p, Input { x, y, ..f });
+            }
+            let busy = busy || (self.cat.automatic() && (f.down || p.speed > 24. || p.dizzy > 0.));
             self.cat.advance(&mut p, request, busy, dt);
         }
         p
@@ -1201,6 +1245,17 @@ impl Scene {
             Appearance::Mesh(_) | Appearance::Frames(_) => 130.,
         };
         2 * ((scale * reach).ceil() as i32 + 2).min(1024)
+    }
+    pub fn quiet_pointer(&self, f: Input) -> bool {
+        !self.play.parked
+            && !f.down
+            && f.clicks == 0
+            && f.wheel == 0
+            && self.motion.quiet_radius() > 0.
+            && self.motion.quiet_target(f.x as f64, f.y as f64).is_some()
+    }
+    pub fn can_hold_frame(&self, f: Input) -> bool {
+        !self.has_pointer() && self.guard.covered(f)
     }
     /// Raw mouse traffic outside the pinned overlay cannot change pixels.
     /// Always allow one last repaint to erase a previous cursor cutout.
@@ -1223,24 +1278,40 @@ impl Scene {
         left: i32,
         top: i32,
     ) -> u8 {
-        self.draw_actor(s, f, p, dt, left, top);
+        self.guard.quiet = if self.play.parked {
+            None
+        } else {
+            self.motion.quiet_target(f.x as f64, f.y as f64)
+        };
+        // School steering also consumes the pointer. Keep the bait and
+        // safety mask at the physical position, just as for a single pet.
+        let actor_input = self.guard.quiet.map_or(f, |(x, y)| Input {
+            x: x.round() as i32,
+            y: y.round() as i32,
+            ..f
+        });
+        self.draw_actor(s, actor_input, p, dt, left, top);
         let mut mask = f;
         if self.play.parked {
             // Far-away drags must neither dim nor steer a resting animal.
             let radius = (s.width() as i32 / 2 + (22. * f.dpi).ceil() as i32) as f64;
             if (p.x - f.x as f64).abs() > radius || (p.y - f.y as f64).abs() > radius {
-                self.guard = Guard {
-                    prev: Some((f.x, f.y)),
-                    ..Default::default()
-                };
-                return 255;
+                self.guard.prev = Some((f.x, f.y));
+                self.guard.projection = (0., 0.);
+                // Do not flash from a dimmed silhouette to full opacity
+                // when a fast pointer leaves the overlay in one sample.
+                if self.guard.alpha >= 0.997 {
+                    self.guard.settling = false;
+                    self.guard.alpha = 1.;
+                    return 255;
+                }
             }
             mask.down = false;
         }
         // A text jump fades only over the lettering. The pointer corridor
         // still applies once the cat has cleared the paragraph.
         let mut guard_pose;
-        let guarded = if self.play.rest.leap.is_some() {
+        let guarded = if self.play.rest.leap.is_some() || self.cat.automatic() {
             guard_pose = *p;
             guard_pose.lift = 0.;
             &guard_pose
@@ -1306,6 +1377,8 @@ impl Scene {
             return refresh;
         }
         if self.cat.active()
+            || (p.cue.is_some() && self.skin.is_cat())
+            || self.play.arrival.pending()
             || self.release.playing()
             || self.play.rest.animating()
             || self.play.effects.busy()
@@ -1348,6 +1421,9 @@ impl Scene {
 }
 
 #[cfg(test)]
+#[path = "scene/arrival_tests.rs"]
+mod arrival_tests;
+#[cfg(test)]
 #[path = "scene/commands.rs"]
 mod commands;
 #[cfg(test)]
@@ -1366,6 +1442,9 @@ mod preview;
 #[path = "scene/reading_tests.rs"]
 mod reading_tests;
 #[cfg(test)]
+#[path = "scene/settle_tests.rs"]
+mod settle_tests;
+#[cfg(test)]
 #[path = "scene/vault_reel.rs"]
 mod vault_reel;
 
@@ -1373,6 +1452,41 @@ mod vault_reel;
 mod tests {
     use super::*;
     use tiny_skia::Pixmap;
+
+    #[test]
+    fn manual_leisure_uses_the_same_pose_and_clock_as_random_activity() {
+        let opt = Options {
+            chase_play: true,
+            bindings: r#"{"WheelDown":"ball"}"#.into(),
+            ..Default::default()
+        };
+        let mut c = Controls::default();
+        let mut scene = Scene::restore(Path::new("."), opt, &mut c, false);
+        c.update_with_chase(&[], 0, 300, 420, -1, None, |_| false);
+        scene.control(&mut c, false);
+        let f = Input {
+            dpi: 1.,
+            x: 300,
+            y: 420,
+            bounds: Bounds {
+                right: 1920.,
+                bottom: 1080.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            scene.pose(f, 1. / 60.);
+        }
+        let p = scene.pose(f, 1. / 60.);
+        assert_eq!(p.state, "ball");
+        assert!((p.free_phase - 1. / leisure::duration(5)).abs() < 1e-6);
+        assert!(p.cat.ball > 0.9);
+        for _ in 0..150 {
+            scene.pose(f, 1. / 60.);
+        }
+        assert_eq!(scene.play.action, Action::None);
+    }
 
     #[test]
     fn one_local_sample_per_stop_and_no_polling_while_still() {
@@ -1644,6 +1758,23 @@ mod tests {
     }
 
     #[test]
+    fn first_launch_picks_the_3d_cat_without_changing_legacy_2d_profiles() {
+        let mut c = Controls::default();
+        let base = env::temp_dir().join(format!("MouseFeat-new-user-{}", std::process::id()));
+        let scene = Scene::load_at(&base, &mut c, false);
+        assert!(matches!(scene.skin, Appearance::Model(_)));
+        assert_eq!(scene.opt.selected, "墨团");
+        assert_eq!(scene.opt.free_mode, 1);
+        assert_eq!(c.mode, Mode::Off);
+        assert!(!scene.has_pointer() && !base.join("options.json").exists());
+        for json in [r#"{"Selected":"墨团"}"#, r#"{"Cat3D":false}"#] {
+            let old = Options::read(json.as_bytes()).unwrap();
+            let scene = Scene::restore(&base, old, &mut c, false);
+            assert!(matches!(scene.skin, Appearance::Vector(_)));
+        }
+    }
+
+    #[test]
     fn saved_scene_is_restored_only_on_apply_or_startup() {
         let mut c = Controls::default();
         let base = Path::new(".");
@@ -1679,6 +1810,100 @@ mod tests {
             let scene = Scene::restore(base, serde_json::from_value(saved).unwrap(), &mut c, false);
             assert_eq!(c.mode, Mode::Off);
             assert_eq!(scene.opt.selected, "雪绒");
+        }
+    }
+
+    #[test]
+    fn startup_mode_preserves_the_scene_when_interaction_is_disabled() {
+        let mut c = Controls::default();
+        for (name, mode) in [
+            ("", Mode::Pet),
+            ("laser", Mode::Laser),
+            ("fish", Mode::Fish),
+        ] {
+            for (flag, enabled) in [("off", false), ("on", true)] {
+                let saved = serde_json::json!({
+                    "Scene": name, "StartupMode": flag, "ChasePlay": !enabled,
+                    "ScenePointer": "wand", "SceneDistance": 35
+                });
+                let opt = Options::read(&serde_json::to_vec(&saved).unwrap()).unwrap();
+                let mut scene = Scene::restore(Path::new("."), opt, &mut c, false);
+                assert_eq!(c.mode, if enabled { mode } else { Mode::Off });
+                assert_eq!(scene.has_pointer(), enabled);
+                c.switch(mode);
+                scene.control(&mut c, false);
+                assert_eq!(scene.play.pointer, "wand");
+                if !name.is_empty() {
+                    assert_eq!(scene.play.tuned.as_ref().unwrap().distance, 35);
+                }
+                assert_eq!(scene.opt.startup_mode, flag);
+            }
+        }
+    }
+
+    #[test]
+    fn global_cursor_only_hides_without_replacing_project_or_losing_gestures() {
+        use crate::control::Config;
+        for (name, mode, prop) in [
+            ("laser", Mode::Laser, "laser"),
+            ("fish", Mode::Fish, "wand"),
+            ("", Mode::Pet, "bait"),
+        ] {
+            let mut c = Controls::default();
+            let saved = Options {
+                chase_play: true,
+                scene: name.into(),
+                scene_pointer: prop.into(),
+                ..Default::default()
+            };
+            let hidden = || Config::decode(br#"{"Pointer":"none"}"#);
+            c.apply_globals(hidden());
+            let mut scene = Scene::restore(Path::new("."), saved, &mut c, false);
+            assert_eq!(c.mode, mode);
+            assert!(!scene.has_pointer());
+            c.cycle();
+            c.update_with_chase(&[], 100, 0, 0, 1, None, |_| false);
+            assert_eq!(c.action, Action::Roll);
+            scene.control(&mut c, false);
+            assert!(!scene.has_pointer());
+            c.apply_globals(Config::default());
+            scene.control(&mut c, false);
+            assert!(scene.has_pointer());
+            assert_eq!(scene.play.pointer, prop);
+            c.apply_globals(hidden());
+            scene.control(&mut c, false);
+            assert!(!scene.has_pointer());
+            assert_eq!(c.mode, mode);
+        }
+    }
+
+    #[test]
+    fn scoped_cursor_only_survives_shortcut_reentry_and_global_reload() {
+        for (name, mode, other) in [
+            ("laser", Mode::Laser, Mode::Fish),
+            ("fish", Mode::Fish, Mode::Laser),
+        ] {
+            let mut c = Controls::default();
+            let saved = Options {
+                scene: name.into(),
+                scene_pointer: "none".into(),
+                ..Default::default()
+            };
+            let mut scene = Scene::restore(Path::new("."), saved, &mut c, false);
+            assert_eq!(c.mode, mode);
+            assert!(!scene.has_pointer());
+            c.switch(other);
+            scene.control(&mut c, false);
+            assert!(scene.has_pointer());
+            c.switch(mode);
+            scene.control(&mut c, false);
+            assert!(!scene.has_pointer());
+            c.toggle_pin();
+            c.apply_globals(crate::control::Config::decode(br#"{"Pointer":"laser"}"#));
+            assert!(c.fixed());
+            c.toggle_pin();
+            scene.control(&mut c, false);
+            assert!(!scene.has_pointer());
         }
     }
 
@@ -1741,7 +1966,16 @@ mod tests {
     #[test]
     fn moving_the_laser_mid_pounce_cannot_drag_the_cat_or_skip_the_landing() {
         let mut c = Controls::default();
-        let mut scene = Scene::restore(Path::new("."), Options::default(), &mut c, true);
+        let mut scene = Scene::restore(
+            Path::new("."),
+            Options {
+                arrival_spin_weight: 0,
+                arrival_probe_weight: 0,
+                ..Default::default()
+            },
+            &mut c,
+            true,
+        );
         c.switch(Mode::Laser);
         scene.control(&mut c, true);
         let mut f = Input {
@@ -1917,6 +2151,11 @@ mod tests {
         let mut c = Controls::default();
         let mut solid = Scene::restore(Path::new("."), opts, &mut c, false);
         let mut flat = Scene::restore(Path::new("."), Options::default(), &mut c, false);
+        // Give the two independent scenes the same one-shot gesture.
+        for scene in [&mut flat, &mut solid] {
+            scene.opt.arrival_spin_weight = 0;
+            scene.opt.arrival_probe_weight = 0;
+        }
         assert!(matches!(solid.skin, Appearance::Model(_)));
         let mut f = Input {
             dpi: 1.,

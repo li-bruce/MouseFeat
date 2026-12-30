@@ -7,6 +7,7 @@ pub(super) struct Face {
     pub(super) open: f32,
     pub(super) look: f32,
     pub(super) iris: V,
+    pub(super) slit: bool,
 }
 
 impl Face {
@@ -33,7 +34,7 @@ impl Face {
         let iris = self.iris + V(40., 20., 14.) * v;
         let px = u + 0.026 - self.look * x.signum();
         let py = v + 0.04;
-        let pupil = px * px + py * py;
+        let pupil = px * px * if self.slit { 5.8 } else { 1. } + py * py;
         let c = if pupil >= 0.67 * (self.open * 4.).min(1.) {
             iris
         } else {

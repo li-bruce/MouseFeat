@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=steady2", import.meta.url);
+  const url = new URL("ink.wasm?v=v0140", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());
@@ -15,11 +15,16 @@ export async function renderer(canvas) {
   const model = instance.exports;
   const context = canvas.getContext("2d", { alpha:true });
   if (!context) throw new Error("No canvas context");
-  let data;
-  return ({dt, x, y, resolution, command, coat, yaw, gestures=false, selecting=false, lift=0, tilt=0}) => {
+  let data, reactions = false;
+  return ({dt, x, y, resolution, command, coat, yaw, interactive=false, gestures=false, selecting=false, lift=0, tilt=0}) => {
     const start = performance.now();
     const side = Math.round(172 * resolution);
     if (canvas.width !== side) canvas.width = canvas.height = side;
+    // Seed once per live companion. The scripted hero has its own cues.
+    if (interactive && !reactions) {
+      model.reactions(Math.floor(Math.random() * 0x100000000));
+      reactions = true;
+    }
     model.orbit(yaw);
     model.gestures(selecting ? -1 : Number(gestures));
     model.vault(lift, tilt);
@@ -33,6 +38,8 @@ export async function renderer(canvas) {
     return { x:model.anchor_x(), y:model.anchor_y(), spine:model.spine() + yaw,
       nap:model.nap(), lift:model.lift(), pass:model.pass(), speed:model.speed(),
       boost:model.boost(), portal:model.portal(), grip:model.grip(), dizzy:model.dizzy(),
+      quietX:model.quiet_x(), quietY:model.quiet_y(), quietRadius:model.quiet_radius(),
+      reaction:model.reaction(),
       busy:model.busy() !== 0, cost:performance.now() - start };
   };
 }

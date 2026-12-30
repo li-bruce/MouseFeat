@@ -157,7 +157,12 @@ namespace MouseFeat
         private static void CheckSettings(string scratch)
         {
             Options opt = Packs.LoadOptions();
-            Check(opt.Size == 100 && opt.Selected == "墨团" && !opt.Cat3D, "settings defaults");
+            Check(opt.Size == 100 && opt.Selected == "墨团" && opt.Cat3D && opt.Scene == "" &&
+                !opt.ChasePlay && opt.ScenePointer == "" && opt.StartupMode == "" && opt.FreeMode == 1 &&
+                ActivityPolicy.ArrivalWeights(opt).SequenceEqual(new[]{4,2,4}), "first launch uses the 3D ink cat without a prop");
+            File.WriteAllText(Path.Combine(scratch,"options.json"),"{\"Selected\":\"墨团\",\"StartupMode\":\"off\"}");
+            var old=Packs.LoadOptions();
+            Check(!old.Cat3D && old.Selected=="墨团" && old.StartupMode=="off","legacy 2D selection survives upgrade");
             opt.Size = 60;
             opt.Distance = 80;
             opt.Response = 0;

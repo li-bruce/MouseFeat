@@ -55,10 +55,33 @@ def check(work):
         arm = mf.import_rig(ctx, partial)
         mf.export_rig(ctx.scene, arm, out)
         assert json.loads(out.read_text()) == profile
+    # The optional cat tracks follow the original sequence. They must not
+    # displace any old marker or silently add tracks to a legacy rig.
+    demo = json.loads(full.read_text(encoding="utf-8-sig"))
+    starts = [(name, start) for name, start, _ in mf.segments(demo)]
+    extra = ("arch", "ball", "lick")
+    for name in extra:
+        demo["clips"][name] = [{}, {"sway": -8}, {"sway": 8}]
+    partial.write_text(json.dumps(demo))
+    arm = mf.import_rig(ctx, partial)
+    assert len(ctx.scene.timeline_markers) == 18
+    assert [(name, start) for name, start, _ in mf.segments(demo)][:15] == starts
+    for i, name in enumerate(extra):
+        assert bpy.ops.mousefeat.focus(slot=mf.CLIPS.index(name)) == {"FINISHED"}
+        assert ctx.scene.frame_current == ctx.scene.timeline_markers[name].frame
+        ctx.scene.frame_set(ctx.scene.frame_current + mf.STEP)
+        bone = arm.pose.bones["sway"]
+        assert math.isclose(math.degrees(bone.rotation_euler.z), -8, abs_tol=1e-5)
+        bone.rotation_euler.z = math.radians(12 + i)
+        bone.keyframe_insert("rotation_euler", index=2)
+        demo["clips"][name][1]["sway"] = 12 + i
+    mf.export_rig(ctx.scene, arm, out)
+    assert json.loads(out.read_text()) == demo
     count = len(bpy.data.scenes)
     for invalid in ('{"version":true}', '{"version":1,"version":1}', '{"version":1,"tail":2}',
                     '{"version":1,"clips":{"boost":[{"front":41}]}}', '{"version":1,"clips":{"run":[]}}',
                     '{"version":1,"clips":{"magic":[{}]}}', '{"version":1,"body":NaN}',
+                    '{"version":1,"clips":{"lick":[{"sway":61}]}}',
                     '{"version":1,"clips":{"run":[' + ','.join(['{}'] * 17) + ']}}', ' ' * 32769):
         partial.write_text(invalid)
         try:
@@ -68,7 +91,7 @@ def check(work):
         else:
             raise AssertionError("invalid rig accepted")
     assert len(bpy.data.scenes) == count
-    print("PASS Blender", bpy.app.version_string, "15 clips, 5 bones, unchanged and edited round trips, sparse files and limits")
+    print("PASS Blender", bpy.app.version_string, "15 + 3 clips, 5 bones, unchanged and edited round trips, sparse files and limits")
 
 
 if __name__ == "__main__":

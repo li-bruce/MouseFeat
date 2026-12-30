@@ -9,3 +9,36 @@
 Thumbs.db
 __pycache__/
 *.pyc
+
+# Keep service settings and local credentials out of every project folder.
+# DPAPI ciphertext belongs to one Windows account and is not portable.
+.env
+.env.*
+*.env
+.secrets/
+secrets/
+credentials/
+credentials.*
+secret.*
+secrets.*
+studio-api.*
+*.local.json
+*.local.toml
+*.local.yaml
+*.local.yml
+*credentials.json*
+*secrets.json*
+*.key
+*.pfx
+*.p12
+*.pem
+api-settings.*
+api-config.*
+api-keys.*
+api.json
+api.toml
+api.yaml
+api.yml
+endpoint.json
+endpoint.local.*
+model.local.*

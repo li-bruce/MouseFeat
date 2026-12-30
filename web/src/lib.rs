@@ -11,6 +11,8 @@ mod shared {
     pub mod volume;
 }
 use shared::{art, volume};
+#[path = "../../native/src/scene/arrival.rs"]
+mod arrival;
 #[path = "../../native/src/chase.rs"]
 mod chase;
 #[path = "../../native/src/scene/feline.rs"]
@@ -30,6 +32,8 @@ mod surface;
 
 use control::ChaseEvent;
 use model::{Bounds, Options, Pet, Pose};
+use motion::Motion;
+use scene::Input;
 use std::cell::RefCell;
 use tiny_skia::PixmapMut;
 
@@ -79,6 +83,8 @@ struct Player {
     down: bool,
     shake_age: Option<f64>,
     gesture: feline::Performance,
+    arrival: Option<arrival::Arrival>,
+    quiet_aim: Option<(f64, f64)>,
     transition: handoff::Handoff,
     action: Option<(usize, f64)>,
     sleeping: bool,
@@ -115,6 +121,8 @@ impl Player {
             down: false,
             shake_age: None,
             gesture: Default::default(),
+            arrival: None,
+            quiet_aim: None,
             transition: Default::default(),
             action: None,
             sleeping: false,
@@ -191,6 +199,10 @@ impl Player {
             self.shake_age = None;
             self.transition = Default::default();
             self.gesture = Default::default();
+            self.quiet_aim = None;
+            if let Some(catch) = &mut self.arrival {
+                catch.clear();
+            }
             self.sleeping = false;
             self.ready = command == -2;
             self.command_target = (x, y);
@@ -222,7 +234,8 @@ impl Player {
         }
         let mut request = None;
         let trigger = (1..=18).contains(&command);
-        let moved = (self.command_target.0 - x).hypot(self.command_target.1 - y) > 2.5;
+        let moved = self.motion.quiet_target(x, y).is_none()
+            && (self.command_target.0 - x).hypot(self.command_target.1 - y) > 2.5;
         let interrupted = pin_changed
             || (trigger || moved) && (self.ready || self.action.is_some() || self.gesture.active());
         if trigger || interrupted || (self.sleeping && moved) {
@@ -265,6 +278,43 @@ impl Player {
             self.sleeping,
         );
         pose.boost = boost;
+        self.quiet_aim = self.motion.quiet_target(x, y);
+        if let Some(catch) = &mut self.arrival {
+            if !self.gestures
+                || self.pinned.is_some()
+                || self.effects.crossing()
+                || self.vault.0 > 0.
+                || pose.lift > 0.
+                || self.sleeping
+                || self.ready
+            {
+                catch.clear();
+            } else if self.down
+                || self.selecting
+                || pose.grip > 0.02
+                || self.action.is_some()
+                || self.shake_age.is_some()
+                || pose.dizzy > 0.
+                || matches!(command, 1..=12 | 17..=19)
+            {
+                catch.interrupt(self.motion.chasing());
+            } else if !self.motion.chasing() && (self.gesture.active() || self.effects.busy()) {
+                catch.clear();
+            } else if let Some(trick) = catch.sample(&self.motion, &pose, &self.options, dt) {
+                let (x, y) = self.quiet_aim.unwrap_or((x, y));
+                self.command_target = (x, y);
+                self.gesture.arrive(
+                    trick,
+                    &pose,
+                    Input {
+                        x,
+                        y,
+                        bounds: WORLD,
+                        dpi: 1.,
+                    },
+                );
+            }
+        }
         // Sample before overlaying leisure poses. Only the controller's
         // own sidestep should trigger the extra cursor-opacity response.
         self.passing = pose.lift;
@@ -380,6 +430,51 @@ impl Player {
 
 thread_local! {
     static PLAYER: RefCell<Player> = RefCell::new(Player::new());
+}
+
+/// Opt into one-shot arrivals for the interactive actor. The scripted
+/// showcase, camera tests and poster keep their own deterministic timeline.
+#[no_mangle]
+pub extern "C" fn reactions(seed: u32) {
+    PLAYER.with_borrow_mut(|p| p.arrival = Some(arrival::Arrival::seeded(seed)));
+}
+
+/// The same fixed circle controls the page idle clock and the native gait.
+#[no_mangle]
+pub extern "C" fn quiet_radius() -> f64 {
+    PLAYER.with_borrow(|p| {
+        if p.quiet_aim.is_some() {
+            p.motion.quiet_radius()
+        } else {
+            0.
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn quiet_x() -> f64 {
+    PLAYER.with_borrow(|p| p.quiet_aim.map_or(0., |v| v.0))
+}
+
+#[no_mangle]
+pub extern "C" fn quiet_y() -> f64 {
+    PLAYER.with_borrow(|p| p.quiet_aim.map_or(0., |v| v.1))
+}
+
+#[no_mangle]
+pub extern "C" fn reaction() -> i32 {
+    PLAYER.with_borrow(|p| {
+        if p.gesture.automatic() {
+            match p.pose.state {
+                "play" => 22,
+                "roll" => 23,
+                "click" => 24,
+                _ => 0,
+            }
+        } else {
+            0
+        }
+    })
 }
 
 /// Set the horizontal inspection angle in radians. Supply zero to return
@@ -500,6 +595,7 @@ pub extern "C" fn busy() -> i32 {
     PLAYER.with_borrow(|p| {
         i32::from(
             p.gesture.active()
+                || p.arrival.as_ref().is_some_and(arrival::Arrival::pending)
                 || p.effects.busy()
                 || p.pose.grip > 0.01
                 || p.pose.dizzy > 0.

@@ -19,6 +19,7 @@ namespace MouseFeat
             {
                 PackChecks.Run();
                 CasePreferencesChecks.Run();
+                ScenePersistenceChecks.Run();
                 ChasePackChecks();
                 AssetChecks.Run();
                 Console.WriteLine("PASS packs, PNG, ZIP and preferences");
@@ -27,6 +28,13 @@ namespace MouseFeat
                 TimelineChecks.Run();
                 PassChecks.Run();
                 RigChecks.Run();
+                RigCanvasChecks.Run();
+                CoatChecks.Run();
+                BindingChecks.Run();
+                MotionExchangeChecks.Run();
+                GlbExportChecks.Run();
+                MotionInstructionChecks.Run();
+                DesignChecks.Run();
                 StudioChecks.Run(args.Contains("--demo"));
                 Bench();
                 if(args.Contains("--demo")) Contact();

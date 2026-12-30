@@ -2,6 +2,7 @@
 //! The renderer owns just the selected pet's palette and static contours.
 pub(crate) mod cat;
 pub(crate) mod raster;
+pub(crate) mod skin;
 pub(crate) mod tail;
 
 use crate::model::{Pet, Pose};
@@ -263,6 +264,7 @@ fn cat_rig(pet: &Pet) -> bool {
 pub struct Art {
     cat: bool,
     cat_paths: cat::Paths,
+    skin: skin::Skin,
     colors: Palette,
     ears: Option<(Contour, Path)>,
     head: Contour,
@@ -320,6 +322,7 @@ impl Art {
         Self {
             cat: cat_rig(pet),
             cat_paths: cat::Paths::default(),
+            skin: skin::Skin::from_pet(pet),
             colors: Palette::new(pet),
             ears: ear_pair(&pet.ears),
             head: Contour::new(head),
@@ -422,8 +425,8 @@ impl Art {
         let c = &self.colors;
         let draw_head = |dst: &mut PixmapMut<'_>, border: bool| {
             if let Some(v) = view {
-                if !border && self.collar {
-                    v.collar(dst, neck);
+                if !border && (self.collar || self.skin.collar.is_some()) {
+                    v.collar(dst, neck, &self.skin);
                 }
             } else if !border && self.collar {
                 oval(dst, t, [88, 189, 164, 255], -1., 9., 11.4, 6.4);

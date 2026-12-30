@@ -26,6 +26,17 @@ namespace MouseFeat
         CursorGuard guard=new CursorGuard();
         double last, begin, animateUntil, drawBudget, scheduled;
         int clicked, wheel, action, releases;
+        readonly NativePreview.Edge[] edges=new NativePreview.Edge[32];
+        int edgeCount;
+        bool interactive=true, gestureSession;
+        public bool Interactive {
+            get { return interactive; }
+            set {
+                if(interactive==value)return;
+                interactive=value;
+                ClearInput(); redraw=true;
+            }
+        }
         System.Windows.Point? pressPoint;
         int pressTime;
         bool live, redraw=true, lastOutline, lastCat3D;
@@ -35,9 +46,13 @@ namespace MouseFeat
         int lastSize;
         public bool Frozen { get; private set; }
         int frameNumber;
+        // In the catalog a PNG sequence is a film strip, even for a slot that
+        // would normally launch a simulation such as chase or portal.
+        internal bool InspectStrip;
+        bool DirectFrames {get{return InspectStrip && art!=null && art.Player!=null && action>=0 && action<Clips.AllStates.Length;}}
         public string Counter
         {
-            get { return art==null || art.Player==null ? "" : action>=8?"场景预览":(frameNumber+1)+" / "+art.Player.Frames(action); }
+            get { return art==null || art.Player==null ? "" : action>=8 && !DirectFrames?"场景预览":(frameNumber+1)+" / "+art.Player.Frames(action); }
         }
         Artwork art;
         Pet pet;
@@ -46,18 +61,38 @@ namespace MouseFeat
         public Stage(Image image)
         {
             host=image;
-            host.MouseMove+=(s,e)=>live=true;
-            host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;live=false; pressPoint=null; releases=0; motion=new Motion();guard=new CursorGuard();};
+            host.MouseMove+=(s,e)=>{if(Interactive && !Paused && !Frozen)live=true;};
+            host.MouseLeave+=(s,e)=>{animateUntil=clock.Elapsed.TotalSeconds+.21;ClearInput();motion=new Motion();guard=new CursorGuard();};
             host.MouseDown+=(s,e)=>{
+                if(!Interactive || Paused || Frozen)return;
                 live=true; clicked++;
+                if(e.ChangedButton==MouseButton.Left)Queue(e,1);
+                else if(e.ChangedButton==MouseButton.Right)Queue(e,4);
+                else if(e.ChangedButton==MouseButton.Middle)Queue(e,16);
                 if(e.ChangedButton==MouseButton.Left) {pressPoint=e.GetPosition(host);pressTime=e.Timestamp;}
             };
             host.MouseLeftButtonUp+=(s,e)=>{
+                if(!Interactive || Paused || Frozen || !live)return;
+                Queue(e,2);
                 if(pressPoint.HasValue && unchecked((uint)(e.Timestamp-pressTime))<500 &&
                    (e.GetPosition(host)-pressPoint.Value).Length<=6) releases++;
                 pressPoint=null;
             };
-            host.MouseWheel+=(s,e)=>{live=true; wheel=Math.Sign(e.Delta);};
+            host.MouseWheel+=(s,e)=>{if(Interactive && !Paused && !Frozen){live=true; wheel=Math.Sign(e.Delta);}};
+        }
+        void ClearInput()
+        {
+            gestureSession=live=false;
+            clicked=wheel=releases=edgeCount=0;
+            pressPoint=null;
+            if(nativeView!=null)nativeView.BindEvents(null);
+        }
+        void Queue(MouseButtonEventArgs e,uint flags)
+        {
+            if(edgeCount==edges.Length)edgeCount=0;
+            var pos=e.GetPosition(host);
+            edges[edgeCount++]=new NativePreview.Edge{Flags=flags,Time=unchecked((uint)e.Timestamp),
+                X=(int)Math.Round(pos.X),Y=(int)Math.Round(pos.Y)};
         }
         static bool Vector(Pet value) { return String.IsNullOrEmpty(value.Image) && String.IsNullOrEmpty(value.Animation); }
         public void Change(Pet value,int mode=0)
@@ -73,7 +108,7 @@ namespace MouseFeat
                 g=Graphics.FromImage(frame);
             }
             demo=mode; pet=value; art=fresh; ClipSeconds=0; drawBudget=0;
-            redraw=true; live=false; clicked=wheel=releases=0; pressPoint=null;
+            redraw=true; ClearInput();
             motion=new Motion(); guard=new CursorGuard();
         }
         public double ClipSeconds {get;set;}
@@ -96,30 +131,45 @@ namespace MouseFeat
         {
             double now=clock.Elapsed.TotalSeconds;
             if(Paused){begin+=now-pausedAt;last=now;}
-            else pausedAt=now;
+            else {pausedAt=now;ClearInput();}
             Paused=!Paused;
         }
         public void Play(int index)
         {
             if(art!=null) {
-                if(index>=8 && nativeView==null) nativeView=new NativePreview(pet,0);
+                if(index>=8 && nativeView==null && !(InspectStrip && art.Player!=null && index<Clips.AllStates.Length)) nativeView=new NativePreview(pet,0);
             }
             Paused=false;
             begin=last=clock.Elapsed.TotalSeconds;
-            action=index; live=false; releases=0;pressPoint=null; Frozen=false;frameNumber=0; redraw=true;
+            action=index; ClearInput(); Frozen=false;frameNumber=0; redraw=true;
         }
         public void Seek(int step)
         {
-            if(action>=8)Play(0);
+            if(action>=8 && !DirectFrames)Play(0);
+            if(Paused)TogglePause();
             redraw=true;
-            live=false;
+            ClearInput();
             if(step==0 && Frozen)
             {
-                begin=clock.Elapsed.TotalSeconds-(double)frameNumber/art.Player.Rate(action);
+                begin=clock.Elapsed.TotalSeconds-(double)frameNumber/art.Player.Rate(action)/sampleSpeed;
                 Frozen=false;return;
             }
             int count=art.Player.Frames(action);
             frameNumber=(frameNumber+step+count)%count; Frozen=true;
+        }
+        // Keep a global visibility override out of the saved scene. The
+        // native ABI uses 0 to inherit, 1..3 for props and 4 for hidden.
+        bool hideProps;
+        internal void SetPointerVisibility(bool hide)
+        {
+            hideProps=hide;
+            ClearInput();
+            redraw=true;
+        }
+        internal int PointerCode(string pointer)
+        {
+            if(hideProps || pointer=="none")return 4;
+            return pointer=="laser"?1:pointer=="bait"?2:pointer=="wand"?3:0;
         }
         // Retain fractional time between presentation ticks. Resetting to
         // "now" on every draw would halve throughput just over a tick budget.
@@ -147,31 +197,46 @@ namespace MouseFeat
             elapsed*=sampleSpeed;
             // A frame pack can switch repeatedly between the managed single-frame
             // inspector and a native scene. Keep one native decoder per selection.
-            if(nativeView!=null && (art==null || action>=8)){
+            // An audition of a rest/random clip owns its clock until the
+            // first actual gesture. Hover alone must not interrupt playback.
+            bool gestures=live && !Frozen && RigPhase==0 && ClipSeconds<=0 &&
+                action!=17 && (demo!=0 || opt.ChasePlay);
+            gestureSession=gestures && (gestureSession || edgeCount>0 || wheel!=0);
+            bool audition=(action>=11 && action<=20) || (action>=22 && action<=24);
+            bool recognize=gestures && (!audition || gestureSession);
+            if(recognize && nativeView==null)nativeView=new NativePreview(pet,0);
+            if(!recognize)edgeCount=0;
+            if(nativeView!=null && !DirectFrames && (art==null || action>=8 || recognize)){
                 nativeView.Rig(cat3D?opt.CatRig:"");
                 var cursor=live?Mouse.GetPosition(host):new System.Windows.Point();
                 var state=new NativePreview.Frame {
-                    Time=time,Delta=elapsed,RigPhase=ClipSeconds>0?3+(time/ClipSeconds)%1:RigPhase,Action=action,Live=live?1:0,
+                    Time=time,Delta=elapsed,RigPhase=ClipSeconds>0?3+(time/ClipSeconds)%1:RigPhase,
+                    Action=audition && recognize?0:action,Live=live?1:0,
                     X=(int)Math.Round(cursor.X*target.PixelWidth/Math.Max(1,host.ActualWidth)),
                     Y=(int)Math.Round(cursor.Y*target.PixelHeight/Math.Max(1,host.ActualHeight)),
                     Size=opt.Size,Sleep=opt.Sleep,
                     Distance=demo==0?opt.Distance:opt.SceneDistance,Response=demo==0?opt.Response:opt.SceneResponse,
-                    Prop=opt.ScenePointer=="wand"?3:opt.ScenePointer=="bait"?2:opt.ScenePointer=="laser"?1:opt.ScenePointer=="none"?4:0,
+                    Prop=PointerCode(opt.ScenePointer),
                     Outline=opt.Outline?1:0,Gestures=opt.Gestures?1:0,
                     Clicks=clicked,Wheel=wheel,Cat3D=cat3D?1:0,
                     BoostPercent=opt.BoostPercent,PortalClicks=opt.PortalClicks,Releases=releases,
                     FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay, FreeInterval=opt.FreeInterval,
                     LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight, GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
                     ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight,
+                    ArrivalPounceWeight=opt.ArrivalPounceWeight, ArrivalSpinWeight=opt.ArrivalSpinWeight,
+                    ArrivalProbeWeight=opt.ArrivalProbeWeight,
                     Down=live && (Mouse.LeftButton==MouseButtonState.Pressed || Mouse.RightButton==MouseButtonState.Pressed)?1:0
                 };
-                clicked=wheel=releases=0;
+                nativeView.BindEvents(recognize?(opt.Bindings??""):null,state.Prop);
+                if(recognize)nativeView.Input(edges,edgeCount,unchecked((uint)Environment.TickCount),
+                    (int)Math.Round(cursor.X),(int)Math.Round(cursor.Y),wheel);
+                clicked=wheel=releases=edgeCount=0;
                 host.Opacity=nativeView.Draw(target,state);
                 double work=Math.Min(.100,clock.Elapsed.TotalSeconds-now);
                 drawBudget+=(work*1.14-drawBudget)*(work>drawBudget?.24:.12);
                 return;
             }
-            if(nativeView!=null)nativeView.InvalidateSurface();
+            if(nativeView!=null){nativeView.BindEvents(null);nativeView.InvalidateSurface();}
             float scale=5.4f*(float)Math.Sqrt(opt.Size/100f);
             if(!String.IsNullOrEmpty(pet.Animation)) scale*=1.1f;
             g.Clear(Color.Transparent);
@@ -204,7 +269,7 @@ namespace MouseFeat
         public static Pose Display(double time,float scale,int action)
         {
             var p=Pose.Portrait(time,scale);
-            p.Override=Clips.States[action];
+            p.Override=Clips.AllStates[action];
             p.Blink=Math.Max(0,1-Math.Abs(time%4.2-2.8)/.1);
             switch(action)
             {

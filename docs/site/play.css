@@ -1,16 +1,18 @@
 /* The exhibition has its own camera. Only the smaller page actor follows
    the pointer, in viewport coordinates independent of the document scroll. */
 #showcase {
-  --play-height:clamp(370px,33vw,475px);
+  --play-height:clamp(350px,31vw,446px);
   --button:39px; isolation:isolate; position:relative; min-width:0; width:100%;
   display:flex; flex-direction:column; justify-content:center; align-items:center;
   padding:8px 0 29px;
 }
 #showcase::before {
-  content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
-  background:radial-gradient(circle,#e7d6c6 1px,transparent 1.25px) 0 0 / 21px 21px;
-  mask-image:radial-gradient(ellipse 64% 78% at 79% 45%,#0008 18%,#0006 54%,transparent 94%);
+  content:""; position:absolute; inset:10% 5% 16% 7%; z-index:-1; pointer-events:none;
+  background:#d4c5ff; border-radius:50%; transform:rotate(-10deg);
 }
+.doodles { position:absolute; top:4%; left:0; width:100%; height:84%; pointer-events:none }
+#showcase .pause-show { opacity:1; right:1%; top:auto; bottom:6%; border:1px solid var(--ink); box-shadow:none; background:var(--paper) }
+#showcase .pause-show:hover { background:var(--butter) }
 .stage {
   position:relative; width:100%; height:var(--play-height); overflow:hidden;
   user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent;
@@ -21,19 +23,16 @@
 .running .cat, .playing .cat { visibility:visible }
 .running .poster { display:none }
 .shade { background:radial-gradient(ellipse closest-side,#321f1663 0%,#4d35282b 49%,transparent 100%); opacity:.52; transform-origin:0 0 }
-.target { color:var(--accent); width:0; height:0; overflow:visible }
+.target { color:var(--ink); width:0; height:0; overflow:visible }
 .target > * { position:absolute; max-width:none }
 .cursor-demo { width:29px; top:1px; left:12px; color:#2e2825; filter:drop-shadow(0 1px 2px #442f1824) }
-.path { width:clamp(110px,18vw,245px); right:6px; top:0 }
+.path { width:clamp(90px,12vw,175px); right:6px; top:0 }
 .point { width:15px; height:10px; border-radius:50%; transform:translate(-50%,-50%); background:radial-gradient(#fff 4%,#ffb77d 21%,#ff2e12 50%,#ff391c99 70%); box-shadow:0 0 6px 3px #ff4b1c8c,0 0 14px 7px #ff502029 }
 .yarn,.wand { filter:drop-shadow(1px 3px 3px #41110038) }
 .yarn { transform-origin:39% 51%; width:66px; transform:translate(-39%,-51%) }
 .wand { transform-origin:12% 84%; width:113px; transform:translate(-12%,-84%) }
 .target:not([data-toy=laser]) .point,.target:not([data-toy=wand]) .wand,.target:not([data-toy=ball]) .yarn { display:none }
-.guide { left:1px; top:-98px; transform:rotate(-6deg); color:#51463d; white-space:nowrap; font:clamp(13px,1.1vw,16px)/1.2 KaiTi,"STKaiti","Kaiti SC",serif; letter-spacing:.025em }
-.guide svg { display:block; width:41px; margin-top:7px; margin-left:2px }
-.touch-label,.animating .guide,.animating .path { display:none }
-
+.touch-label,.animating .path { display:none }
 .legend { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px 12px; color:var(--muted); font-size:14px; padding:10px 0 8px }
 .legend .text-link { color:var(--link); font-size:inherit }
 #playground {
@@ -59,13 +58,13 @@ body:has(dialog[open]) #playground { display:none }
   box-shadow:0 7px 28px #41270e18,0 1px 4px #40270f0e;
 }
 .launcher,.launcher button,.panel-head { display:flex; align-items:center; gap:8px }
-.launcher { padding:4px; gap:2px }
+.launcher { padding:4px; gap:2px; background:var(--butter); border:1.5px solid var(--ink); box-shadow:2px 3px var(--ink) }
 .launcher button { border-radius:36px; font-size:14px; font-weight:600; height:36px; justify-content:center }
 .summon { padding:0 8px }
 .summon .icon,.mute .icon { width:15px }
 .summon[aria-expanded=true] .icon { transform:rotate(180deg) }
 .launcher .mute { width:36px; background:var(--paper) }
-.launcher button:hover,.launcher .mute:hover,.launcher .summon[aria-expanded=true],.panel-head button:hover { background:#f6eee4 }
+.launcher button:hover,.launcher .mute:hover,.launcher .summon[aria-expanded=true],.panel-head button:hover { background:#fff3bb }
 .paused .mute,.pinned .summon { background:var(--peach) }
 .controller { width:min(412px,calc(100vw - 24px)); padding:16px; max-height:calc(100dvh - 100px); overflow:auto; overscroll-behavior:contain }
 .panel-head { justify-content:space-between; width:100% }
@@ -125,7 +124,7 @@ body:has(dialog[open]) #playground { display:none }
   display:flex; align-items:center; gap:6px; position:absolute; left:18px; top:19px; border-radius:28px;
   font-weight:600; font-size:14px; line-height:36px; padding:0 14px; background:white; border:1px solid var(--line)
 }
-.orbit[aria-pressed=true] { background:var(--peach); border-color:#edba93 }
+.orbit[aria-pressed=true] { background:var(--peach); border-color:#b89af2 }
 .orbiting .field { cursor:grab }
 .orbiting .field:active { cursor:grabbing }
 @media(max-width:720px) {
@@ -142,8 +141,6 @@ body:has(dialog[open]) #playground { display:none }
   .toolbar button { padding-inline:10px; font-size:13px }
   .coats { padding-inline:8px }
   .coats button { padding:0; width:30px }
-  .guide { font-size:14px; top:-80px }
-  .guide svg { width:30px }
 }
 @media(max-width:880px) {
   #showcase { --play-height:320px }
@@ -154,16 +151,12 @@ body:has(dialog[open]) #playground { display:none }
   .coats button { padding:0; width:27px }
   .coats button::after { width:16px; height:16px }
   .toolbar .expand { width:32px }
-  .guide { left:-35px; font-size:13px }
-  .guide svg { margin-left:34px }
   .yarn { width:51px }
   .wand { width:80px }
 }
 @media(max-width:720px) {
   #showcase { --play-height:clamp(245px,72vw,350px); padding:2px 0 23px }
   .stage { width:100vw }
-  .guide { font-size:12px; top:-76px; left:-34px; letter-spacing:0 }
-  .guide svg { width:25px; margin-left:31px }
 
   html { scroll-padding-bottom:68px }
   #playground { --offset:max(12px,env(safe-area-inset-bottom)); --button:34px }
@@ -176,11 +169,12 @@ body:has(dialog[open]) #playground { display:none }
   .expanded .toolbar { gap:0; padding:0 }
   .launcher { gap:0 }
   .summon .icon { display:none }
+  .launcher .summon span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .launcher button { height:34px; font-size:13px; gap:5px }
   .launcher img { width:21px }
   .launcher .mute { width:34px }
   .expanded .controller { padding:6px }
-  footer .wrap { padding-bottom:80px }
+  footer .wrap:last-child { padding-bottom:80px }
 
   .toolbar button { padding-inline:7px }
   .coats button { padding:0 }
@@ -205,5 +199,5 @@ body:has(dialog[open]) #playground { display:none }
   .tricks button { font-size:12px; padding:0 8px }
   #playground.expanded { padding-bottom:5px }
 }
-@media(min-width:721px) { footer .wrap { padding-bottom:82px; padding-top:28px } }
+@media(min-width:721px) { footer .wrap:last-child { padding-bottom:82px; padding-top:28px } }
 @media(prefers-reduced-motion:reduce) { #playground *,#showcase * { transition:none } }

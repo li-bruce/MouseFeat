@@ -41,6 +41,9 @@ namespace MouseFeat
             {
                 var image=owner.DogPortrait();
                 owner.Page(true);
+                owner.SelectSection(owner.Btn("Interactions"),false);
+                owner.Btn("Interactions").IsEnabled=true;
+                owner.Btn("AiSettings").Visibility=Visibility.Collapsed;
                 owner.Get<ContentControl>("SettingsHost").Visibility=Visibility.Collapsed;
                 owner.Label("PageTitle").Text=GuideTitle;
                 owner.Get<Grid>("ModelGuide").Visibility=Visibility.Visible;

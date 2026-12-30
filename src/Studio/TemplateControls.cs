@@ -14,7 +14,6 @@ namespace MouseFeat
         static readonly string[] ClipTitles=Clips.Titles.Concat(new[]{"追赶","提速","传送"}).Concat(Clips.FreeTitles).ToArray();
         static readonly string[] CatTitles={"待机","小步慢跑","大步狂奔","探爪","拖动","左追尾","摇晃","蜷睡"};
         static readonly string[] TemplateProps={"","laser","bait","wand","none"};
-        readonly Button[] clipButtons=new Button[Motions.Length];
         readonly string[] descriptions=new string[Motions.Length];
         Pet samplePet;
         Options sampleOptions;
@@ -43,28 +42,6 @@ namespace MouseFeat
                 if(pointer.SelectedIndex!=0)Try(()=>TestClip(17));
                 else TestClip(0);
             };
-            AddGroup("基础",0,4);
-            AddGroup("交互",4,4);
-            AddGroup("追赶",8,3);
-            AddGroup("随机",11,4);
-        }
-
-        void AddGroup(string title,int start,int count)
-        {
-            var row=new DockPanel{Height=36};
-            row.Children.Add(new TextBlock{Text=title,Width=40,Foreground=Color("#45665C"),
-                FontSize=12,VerticalAlignment=VerticalAlignment.Center});
-            var grid=new UniformGrid{Rows=1,Columns=count};
-            for(int i=start;i<start+count;i++){
-                int index=i;
-                var b=clipButtons[i]=new Button{Content=ClipTitles[i],Margin=new Thickness(2,2,2,2),
-                    Padding=new Thickness(1,1,1,1),FontSize=12};
-                System.Windows.Automation.AutomationProperties.SetAutomationId(b,"Clip_"+Motions[i]);
-                b.Click+=(s,e)=>Try(()=>TestClip(index));
-                grid.Children.Add(b);
-            }
-            row.Children.Add(grid);
-            Panel("ClipRows").Children.Add(row);
         }
 
         void OpenExample()
@@ -94,7 +71,7 @@ namespace MouseFeat
             Label("PetType").Visibility=Visibility.Visible;
             Label("TemplateIntro").Text=next.IsMesh?"点动作检查场景效果。用「动作映射」更换每种情境播放的 Blender 动画。":settings.Cat3D?
                 "可单独调节关节，也可导出模板用 Blender 编辑。缺少的动作沿用内置姿态。":
-                Sprite(next)?"仅待机必备。先做移动、冲刺和点击，再为互动、追赶和休息添加动作。":
+                Sprite(next)?"检查待机、移动、点击与拖动。旧帧包缺图时自动补位。":
                 "选择动作试播，再搭配指针道具。可以另存为个人作品。";
             initialProjectName=Unique(next.Name);
             Get<TextBox>("ProjectName").Text=initialProjectName;
@@ -108,19 +85,16 @@ namespace MouseFeat
             Get<CheckBox>("ProjectInteractive").IsChecked=settings.ChasePlay;
             Btn("TestRandom").IsEnabled=ActivityPolicy.Weights(settings,Feline).Sum()>0;
             Btn("TestSequence").Content=SequenceTitle;
-            if(Feline)Label("TemplateIntro").Text="这里是 15 个通用动作槽。可在「自由行为」中试播弓背吼叫、玩球和舔毛，分别调整出现频率。";
+            if(Feline)Label("TemplateIntro").Text="从左边的动作列表试播，调整指针与互动方式。";
             int[] counts=settings.Cat3D?RigEditor.FrameCounts(settings.CatRig):null;
             var map=next.IsMesh?MeshAsset.Bindings.Read(next.Mapping):null;
             int supplied=0;
             for(int i=0;i<Motions.Length;i++){
-                clipButtons[i].Content=Feline && i<CatTitles.Length?CatTitles[i]:ClipTitles[i];
                 var info=next.IsMesh?(String.IsNullOrEmpty(map.Clips[i])?"沿用":map.Clips[i]):Sprite(next)?stage.Info(Motions[i]):counts==null?"程序动作":
                     counts[i]>0?counts[i]+" 个关节关键帧":"内置或沿用";
                 bool provided=next.IsMesh?!String.IsNullOrEmpty(map.Clips[i]):counts!=null?counts[i]>0:Sprite(next)&&!info.StartsWith("沿用");
                 if(provided)supplied++;
                 descriptions[i]=Motions[i]+"   ·   "+info;
-                clipButtons[i].ToolTip=descriptions[i];
-                clipButtons[i].Opacity=provided || (!next.IsMesh&&!Sprite(next)&&counts==null)?1:0.65;
             }
             Label("CoverageLabel").Text=next.IsMesh?"绑定 "+supplied+" / 15":Sprite(next)||counts!=null?"自制 "+supplied+" / 15":"内置动作";
             TestClip(12);
@@ -129,14 +103,13 @@ namespace MouseFeat
 
         void TestClip(int index)
         {
-            for(int i=0;i<clipButtons.Length;i++)Pick(clipButtons[i],i==index);
             Play(index);
-            Label("DemoLabel").Text=index<Motions.Length?clipButtons[index].Content+"   ·   "+Motions[index]:
+            Label("DemoLabel").Text=index<Motions.Length?(Feline && index<8?CatTitles[index]:ClipTitles[index])+"   ·   "+Motions[index]:
                 index==15?"随机试播":index==16?SequenceTitle:"指针测试";
             Label("ClipDetail").Text=index<Motions.Length?descriptions[index]:
                 index==17?"仅互动时显示道具，保留系统指针":index==15?"按当前权重抽取，试播已缩短等待":
                 Feline?"张望、伸懒腰、洗脸、扑玩、弓背吼叫、玩球、舔毛":"张望 → 伸懒腰 → 洗脸 → 扑玩";
-            if(index<8)Label("Tip").Text="点下方按钮可暂停或慢放";
+            if(index<8)Label("Tip").Text="从动作列表切换，或在这里慢放";
         }
 
         void EditSampleRig()
@@ -159,10 +132,10 @@ namespace MouseFeat
             if(NameTaken(project.Name))throw new InvalidDataException("库中已有同名作品，请修改名称后再保存。");
             Packs.Save(project);
             library.Add(catalog.Remember(project));
-            mine=true;
+            FocusPersonalLibrary();
             Choose(project,false);
             Tab(false);
-            Note("已存入个人库。选中卡片后可继续调整，点击「应用到桌面」才会启用。");
+            Note("已存入个人库。点「应用到桌面」即可启用。");
         }
         void ExportProject()
         {

@@ -17,6 +17,12 @@ namespace MouseFeat
         public float Bulk = 1f, TailLength = 1f;
         // Optional portable profile. Only the selected policy reaches the desktop.
         public string Profile, Mesh, Mapping;
+        public string ActionBook;
+        // Unbound custom motions travel with the pet. The desktop only
+        // reads the selected slot copies in CatRig, never this library.
+        public string MotionLibrary;
+        // Immutable wire data keeps Pet.Copy() independent during a paint edit.
+        public string Coat;
         internal bool IsMesh { get { return !String.IsNullOrEmpty(Mesh); } }
 
         public Pet Copy() { return (Pet)MemberwiseClone(); }
@@ -25,6 +31,12 @@ namespace MouseFeat
     internal sealed class Options
     {
         public string Selected = "墨团", Scene = "", SceneName = "", ScenePointer = "";
+        // Explicit global mode chosen in the settings dialog. An empty value
+        // follows the applied project, including for pre-0.13.2 installations.
+        public string StartupMode = "";
+        // Sparse per-project overrides. An omitted key inherits play.json.
+        public string Bindings = "";
+        public string Grouping = "";
         public int SceneResponse = -1, SceneDistance = -1;
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
         public bool Outline = true, Gestures = true, Economy = true, Cat3D = false;
@@ -34,6 +46,8 @@ namespace MouseFeat
         public int FreeMode=1, FreeDelay=5, FreeInterval=9;
         public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
         public int ArchWeight=1, BallWeight=2, LickWeight=3;
+        // Draw once at the end of a chase, independently of timed idle actions.
+        public int ArrivalPounceWeight=4, ArrivalSpinWeight=2, ArrivalProbeWeight=4;
 
         public Options Copy() { return (Options)MemberwiseClone(); }
     }
@@ -158,7 +172,9 @@ namespace MouseFeat
         {
             try
             {
-                if (!File.Exists(OptionsPath)) return new Options();
+                // Match the resident's first launch. Keep the plain Options
+                // defaults for old 2D files and drafts that omit Cat3D.
+                if (!File.Exists(OptionsPath)) return new Options { Cat3D = true };
                 var map = ObjectMap(ReadText(OptionsPath, 128*1024), typeof(Options));
                 var value = new Options();
                 if (map.ContainsKey("Selected")) value.Selected = Field<string>(map, "Selected");
@@ -168,6 +184,10 @@ namespace MouseFeat
                 }
                 if (map.ContainsKey("SceneName")) value.SceneName = Field<string>(map, "SceneName");
                 if (map.ContainsKey("ScenePointer")) value.ScenePointer = Field<string>(map, "ScenePointer");
+                if (map.ContainsKey("StartupMode")) {
+                    var mode=Field<string>(map,"StartupMode");
+                    if(mode=="on" || mode=="off")value.StartupMode=mode;
+                }
                 if (map.ContainsKey("SceneResponse")) value.SceneResponse = Field<int>(map, "SceneResponse");
                 if (map.ContainsKey("SceneDistance")) value.SceneDistance = Field<int>(map, "SceneDistance");
                 if (map.ContainsKey("Size")) value.Size = Field<int>(map, "Size");
@@ -198,6 +218,8 @@ namespace MouseFeat
         private static void Validate(Options value)
         {
             ValidateName(value.Selected);
+            if(value.StartupMode!="" && value.StartupMode!="on" && value.StartupMode!="off")
+                throw new InvalidDataException("未知的启动互动模式。");
             ValidateSceneSettings(value);
             if (value.Distance < 0 || value.Distance > 80 || value.Response < 0 || value.Response > 100)
                 throw new InvalidDataException("桌宠设置超出了可选范围，请检查距离和速度。");
@@ -206,12 +228,16 @@ namespace MouseFeat
         internal static void ReadChase(Options value, IDictionary<string,object> map)
         {
             ActivityPolicy.Read(value,map);
+            if(map.ContainsKey("Bindings"))value.Bindings=Field<string>(map,"Bindings");
+            if(map.ContainsKey("Grouping"))value.Grouping=Field<string>(map,"Grouping");
             if(map.ContainsKey("CatRig"))value.CatRig=Field<string>(map,"CatRig");
             if(map.ContainsKey("BoostPercent"))value.BoostPercent=Field<int>(map,"BoostPercent");
             if(map.ContainsKey("PortalClicks"))value.PortalClicks=Field<int>(map,"PortalClicks");
         }
         internal static void ValidateSceneSettings(Options value)
         {
+            PetBindings.Validate(value.Bindings);
+            if(!String.IsNullOrEmpty(value.Grouping))ActionIndex.Parse(value.Grouping);
             ActivityPolicy.Validate(value);
             RigEditor.Validate(value.CatRig);
             if (value.BoostPercent<0 || value.BoostPercent>70 ||
@@ -221,7 +247,7 @@ namespace MouseFeat
             if (value.Scene != "" && value.Scene != "laser" && value.Scene != "fish")
                 throw new InvalidDataException("未知追逐场景。");
             if (value.ScenePointer != "" && value.ScenePointer != "laser" &&
-                value.ScenePointer != "bait" && value.ScenePointer != "wand" && !(value.Scene=="" && value.ScenePointer=="none"))
+                value.ScenePointer != "bait" && value.ScenePointer != "wand" && value.ScenePointer != "none")
                 throw new InvalidDataException("未知场景道具。");
             if (value.Size < 60 || value.Size > 200 || value.Sleep < 3 || value.Sleep > 120 ||
                 value.SceneDistance < -1 || value.SceneDistance > 80 || value.SceneResponse < -1 || value.SceneResponse > 100)
@@ -230,6 +256,13 @@ namespace MouseFeat
 
         private static void Validate(Pet p)
         {
+            if(!String.IsNullOrEmpty(p.ActionBook)) ActionIndex.Parse(p.ActionBook);
+            if(!String.IsNullOrEmpty(p.MotionLibrary)) NamedMotions.Validate(p);
+            if (!String.IsNullOrEmpty(p.Coat)) {
+                if(p.IsMesh || !String.IsNullOrEmpty(p.Image) || !String.IsNullOrEmpty(p.Animation))
+                    throw new InvalidDataException("手绘外观需要程序化猫模型。");
+                p.Coat = CoatStyle.Write(CoatStyle.Read(p.Coat));
+            }
             if(!String.IsNullOrEmpty(p.Profile)) ProjectProfile.Read(p,new Options());
             if (p.Version != 1) throw new InvalidDataException("这个宠物包的版本不受支持，目前支持版本 1。");
             ValidateName(p.Name);
@@ -256,6 +289,7 @@ namespace MouseFeat
             bool sticker = !string.IsNullOrEmpty(p.Image);
             if (string.IsNullOrEmpty(p.Animation))
             {
+                ActionIndex.ValidateReferences(p,null);
                 if (sticker) p.Image = Sticker.Clean(p.Image);
                 return;
             }
@@ -266,6 +300,7 @@ namespace MouseFeat
             try { zip = Convert.FromBase64String(p.Animation); }
             catch (FormatException ex) { throw new InvalidDataException("Animation 需要 ZIP 的 Base64 文本。", ex); }
             Clips.Check(zip);
+            if(!String.IsNullOrEmpty(p.ActionBook))ActionIndex.ValidateReferences(p,FrameSlots.Sources(p));
         }
 
         private static Pet ParsePet(string json)
@@ -279,6 +314,9 @@ namespace MouseFeat
                 Mark = Field<string>(map, "Mark")
             };
             if(map.ContainsKey("Profile") && map["Profile"]!=null) p.Profile=Field<string>(map,"Profile");
+            if(map.ContainsKey("ActionBook") && map["ActionBook"]!=null) p.ActionBook=Field<string>(map,"ActionBook");
+            if(map.ContainsKey("MotionLibrary") && map["MotionLibrary"]!=null) p.MotionLibrary=Field<string>(map,"MotionLibrary");
+            if(map.ContainsKey("Coat") && map["Coat"]!=null) p.Coat=Field<string>(map,"Coat");
             if (map.ContainsKey("Bulk")) p.Bulk = Number(map, "Bulk");
             if (map.ContainsKey("TailLength")) p.TailLength = Number(map, "TailLength");
             if (map.ContainsKey("Mesh") && map["Mesh"] != null) p.Mesh = Field<string>(map,"Mesh");

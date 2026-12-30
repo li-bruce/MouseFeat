@@ -252,6 +252,10 @@ fn replay(dir: &Path, mode: Mode, frames: i32, view: View) {
     let mut scene = Scene::new(
         Options {
             size: if mode == Mode::Fish { 112 } else { 104 },
+            // Deterministic promotional reel, irrespective of a random draw.
+            arrival_pounce_weight: if mode == Mode::Laser { 4 } else { 0 },
+            arrival_spin_weight: 0,
+            arrival_probe_weight: 0,
             ..Options::default()
         },
         Appearance::from_pet(CAT, "墨团").unwrap(),

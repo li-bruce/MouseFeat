@@ -64,26 +64,46 @@ struct Action {
     started: f64,
     length: f64,
 }
+#[derive(Default)]
 pub struct Schedule {
-    rng: u32,
+    rng: Dice,
     prev: Option<usize>,
     settings: Option<Rules>,
     deadline: Option<f64>,
     active: Option<Action>,
 }
-impl Default for Schedule {
+/// Local, allocation-free random draws. Each event group has its own stream.
+pub(crate) struct Dice(u32);
+impl Default for Dice {
     fn default() -> Self {
-        // Seed once per scene, not once per frame or action.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.subsec_nanos().max(1));
-        Self {
-            rng: seed,
-            prev: None,
-            settings: None,
-            deadline: None,
-            active: None,
+        Self::seeded(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.subsec_nanos()),
+        )
+    }
+}
+impl Dice {
+    pub(crate) fn seeded(seed: u32) -> Self {
+        Self(seed.max(1))
+    }
+
+    pub(crate) fn draw(&mut self, pool: &[u32]) -> Option<usize> {
+        let total: u32 = pool.iter().sum();
+        if total == 0 {
+            return None;
         }
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        let mut ticket = ((self.0 as u64 * total as u64) >> 32) as u32;
+        for (i, &weight) in pool.iter().enumerate() {
+            if ticket < weight {
+                return Some(i);
+            }
+            ticket -= weight;
+        }
+        None
     }
 }
 impl Schedule {
@@ -100,28 +120,14 @@ impl Schedule {
     }
 
     fn choose(&mut self, mut pool: [u32; COUNT]) -> Option<usize> {
-        let mut total: u32 = pool.iter().sum();
-        if total == 0 {
-            return None;
-        }
         if let Some(i) = self.prev {
-            if total > pool[i] {
-                total -= pool[i];
+            if pool.iter().sum::<u32>() > pool[i] {
                 pool[i] = 0;
             }
         }
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        let mut ticket = ((self.rng as u64 * total as u64) >> 32) as u32;
-        for (i, weight) in pool.into_iter().enumerate() {
-            if ticket < weight {
-                self.prev = Some(i);
-                return Some(i);
-            }
-            ticket -= weight;
-        }
-        None
+        let index = self.rng.draw(&pool)?;
+        self.prev = Some(index);
+        Some(index)
     }
 
     /// A delayed render starts one clip at the next visible frame. A stalled
@@ -342,7 +348,7 @@ mod tests {
     #[test]
     fn weighted_bag_skips_disabled_actions_and_avoids_repeating() {
         let mut seq = Schedule {
-            rng: 17,
+            rng: Dice(17),
             ..Default::default()
         };
         let mut prev = None;

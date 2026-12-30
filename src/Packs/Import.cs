@@ -128,12 +128,20 @@ namespace MouseFeat
                 using(var archive=new ZipArchive(stream,ZipArchiveMode.Create,true))
                 {
                     Add(archive,"pet.json",config);
-                    foreach(string key in Clips.AllStates)
+                    // Never resolve untrusted paths. Extra strips must be
+                    // declared, and follow the same flat filename grammar.
+                    var custom=meta.ContainsKey("actions")?meta["actions"] as System.Collections.Generic.IDictionary<string,object>:null;
+                    if(custom!=null && custom.Count>FrameSlots.Limit+Clips.AllStates.Length)
+                        throw new InvalidDataException("请精简动作声明，一个作品最多支持 48 张帧条。");
+                    var keys=custom==null ? Clips.AllStates : Clips.AllStates.Union(custom.Keys.Where(FrameSlots.Valid));
+                    int count=0;
+                    foreach(string key in keys)
                     {
                         string folder=Path.Combine(dir,key), sheet=folder+".png";
                         bool frames=Directory.Exists(folder);
                         if(frames && File.Exists(sheet)) throw new InvalidDataException(key+" 同时有帧条和序列，请只保留一种。");
                         if(!frames && !File.Exists(sheet)) continue;
+                        if(++count>FrameSlots.Limit)throw new InvalidDataException("一个作品最多支持 48 张帧条。");
                         byte[] png=frames ? Sequence(folder,cell) : Limited(sheet,6*1024*1024);
                         Add(archive,key+".png",png);
                         if(stream.Length>12*1024*1024) throw new InvalidDataException("动画压缩后超过 12 MiB，建议降低单帧尺寸。");
@@ -153,7 +161,11 @@ namespace MouseFeat
             {
                 bool model=key.StartsWith("kit/templates/blender/") || key.StartsWith("kit/examples/dog/") ||
                     key=="kit/examples/cat-3d.pet.json" || key=="kit/docs/MODELS.md" || key.EndsWith(".rig.json",StringComparison.Ordinal);
-                bool shared=key=="kit/templates/model-spec.json" || key=="kit/docs/FELINE.md";
+                bool shared=key=="kit/templates/model-spec.json" || key=="kit/templates/action-book.json" ||
+                    key=="kit/docs/FELINE.md" || key=="kit/docs/STUDIO.md" || key=="kit/docs/COAT.md" ||
+                    key=="kit/docs/coat-editor.png" || key=="kit/docs/BINDINGS.md" ||
+                    key=="kit/docs/AI.md" || key.StartsWith("kit/docs/studio-",StringComparison.Ordinal) ||
+                    key=="kit/docs/EDITORS.md" || key=="kit/docs/rig-edit.png";
                 if(is3D.HasValue && !shared && is3D.Value!=model)continue;
                 string name=Path.Combine(dir,key.Substring(4));
                 Directory.CreateDirectory(Path.GetDirectoryName(name));

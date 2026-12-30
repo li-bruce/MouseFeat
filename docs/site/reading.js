@@ -83,7 +83,8 @@ function crossing(now, {x, y, unit:s}, tx, ty, b) {
   const clearance = y + ay * span / 2 - b.top + 29*s;
   const height = Math.min(room, 134*s, Math.max(.34 * span + 25*s, clearance));
   if (height < clearance) return null;
-  return { x, y, ax, ay, span, height, phase:0, until:now + 1100 + span * 6 / s };
+  return { x, y, ax, ay, span, height, phase:0, start:now, last:now, stalled:0,
+    until:now + 1100 + span * 6 / s };
 }
 
 export function reader() {
@@ -169,13 +170,20 @@ export function reader() {
       const {ax, ay, span} = leap;
       const dx = x - leap.x, dy = y - leap.y;
       const t = (dx * ax + dy * ay) / span;
-      if (t < leap.phase - .01 || Math.abs(dx*ay - dy*ax) > 28*s || now > leap.until) {
+      // Motion can meet a quiet target before reaching the end of a
+      // projected leap. As on desktop, finish a stalled arc on the spot.
+      const dt = clamp((now - leap.last) / 1000, 0, 1/24);
+      leap.last = now;
+      const launched = leap.phase > .04 || now - leap.start > 340;
+      leap.stalled = launched && (t - leap.phase)*span < 12*s*dt ? leap.stalled + dt : 0;
+      if (t < leap.phase - .01 || Math.abs(dx*ay - dy*ax) > 28*s ||
+          leap.stalled >= .08 || now > leap.until) {
         leap.landing ??= now;
       }
       if (leap.landing == null) leap.phase = clamp(t, leap.phase, 1);
       const u = clamp((leap.phase - .04) / .89, 0, 1);
       const arc = 4 * u * (1 - u);
-      const settle = leap.landing == null ? 0 : smooth((now - leap.landing) / 290);
+      const settle = leap.landing == null ? 0 : smooth((now - leap.landing) / (160 + 2.6 * leap.height / s));
       lift = arc * arc * (1.4 - .4 * arc) * (1 - settle);
       height = Math.min(leap.height * lift, Math.max(0, y - 38*s));
       tilt = 1 - 2 * leap.phase;

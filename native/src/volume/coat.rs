@@ -2,7 +2,8 @@
 //! and round the join only where two depths meet. This is a local fillet in
 //! camera space, not a blur of the image. A paw crossing in front of the
 //! chest can still hide it. Eyes, collar and whiskers bypass this pass.
-use super::{paint, Material, Pixel, Volume, PINK, V};
+use super::{paint, Material, Pixel, Volume, JADE, PINK, V, Y};
+use crate::art::skin::Skin;
 use crate::model::Pet;
 
 /// Colours are bound when a case is loaded. The surface pass retains the same
@@ -11,6 +12,8 @@ pub(super) struct Palette {
     shadow: V,
     gain: V,
     pub(super) ear: Material,
+    pub(super) nose: Material,
+    pub(super) collar: Material,
     pub(super) iris: V,
 }
 
@@ -20,6 +23,8 @@ impl Default for Palette {
             shadow: V(13., 12., 20.),
             gain: V(35., 32., 44.),
             ear: PINK,
+            nose: PINK,
+            collar: JADE,
             iris: V(194., 215., 117.),
         }
     }
@@ -36,6 +41,16 @@ fn custom(value: &str, original: u32) -> Option<V> {
         ((rgb >> 8) & 255) as f32,
         (rgb & 255) as f32,
     ))
+}
+
+impl Palette {
+    #[inline]
+    pub(super) fn pigment(&self, ink: [u8; 4], normal: V) -> u32 {
+        let [r, g, b, a] = ink;
+        let shade = V(r as f32, g as f32, b as f32)
+            + (self.shadow + self.gain * 0.52) * (1. - a as f32 / 255.);
+        paint(shade.0, shade.1, shade.2, 2.).shade(normal)
+    }
 }
 
 impl Pixel {
@@ -98,7 +113,51 @@ impl Volume {
         if let Some(v) = custom(&pet.iris, 0xc2eb83) {
             coat.iris = v;
         }
+        self.skin = Skin::from_pet(pet);
+        if let Some([r, g, b, _]) = self.skin.nose {
+            coat.nose = paint(r as f32, g as f32, b as f32, 2.);
+        }
+        if let Some([r, g, b, _]) = self.skin.collar {
+            coat.collar = paint(r as f32, g as f32, b as f32, 24.);
+        }
         self.coat = coat;
+    }
+
+    // Sample the two flanks in the animated hip-to-shoulder frame. At this
+    // point only torso depths exist; the legs, tail, neck and head retain
+    // normal occlusion and never inherit a stamp meant for the torso.
+    pub(super) fn paint_torso(&mut self, hip: V, crest: V, shoulder: V, radius: f32) {
+        let Some(layer) = &self.skin.body else {
+            return;
+        };
+        let axis = shoulder - hip;
+        let along = axis.unit();
+        let down = (Y - along * along.1).unit();
+        let origin = hip.mix(shoulder, 0.4);
+        let bend = (crest - origin).dot(down);
+        let center = self.center + self.camera(origin) * self.zoom;
+        let u = self.camera(along)
+            * (1. / ((axis.dot(axis).sqrt() * 0.47 + radius * 0.84) * self.zoom));
+        let v = self.camera(down) * (1. / self.zoom);
+        let [left, top, right, bottom] = self.bounds;
+        for y in top..bottom {
+            let row = &mut self.pixels[y * self.width + left..y * self.width + right];
+            for (k, pixel) in row.iter_mut().enumerate() {
+                if pixel.color == 0 {
+                    continue;
+                }
+                let offset = V(
+                    (left + k) as f32 + 0.5 - center.0,
+                    y as f32 + 0.5 - center.1,
+                    pixel.z - center.2,
+                );
+                let x = offset.dot(u);
+                let z = (offset.dot(v) - bend * (1. - 1.8 * x * x).max(0.)) / (radius * 0.91);
+                if let Some(ink) = layer.sample(x, z) {
+                    pixel.color = self.coat.pigment(ink, pixel.normal());
+                }
+            }
+        }
     }
 
     pub(super) fn light_coat(&mut self) {

@@ -125,3 +125,116 @@ fn first_steps_already_face_the_walk_instead_of_the_final_rest_direction() {
     }
     assert!(p.speed > 50.);
 }
+
+#[test]
+fn the_final_turn_finishes_before_the_perch_can_idle() {
+    for hz in [30, 60, 120, 144, 240, 360] {
+        for typing in [false, true] {
+            let (f, from, to) = paragraph();
+            let dt = 1. / hz as f64;
+            let mut rest = Rest::default();
+            if typing {
+                rest.caret(Some((f.x, f.y)));
+            }
+            let mut previous = from;
+            let mut settled = false;
+            let mut lifted = false;
+            let angle = |x: f64| x.sin().atan2(x.cos());
+            for _ in 0..3 * hz {
+                let mut p = from;
+                rest.apply(f, &mut p, dt, true, false, 9., |_, _, _| Some(to));
+                rest.draw_leap(&mut p, f, dt);
+                lifted |= p.lift > 0.8;
+                if rest.target.is_some() && !rest.animating() {
+                    for heading in [p.face, p.spine, p.tail] {
+                        assert!(
+                            angle(heading - to.face).abs() < 1e-6,
+                            "{hz} Hz, typing={typing}, idle with {:.2} rad left to turn",
+                            angle(heading - to.face)
+                        );
+                    }
+                    assert_eq!(
+                        (p.x, p.y, p.lift, p.squash, p.run, p.speed),
+                        (to.x, to.y, 0., 0., 0., 0.)
+                    );
+                    if settled {
+                        assert_eq!(
+                            (p.face, p.spine, p.tail, p.step),
+                            (previous.face, previous.spine, previous.tail, previous.step)
+                        );
+                    }
+                    settled = true;
+                }
+                previous = p;
+            }
+            assert!(settled && lifted != typing);
+        }
+    }
+}
+
+#[test]
+fn leaving_text_cannot_reveal_a_hidden_gesture_for_one_frame() {
+    let (mut f, mut p, to) = paragraph();
+    let mut rest = Rest::default();
+    for _ in 0..240 {
+        rest.apply(f, &mut p, 1. / 60., true, false, 9., |_, _, _| Some(to));
+        rest.draw_leap(&mut p, f, 1. / 60.);
+    }
+    let mut hidden = Pose {
+        time: 4.1,
+        pass_age: 0.16,
+        lift: 0.9,
+        tuck: 0.7,
+        dizzy: 0.35,
+        blink: 0.9,
+        ..p
+    };
+    f.x = 90;
+    assert!(rest.apply(f, &mut hidden, 1. / 60., true, true, 9., |_, _, _| {
+        unreachable!()
+    }));
+    assert_eq!((hidden.x, hidden.y, hidden.time), (to.x, to.y, 4.1));
+    assert_eq!(
+        (hidden.lift, hidden.tuck, hidden.dizzy, hidden.blink),
+        (0., 0., 0., p.blink)
+    );
+}
+
+#[test]
+fn a_caret_wakes_a_sleeping_cat_without_a_pose_jump() {
+    for hz in [30, 60, 120, 144, 240, 360] {
+        let (f, mut p, to) = paragraph();
+        let mut rest = Rest::default();
+        rest.caret(Some((f.x, f.y)));
+        p.nap = 1.;
+        let dt = 1. / hz as f64;
+        for _ in 0..hz / 2 {
+            let last = p.nap;
+            rest.apply(f, &mut p, dt, true, false, 9., |_, _, _| Some(to));
+            assert!((0.0..=7. * dt).contains(&(last - p.nap)));
+        }
+        assert_eq!(p.nap, 0.);
+    }
+}
+
+#[test]
+fn a_faded_pet_without_a_clear_margin_never_starts_a_random_action() {
+    let (mut f, _, to) = paragraph();
+    f.x = to.x as i32;
+    let dt = 1. / 60.;
+    let mut scene = Scene::new(Options::default(), Appearance::model(""));
+    let mut p = scene.pose(f, dt);
+    let anchor = (p.x, p.y);
+    scene.play.reading = true;
+    let rest = &mut scene.play.rest;
+    rest.anchor = Some((f.x, f.y));
+    rest.quiet = 1.;
+    rest.apply(f, &mut p, dt, true, false, 12., |_, _, _| Some(to));
+    assert!(rest.target.unwrap().alpha < 1.);
+    for tick in 1..15 * 60 {
+        let p = scene.resident_pose(f, dt, tick as f64 * dt, false);
+        assert_eq!((p.x, p.y), anchor);
+        assert!(scene.next_free_action().is_none());
+        assert!(!scene.leisure.playing() && !scene.cat.active());
+    }
+}

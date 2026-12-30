@@ -59,11 +59,28 @@ namespace MouseFeat
             return p;
         }
 
+        // Share small, immutable name lists between copies until the model data
+        // leaves memory. Never cache a second decoded GLB, animation or skeleton.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string,string[]> clipNames=
+            new System.Runtime.CompilerServices.ConditionalWeakTable<string,string[]>();
+        internal static string[] Sources(Pet p)
+        {
+            return clipNames.GetValue(p.Mesh,key=>{
+                using(var view=new NativePreview(Bytes(p)))return view.Catalog.Names;
+            });
+        }
         internal static void Validate(Pet p)
         {
             if(!String.IsNullOrEmpty(p.Image) || !String.IsNullOrEmpty(p.Animation))
                 throw new InvalidDataException("一个作品不能同时包含 GLB 和贴纸或帧包。");
-            using(var view=new NativePreview(Bytes(p)))view.BindMesh(p.Mapping);
+            using(var view=new NativePreview(Bytes(p))){
+                view.BindMesh(p.Mapping);
+                if(!String.IsNullOrEmpty(p.ActionBook) && view.Catalog.Names.Length>0 &&
+                    String.IsNullOrEmpty(Bindings.Read(p.Mapping).Clips[0]))
+                    throw new InvalidDataException("请在「动作列表 → 待机」选择一个动画。其他缺失动作可沿用它。");
+                clipNames.GetValue(p.Mesh,key=>view.Catalog.Names);
+                ActionIndex.ValidateReferences(p,view.Catalog.Names);
+            }
         }
 
         // Multiple guesses can silently play the wrong take. Prefer exact names,

@@ -1,6 +1,18 @@
 param([switch]$Test,[switch]$Desktop,[switch]$Demo,[switch]$ChecksOnly,[switch]$Package,[switch]$Soak,[string]$OutputDirectory="dist")
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+# Embedded resources and ZIP entries are discovered from disk. Git ignore
+# patterns alone cannot protect a local profile copied under a sample folder.
+function Assert-PublicResource([string]$Name) {
+  if ($Name -match '(?i)(^|[\\/])((\.?secrets|credentials)[\\/]|\.env(\.|$)|.*\.env$|(studio-api|api-settings|api-config|api-keys|credentials|secrets?|api|endpoint|model\.local)\.|.*\.local\.(json|toml|ya?ml)$|.*(credentials|secrets)\.json|.*\.(pem|p12|pfx|key)$)') {
+    throw 'Local configuration cannot be embedded or packaged. Move the private file outside the asset folders.'
+  }
+}
+foreach ($root in @('templates','pets','examples','docs')) {
+  foreach ($entry in Get-ChildItem -LiteralPath $root -File -Recurse) {
+    Assert-PublicResource $entry.FullName.Substring($PSScriptRoot.Length+1)
+  }
+}
 function Invoke-MouseFeatCargo {
   $originalPath = $env:PATH
   $originalCargo = $env:CARGO_HOME
@@ -35,7 +47,7 @@ $csc = Join-Path $fx 'csc.exe'
 $dist = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 New-Item -ItemType Directory -Path 'build' -Force | Out-Null
 $refs = @('/nologo','/optimize+','/codepage:65001','/platform:x64','/win32manifest:src\app.manifest',
-  '/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',
+  '/r:System.dll','/r:System.Core.dll','/r:System.Security.dll','/r:System.Web.Extensions.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',
   '/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','/r:System.Xaml.dll',
   "/r:$fx\WPF\WindowsBase.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\PresentationFramework.dll")
 foreach ($item in (Get-ChildItem -LiteralPath 'pets' -File -Filter '*.pet.json')) { $refs += "/resource:$($item.FullName),$($item.Name)" }
@@ -62,7 +74,9 @@ if (Test-Path 'templates') {
   }
 }
 if (Test-Path 'docs\ANIMATION.md') { $refs += '/resource:docs\ANIMATION.md,kit/docs/ANIMATION.md' }
-foreach ($guide in @('EDITORS.md','TEMPLATES.md','FELINE.md')) {
+foreach ($guide in @('EDITORS.md','TEMPLATES.md','FELINE.md','BINDINGS.md','STUDIO.md','AI.md','COAT.md',
+    'studio-home.png','studio-create.png','studio-learn.png','studio-library.png','studio-actions.png',
+    'studio-assistant.png','studio-frame.png','rig-edit.png','coat-editor.png')) {
   if(Test-Path "docs\$guide") { $refs += "/resource:docs\$guide,kit/docs/$guide" }
 }
 $source = @((Get-ChildItem -LiteralPath 'src' -Filter '*.cs' -File -Recurse).FullName)

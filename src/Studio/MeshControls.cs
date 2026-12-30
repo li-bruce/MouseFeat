@@ -104,7 +104,7 @@ namespace MouseFeat
             Label("PetType").Text="GLB  ·  3D";
             DisplayBindings();
             SelectGroup(0);
-            Note("点击动作名看原片，点「场景试播」查看触发效果。「动作与道具」可配置指针。");
+            Note("点击动作名看原片，点「场景试播」查看触发效果。「作品与道具」可配置指针。");
         }
 
         void DisplayBindings()
@@ -176,7 +176,6 @@ namespace MouseFeat
                 Get<TextBox>("MeshName").Text=Unique(pet.Name);
             if(enable){Apply();return;}
             SavePet();
-            mine=true;
             Choose(pet,false);
             Tab(false);
             Note("已将模型和场景绑定存入个人库。");

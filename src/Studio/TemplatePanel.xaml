@@ -2,16 +2,16 @@
   <StackPanel>
     <DockPanel Height="31">
       <Button Name="DownloadDemo" DockPanel.Dock="Right" Style="{DynamicResource Flat}" Padding="4,2" Content="导出素材" ToolTip="导出当前作品的原始素材"/>
-      <TextBlock Text="动作与道具" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
+      <TextBlock Text="作品与道具" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
     </DockPanel>
-    <TextBlock Name="TemplateIntro" TextWrapping="Wrap" FontSize="12" LineHeight="17" Height="35" Margin="0,6,0,0" Foreground="#526D65"/>
-    <DockPanel Height="28">
-      <TextBlock Name="CoverageLabel" DockPanel.Dock="Right" Foreground="#13695A" FontSize="12" VerticalAlignment="Center"/>
-      <TextBlock Text="动作清单" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <TextBlock Name="TemplateIntro" TextWrapping="Wrap" FontSize="12" LineHeight="17" Height="35" Margin="0,6,0,0" Foreground="#686B72"/>
+    <DockPanel Height="32" Margin="0,14,0,0">
+      <TextBlock Name="CoverageLabel" DockPanel.Dock="Right" Foreground="#B94327" FontSize="12" VerticalAlignment="Center"/>
+      <TextBlock Text="当前片段" FontWeight="SemiBold" VerticalAlignment="Center"/>
     </DockPanel>
-    <StackPanel Name="ClipRows"/>
-    <TextBlock Name="ClipDetail" TextTrimming="CharacterEllipsis" Foreground="#42665D" FontSize="12" Margin="0,4,0,0" Height="21"/>
-    <Border Background="#F3F7F4" CornerRadius="12" Padding="10,8">
+
+    <TextBlock Name="ClipDetail" TextTrimming="CharacterEllipsis" Foreground="#686B72" FontSize="12" Margin="0,4,0,0" Height="21"/>
+    <Border Margin="0,18,0,9" Background="#FCF4EE" CornerRadius="12" Padding="10,8">
       <StackPanel>
         <DockPanel Height="31">
           <TextBlock Text="鼠标道具" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Width="77"/>
@@ -31,12 +31,12 @@
   <StackPanel VerticalAlignment="Bottom">
     <DockPanel Height="32">
       <TextBlock Text="作品名称" Width="68" VerticalAlignment="Center" FontSize="13"/>
-      <TextBox Name="ProjectName" Padding="7,4" FontSize="13" VerticalContentAlignment="Center" BorderBrush="#CFDAD2" MaxLength="32" AutomationProperties.Name="作品名称"/>
+      <TextBox Name="ProjectName" Padding="7,4" FontSize="13" VerticalContentAlignment="Center" BorderBrush="#D7D6D1" MaxLength="32" AutomationProperties.Name="作品名称"/>
     </DockPanel>
     <UniformGrid Rows="1" Height="39" Margin="0,8,0,0">
       <Button Name="ExportProject" Padding="2" Margin="0,0,3,0" Content="导出作品" ToolTip="打包模型、指针和动作规则，支持再次导入"/>
       <Button Name="StoreProject" Padding="2" Margin="3,0" Content="存入个人库" ToolTip="在本机另存一份，保留当前桌面角色"/>
-      <Button Name="UseProject" Padding="2" Margin="3,0,0,0" Content="保存并启用" ToolTip="存入个人库，并立即应用到桌面" FontWeight="SemiBold" Background="#13695A" BorderBrush="#13695A" Foreground="White"/>
+      <Button Name="UseProject" Padding="2" Margin="3,0,0,0" Content="保存并启用" ToolTip="存入个人库，并立即应用到桌面" FontWeight="SemiBold" Background="#B94327" BorderBrush="#B94327" Foreground="White"/>
     </UniformGrid>
   </StackPanel>
 </Grid>

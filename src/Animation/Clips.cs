@@ -102,7 +102,7 @@ namespace MouseFeat
             using(var zip=new ZipArchive(new MemoryStream(data,false),ZipArchiveMode.Read))
             {
                 // Manifest, one sheet per action and an optional directory entry.
-                if(zip.Entries.Count>AllStates.Length+2) throw Bad("ZIP 内只需放入 pet.json 和各动作 PNG。");
+                if(zip.Entries.Count>FrameSlots.Limit+2) throw Bad("最多可放入 48 张动作帧条。");
                 var files=new Dictionary<string,ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
                 var manifest=zip.Entries.FirstOrDefault(e=>e.Name=="pet.json");
                 if(manifest==null) throw Bad("缺少 pet.json，请从制作模板开始。");
@@ -112,13 +112,14 @@ namespace MouseFeat
                 {
                     if(e.FullName==root && e.Name=="") continue;
                     if(e.FullName!=root+e.Name || files.ContainsKey(e.Name) ||
-                        (e.Name!="pet.json" && !AllStates.Any(k=>e.Name==k+".png")))
+                        (e.Name!="pet.json" && !(e.Name.EndsWith(".png",StringComparison.Ordinal) &&
+                        FrameSlots.Valid(e.Name.Substring(0,e.Name.Length-4)))))
                         throw Bad("请仅压缩 pet.json 和同一目录下的动作帧条。无法识别 " + e.Name);
                     files.Add(e.Name,e);
                 }
                 string json=new UTF8Encoding(false,true).GetString(Read(manifest,16384)).TrimStart('\uFEFF');
                 var m=Fields(new JavaScriptSerializer{RecursionLimit=5}.DeserializeObject(json),
-                    "version","name","cell","size","anchor","facing","fps","actions");
+                    "version","name","cell","size","anchor","facing","fps","actions","slots");
                 if(Integer(m,"version",1,1,0)!=1) throw Bad("请设置 version 为 1。");
                 Name=m.ContainsKey("name") ? m["name"] as string : null;
                 if(String.IsNullOrWhiteSpace(Name) || Name.Length>32) throw Bad("请填写 1–32 字的 name。");
@@ -135,17 +136,21 @@ namespace MouseFeat
                     ax=Coord(a[0]); ay=Coord(a[1]);
                 }
                 int fps=Integer(m,"fps",1,60,12);
-                var acts=m.ContainsKey("actions") ? Fields(m["actions"],AllStates) : new Dictionary<string,object>();
+                var sources=files.Keys.Where(k=>k!="pet.json").Select(k=>k.Substring(0,k.Length-4)).ToArray();
+                if(sources.Length>FrameSlots.Limit || !sources.Contains("idle"))
+                    throw Bad("需要 idle.png，最多可放入 48 张动作帧条。");
+                var acts=m.ContainsKey("actions") ? Fields(m["actions"],AllStates.Concat(sources).ToArray()) : new Dictionary<string,object>();
+                var slots=m.ContainsKey("slots") ? Fields(m["slots"],AllStates) : new Dictionary<string,object>();
+                foreach(var pair in slots)
+                    if(!sources.Contains(pair.Value as string))throw Bad(pair.Key+" 指向的动作帧条不存在。");
                 long total=0;
-                foreach(string state in AllStates)
+                foreach(string state in AllStates.Union(sources))
                 {
+                    if(!AllStates.Contains(state) && !acts.ContainsKey(state))
+                        throw Bad("请在 actions 中声明自定义片段 "+state);
                     var def=acts.ContainsKey(state)?Fields(acts[state],"fps"):new Dictionary<string,object>();
                     int rate=Integer(def,"fps",1,60,fps);
-                    if(!files.ContainsKey(state+".png"))
-                    {
-                        if(state=="idle") throw Bad("缺少待机动画 idle.png，至少需要一张待机图。");
-                        continue;
-                    }
+                    if(!sources.Contains(state))continue;
                     byte[] png=Read(files[state+".png"],6*1024*1024);
                     if(png.Length<33) throw Bad(state+".png 不完整。");
                     int w=System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(png,16));
@@ -156,8 +161,19 @@ namespace MouseFeat
                     try
                     {
                         var clip=new Track{Sheet=Sticker.Sheet(png,w,cell),Count=w/cell,Rate=rate};
-                        map.Add(state,clip);
-                        CheckCells(clip);
+                        // Keep a single image for all users of this strip.
+                        // Unbound source art remains only in the original ZIP.
+                        bool retained=false;
+                        try {
+                            CheckCells(clip);
+                            foreach(string slot in AllStates){
+                                string source=slots.ContainsKey(slot)?(string)slots[slot]:slot;
+                                if(source!=state)continue;
+                                map.Add(slot,clip);
+                                retained=true;
+                            }
+                        }
+                        finally {if(!retained)clip.Sheet.Dispose();}
                     }
                     catch(InvalidDataException ex) { throw Bad(state+".png  "+ex.Message); }
                 }
@@ -242,6 +258,6 @@ namespace MouseFeat
             g.DrawImage(clip.Sheet,new RectangleF((float)(-ax*extent),(float)(-ay*extent),extent,extent),
                 new RectangleF(index*cell,0,cell,cell),GraphicsUnit.Pixel);
         }
-        public void Dispose() { foreach(var clip in map.Values) clip.Sheet.Dispose(); map.Clear(); }
+        public void Dispose() { foreach(var clip in map.Values.Distinct()) clip.Sheet.Dispose(); map.Clear(); }
     }
 }

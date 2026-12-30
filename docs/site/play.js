@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=steady2";
-import { showcase } from "./showcase.js?v=steady2";
-import { gestures } from "./gestures.js?v=steady2";
-import { reader } from "./reading.js?v=steady2";
+import { connect } from "./channel.js?v=v0140";
+import { showcase } from "./showcase.js?v=v0140";
+import { gestures } from "./gestures.js?v=v0140";
+import { reader } from "./reading.js?v=v0140";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -36,8 +36,12 @@ let overLink = false, selecting = false, readingLock = 0, pressed = false, frame
 const edges = [];
 const available = () => !!send && !document.hidden && !dialog.open;
 const active = () => available() && !paused;
-const chasing = () => !!pose && (pose.speed > 68 ||
+const chasing = () => !!pose && !pose.reaction && (pose.speed > 68 ||
   (!advice && Math.hypot(pose.x - px / unit, pose.y - py / unit + 9) > 90));
+// Use Rust's planted aim, never the previous DOM event. Slow intentional
+// movement has to escape the same circle as one large movement.
+const quiet = () => !advice && !pressed && !dragging && !selecting && pose?.quietRadius > 0 &&
+  Math.hypot(px / unit - pose.quietX, py / unit - 9 - pose.quietY) <= pose.quietRadius;
 const maxQuality = () => clamp(Math.ceil(zoom * Math.min(devicePixelRatio * 1.18, 1.6)), 2, 8);
 
 function message(text, duration = 1550) {
@@ -75,7 +79,8 @@ function idle() {
     idleTimer = 0;
     if (!active() || !playing || sleeping || orbiting) return;
     const wait = lastInput + 5000 - performance.now();
-    if (wait > 0 || dragging || (selecting && !pinned) || pose?.busy) {
+    if (wait > 0 || pose?.busy || (!pinned &&
+        (dragging || pressed || selecting || scrollTimer || advice?.lift || advice?.fade < .9))) {
       idleTimer = setTimeout(rest, Math.max(400, wait));
       return;
     }
@@ -152,12 +157,15 @@ function frame(now) {
   room.classList.toggle("reading", !!advice?.reading);
   room.classList.toggle("vaulting", advice?.lift > 0);
   const command = edges.shift() || 0;
-  const x = (advice?.x ?? tx) / unit;
-  const y = (advice?.y ?? ty - 9 * unit) / unit;
+  // In the quiet area the toy may still wobble. Feed the pointer to
+  // Motion directly so a spring overshoot can't restart the pursuit.
+  const local = quiet();
+  const x = (advice?.x ?? (local ? px : tx)) / unit;
+  const y = (advice?.y ?? (local ? py : ty) - 9 * unit) / unit;
   redraw = false;
   frameTime = dt;
   pending = true;
-  send({dt, x, y, command, coat, yaw, resolution:quality,
+  send({dt, x, y, command, coat, yaw, resolution:quality, interactive:true,
     gestures:!orbiting && !advice && !pinned && (!pressed || dragging),
     selecting:selecting && !dragging && !orbiting && !pinned,
     lift:advice?.lift, tilt:advice?.tilt});
@@ -165,6 +173,8 @@ function frame(now) {
 
 function showPose(next) {
   pending = false;
+  // Give a real rest between the end of an arrival and the first idle.
+  if (pose?.busy && !next.busy) lastInput = performance.now();
   pose = next;
   if (!playing || !active()) return;
   const z = zoom, dir = Math.cos(pose.spine), depth = Math.sin(pose.spine);
@@ -178,7 +188,10 @@ function showPose(next) {
   if (!pose.busy && !edges.length) room.classList.remove("with-ball");
   // Dim just the small sprite, never the document. A link, a text
   // selection or crossing the head should leave the destination readable.
-  const distance = Math.hypot(x - px, y - py) / z;
+  // Opacity follows the same aim as the head. Otherwise a stationary
+  // actor can still flicker on every sample near the fade threshold.
+  const distance = (quiet() ? Math.hypot(x - pose.quietX * unit, y - (pose.quietY + 9) * unit)
+    : Math.hypot(x - px, y - py)) / z;
   // A parked cat already clears the paragraph. A link inside that text
   // must not flicker the sprite as the pointer skims its hit box.
   const linkFade = overLink && !advice?.reading ? .33 + .67 * clamp((distance - 52) / 22, 0, 1) : 1;
@@ -285,7 +298,18 @@ function move(x, y, element, link = false) {
   py = clamp(y, 6, h - 6);
   overLink = link && !dragging;
   room.classList.toggle("is-link", overLink || selecting);
+  if (quiet()) {
+    // Keep showing the live toy. A sleeping cat needs no redraw.
+    if (!sleeping) ask();
+    return;
+  }
   if (avoid && !scrollTimer && !expanded && !pressed && !dragging) reading.point(element, px, py);
+  if (advice?.reading && !sleeping && !pressed && !dragging && !selecting) {
+    // Still update the paragraph owner. Moving within that paragraph
+    // is reading, not another request to leave the resting spot.
+    ask();
+    return;
+  }
   if (sleeping) action(8, false);
   room.classList.remove("with-ball");
   appear();

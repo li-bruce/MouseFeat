@@ -1,0 +1,23 @@
+{
+  "Version": 1,
+  "Actions": [
+    {"Id":"idle","Group":"base","Label":""},
+    {"Id":"walk","Group":"base","Label":""},
+    {"Id":"click","Group":"base","Label":""},
+    {"Id":"drag","Group":"base","Label":""},
+    {"Id":"sleep","Group":"rest","Label":""},
+    {"Id":"look","Group":"rest","Label":""},
+    {"Id":"stretch","Group":"random","Label":""},
+    {"Id":"groom","Group":"random","Label":""},
+    {"Id":"play","Group":"random","Label":""},
+    {"Id":"arch","Group":"random","Label":""},
+    {"Id":"ball","Group":"random","Label":""},
+    {"Id":"lick","Group":"random","Label":""},
+    {"Id":"run","Group":"chase","Label":""},
+    {"Id":"chase","Group":"chase","Label":""},
+    {"Id":"boost","Group":"chase","Label":""},
+    {"Id":"portal","Group":"chase","Label":""},
+    {"Id":"roll","Group":"input","Label":""},
+    {"Id":"dizzy","Group":"input","Label":""}
+  ]
+}

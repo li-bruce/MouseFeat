@@ -22,6 +22,13 @@ pub enum Action {
     Roll,
     Dizzy,
     Sleep,
+    Look,
+    Stretch,
+    Groom,
+    Play,
+    Arch,
+    Ball,
+    Lick,
 }
 impl Action {
     pub fn cue(self) -> Option<&'static str> {
@@ -34,9 +41,32 @@ impl Action {
             Self::Roll => "roll",
             Self::Dizzy => "dizzy",
             Self::Sleep => "sleep",
+            Self::Look => "look",
+            Self::Stretch => "stretch",
+            Self::Groom => "groom",
+            Self::Play => "play",
+            Self::Arch => "arch",
+            Self::Ball => "ball",
+            Self::Lick => "lick",
             _ => return None,
         })
     }
+}
+
+// Decode the selected project's sparse event overrides once. An absent
+// entry inherits any future global changes, while "none" means disabled.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "PascalCase")]
+struct Overrides {
+    press: Option<Action>,
+    single: Option<Action>,
+    double: Option<Action>,
+    triple: Option<Action>,
+    hold: Option<Action>,
+    right: Option<Action>,
+    middle: Option<Action>,
+    wheel_up: Option<Action>,
+    wheel_down: Option<Action>,
 }
 #[derive(Deserialize, Debug)]
 #[serde(default, rename_all = "PascalCase")]
@@ -77,11 +107,12 @@ impl Default for Config {
 }
 impl Config {
     pub fn load(base: &Path) -> Self {
-        let mut config: Self = limited(&base.join("play.json"), 8192)
-            .and_then(|data| {
-                serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(&data)).ok()
-            })
-            .unwrap_or_default();
+        Self::decode(&limited(&base.join("play.json"), 8192).unwrap_or_default())
+    }
+    pub fn decode(data: &[u8]) -> Self {
+        let mut config: Self =
+            serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(data))
+                .unwrap_or_default();
         // Migrate the original default pairs. Versioned custom bindings win.
         if config.wheel_version < 2
             && config.press == Action::Click
@@ -113,6 +144,7 @@ pub enum Mode {
     Laser,
     Fish,
 }
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Edge {
     pub flags: u32,
@@ -203,6 +235,20 @@ enum Gesture {
     WheelDown,
 }
 impl Gesture {
+    fn override_action(self, c: &Overrides) -> Option<Action> {
+        match self {
+            Self::None => None,
+            Self::Press => c.press,
+            Self::Single => c.single,
+            Self::Double => c.double,
+            Self::Triple => c.triple,
+            Self::Hold => c.hold,
+            Self::Right => c.right,
+            Self::Middle => c.middle,
+            Self::WheelUp => c.wheel_up,
+            Self::WheelDown => c.wheel_down,
+        }
+    }
     fn action(self, c: &Config) -> Action {
         match self {
             Self::None => Action::None,
@@ -351,6 +397,8 @@ impl Buttons {
 #[derive(Default)]
 pub struct Controls {
     pub pointer_revision: u32,
+    project: Mode,
+    overrides: Overrides,
     pub config: Config,
     pub mode: Mode,
     pub reading: bool,
@@ -358,7 +406,9 @@ pub struct Controls {
     pub freestyle: bool,
     pin_source: Gesture,
     middle: MiddleBurst,
-    pub pet_pointer: String,
+    // Saved preference for the bound project, independent of temporary
+    // shortcut changes and of the global system-cursor-only setting.
+    project_pointer: String,
     buttons: Buttons,
     pub pointer: String,
     pub action: Action,
@@ -366,6 +416,40 @@ pub struct Controls {
     pub sign: f64,
 }
 impl Controls {
+    pub fn bind_project(&mut self, scene: &str, json: &str, pointer: &str) {
+        self.project = match scene {
+            "laser" => Mode::Laser,
+            "fish" => Mode::Fish,
+            _ => Mode::Pet,
+        };
+        self.project_pointer.clear();
+        if matches!(pointer, "wand" | "laser" | "bait" | "none") {
+            self.project_pointer.push_str(pointer);
+        }
+        self.overrides = if json.is_empty() || json.len() > 1024 {
+            Overrides::default()
+        } else {
+            serde_json::from_str(json).unwrap_or_default()
+        };
+    }
+    fn resolve(&self, event: Gesture) -> Action {
+        if self.mode == self.project {
+            if let Some(action) = event.override_action(&self.overrides) {
+                return action;
+            }
+        }
+        event.action(&self.config)
+    }
+    // Keep the live mode, pin and temporary prop when saving unrelated globals.
+    pub fn apply_globals(&mut self, config: Config) {
+        let pointer_changed = config.pointer != self.config.pointer;
+        self.config = config;
+        self.reading = self.config.reading;
+        if pointer_changed {
+            self.restore_pointer();
+        }
+        self.clear_events();
+    }
     pub fn load(base: &Path) -> Self {
         let config = Config::load(base);
         Self {
@@ -391,13 +475,19 @@ impl Controls {
         self.freestyle = false;
         self.pin_source = Gesture::None;
         self.mode = new;
-        self.pointer = match new {
-            Mode::Pet if !self.pet_pointer.is_empty() => self.pet_pointer.clone(),
-            Mode::Pet => self.config.pointer.clone(),
-            Mode::Off => "none".into(),
-            Mode::Laser => "laser".into(),
-            Mode::Fish => "bait".into(),
+        self.restore_pointer();
+    }
+    fn restore_pointer(&mut self) {
+        let selected = match self.mode {
+            Mode::Off => "none",
+            _ if self.config.pointer == "none" => "none",
+            m if m == self.project && !self.project_pointer.is_empty() => &self.project_pointer,
+            Mode::Pet => &self.config.pointer,
+            Mode::Laser => "laser",
+            Mode::Fish => "bait",
         };
+        self.pointer.clear();
+        self.pointer.push_str(selected);
     }
     pub fn toggle_free(&mut self) {
         self.clear_events();
@@ -431,6 +521,9 @@ impl Controls {
         Some(delay.saturating_sub(now.wrapping_sub(start)) as f64 / 1000.)
     }
     pub fn cycle(&mut self) {
+        if self.config.pointer == "none" {
+            return;
+        }
         self.pointer_revision = self.pointer_revision.wrapping_add(1);
         if self.mode == Mode::Off {
             self.switch(Mode::Pet);
@@ -449,7 +542,7 @@ impl Controls {
         if gesture == Gesture::None || (self.fixed() && gesture != self.pin_source) {
             return;
         }
-        let a = gesture.action(&self.config);
+        let a = self.resolve(gesture);
         if self.fixed() && a != Action::Park {
             return;
         }
@@ -498,7 +591,7 @@ impl Controls {
             self.fire(act);
             let enabled = if self.parked { None } else { rules };
             let (act, event) = self.buttons.edge(e, enabled, &mut blank);
-            if act != Gesture::Middle || self.config.middle != Action::Park || self.middle.pair(e) {
+            if act != Gesture::Middle || self.resolve(act) != Action::Park || self.middle.pair(e) {
                 self.fire(act);
             }
             if event != ChaseEvent::None && !self.parked {
@@ -538,6 +631,51 @@ mod tests {
         };
         c.update_with_chase(&[down, up], up.time, up.x, up.y, 0, rules, |_| blank);
         std::mem::take(&mut c.chase_event)
+    }
+
+    #[test]
+    fn overrides_implement_inherit_disabled_and_live_project_switching() {
+        let mut c = Controls::default();
+        c.config.wheel_down = Action::Dizzy;
+        c.bind_project(
+            "",
+            r#"{"Single":"groom","WheelUp":"none","Middle":"ball"}"#,
+            "",
+        );
+        c.switch(Mode::Pet);
+        tap(&mut c, 50, false, None);
+        c.update(&[], 380, 200, -30, 0);
+        assert_eq!(std::mem::take(&mut c.action), Action::Groom);
+        c.update(&[], 400, 0, 0, 1);
+        assert_eq!(c.action, Action::None);
+        c.update(&[], 410, 0, 0, -1);
+        assert_eq!(std::mem::take(&mut c.action), Action::Dizzy);
+        c.update(
+            &[Edge {
+                flags: MIDDLE,
+                time: 450,
+                ..Default::default()
+            }],
+            450,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(c.action, Action::Ball);
+        assert!(!c.parked);
+        c.switch(Mode::Laser);
+        c.update(&[], 490, 0, 0, 1);
+        assert_eq!(c.action, Action::Roll);
+        c.switch(Mode::Pet);
+        c.update(&[], 500, 0, 0, 1);
+        assert_eq!(c.action, Action::None);
+        c.bind_project("laser", r#"{"WheelUp":"lick"}"#, "");
+        c.switch(Mode::Laser);
+        c.update(&[], 550, 0, 0, 1);
+        assert_eq!(c.action, Action::Lick);
+        c.switch(Mode::Off);
+        c.update(&[], 580, 0, 0, 1);
+        assert_eq!(c.action, Action::None);
     }
 
     #[test]

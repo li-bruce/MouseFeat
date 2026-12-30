@@ -1,5 +1,6 @@
 //! Small, data-only animation layers for the ink cat. Joint rotations are
 //! relative to the procedural pose, so a missing track costs no motion.
+use crate::leisure;
 use crate::model::Pose;
 use crate::model::STATES as NAMES;
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, Visitor};
@@ -59,8 +60,18 @@ impl<'de> Deserialize<'de> for Frame {
     }
 }
 
+// Keep the 15 portable frame/GLB slots stable. Append the cat's three
+// leisure tracks using the same indices as the desktop scheduler.
+const TRACK_COUNT: usize = leisure::FIRST + leisure::COUNT;
+fn track_index(name: &str) -> Option<usize> {
+    NAMES
+        .iter()
+        .position(|&key| key == name)
+        .or_else(|| leisure::slot(name))
+}
+
 #[derive(Default)]
-struct Clips([Vec<Frame>; NAMES.len()]);
+struct Clips([Vec<Frame>; TRACK_COUNT]);
 
 impl<'de> Deserialize<'de> for Clips {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -73,11 +84,11 @@ impl<'de> Deserialize<'de> for Clips {
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Clips, M::Error> {
                 let mut out = Clips::default();
                 while let Some(key) = map.next_key::<String>()? {
-                    let Some(i) = NAMES.iter().position(|&k| k == key) else {
-                        return Err(de::Error::unknown_field(&key, &NAMES));
+                    let Some(i) = track_index(&key) else {
+                        return Err(de::Error::custom("unknown joint action"));
                     };
                     if !out.0[i].is_empty() {
-                        return Err(de::Error::duplicate_field(NAMES[i]));
+                        return Err(de::Error::custom("duplicate joint action"));
                     }
                     let frames: Vec<Frame> = map.next_value()?;
                     if !(1..=16).contains(&frames.len()) {
@@ -107,10 +118,7 @@ impl Clips {
         key
     }
     fn frames(&self, name: &str) -> &[Frame] {
-        NAMES
-            .iter()
-            .position(|&k| k == name)
-            .map_or(&[], |i| &self.0[i][..])
+        track_index(name).map_or(&[], |i| &self.0[i][..])
     }
 }
 
@@ -227,7 +235,7 @@ impl Rig {
             // Follow the actual gate phase across frames skipped while the
             // actor is fully hidden, including a fallback click clip.
             _ if p.state == "portal" && p.gate > 0. => p.gate,
-            "look" | "stretch" | "groom" | "play" => p.free_phase,
+            "look" | "stretch" | "groom" | "play" | "arch" | "ball" | "lick" => p.free_phase,
             "walk" | "run" | "chase" | "boost" => p.step / std::f64::consts::TAU,
             "idle" => age / 2.,
             "sleep" => age / 3.,
@@ -319,6 +327,36 @@ mod tests {
         r.pose(&p);
         p.time += 0.15;
         assert_eq!(r.pose(&p), Joints::default());
+    }
+
+    #[test]
+    fn cat_tracks_follow_leisure_phase_and_keep_portable_indices_stable() {
+        assert_eq!(NAMES.len(), 15);
+        assert_eq!(TRACK_COUNT, 18);
+        for (i, name) in ["arch", "ball", "lick"].iter().enumerate() {
+            let data =
+                format!(r#"{{"version":1,"clips":{{"{name}":[{{"head":-4}},{{"head":12}}]}}}}"#);
+            let mut rig = Rig::parse(&data).unwrap();
+            let mut p = Pose {
+                time: 3.0,
+                ..Default::default()
+            };
+            leisure::perform(&mut p, leisure::DURATIONS.len() + i, 0.5, false);
+            assert_eq!(p.state, *name);
+            assert_eq!(track_index(name), Some(NAMES.len() + i));
+            assert_eq!(rig.pose(&p).head, 12.);
+            p.time += 0.15;
+            p.free_phase = 0.25;
+            assert_eq!(rig.pose(&p).head, 4.);
+            p.rig_phase = 1.;
+            assert_eq!(rig.pose(&p).head, -4.);
+            p.rig_phase = 1.5;
+            assert_eq!(rig.pose(&p).head, 12.);
+            p.state = "idle";
+            assert_eq!(rig.pose(&p), Joints::default());
+        }
+        assert!(Rig::parse(r#"{"version":1,"clips":{"ball":[{}],"ball":[{}]}}"#).is_none());
+        assert!(Rig::parse(r#"{"version":1,"clips":{"lick":[{"head":-31}]}}"#).is_none());
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub(super) struct Leap {
     height: f64,
     phase: f64,
     age: f64,
+    stalled: f64,
     landing: Option<f64>,
     paragraph: reading::Block,
     fade: f64,
@@ -96,6 +97,7 @@ impl Leap {
             height,
             phase: 0.,
             age: 0.,
+            stalled: 0.,
             landing: None,
             paragraph: block,
             fade: 0.,
@@ -124,8 +126,18 @@ impl Leap {
         let s = p.scale.max(0.1) as f64;
         let dt = dt.clamp(0., 1. / 24.);
         self.age += dt;
+        // A live departure can stop before the planned landing because the
+        // cursor moved or the follow distance exceeds our clearance. Once
+        // airborne, bring the paws down without waiting for the span timeout.
+        let launched = self.phase > 0.04 || self.age > 0.34;
+        self.stalled = if launched && (along - self.phase) * self.span < 12. * s * dt {
+            self.stalled + dt
+        } else {
+            0.
+        };
         if along + 0.01 < self.phase
             || (dx * ay - dy * ax).abs() > 28. * s
+            || self.stalled >= 0.08
             || self.age > 1.1 + self.span / (155. * s)
         {
             self.interrupt();
@@ -153,6 +165,7 @@ impl Leap {
         let near = smooth((overlap / s + 29.) / 40.);
         let goal = 0.66 * near * smooth(t / 0.075) * smooth((1. - t) / 0.14) * strength;
         self.fade += (goal - self.fade) * (1. - (-26. * dt).exp());
+        self.fade = self.fade.min(0.66 * strength * smooth((1. - t) / 0.09));
         p.squash = p.squash.max((0.58 * crouch + 0.66 * touch) * strength);
         p.lean = (p.lean + tilt).clamp(-1., 1.);
         p.tail -= 0.46 * tilt;
@@ -296,6 +309,40 @@ mod tests {
         .is_none());
         assert!(Leap::approach(f, &p, reading::Advice { alpha: 0.22, ..to }).is_none());
         assert!(b.crossing(269., 231., -210., 20.).is_none());
+    }
+
+    #[test]
+    fn a_follow_target_that_stops_short_does_not_leave_the_cat_suspended() {
+        for hz in [30, 60, 120, 144, 240, 360] {
+            let (f, start, to) = example();
+            let mut jump = Leap::approach(f, &start, to).unwrap();
+            let mut lowest = f64::INFINITY;
+            let mut done = false;
+            let mut previous = start;
+            let dt = 1. / hz as f64;
+            for i in 1..=hz {
+                // A departure uses live follow positions. A changed cursor
+                // or large safety gap can stop the path short of the far edge.
+                let phase = (i as f64 * dt).min(0.5);
+                let mut p = Pose {
+                    x: start.x + phase * (to.x - start.x),
+                    y: start.y + phase * (to.y - start.y),
+                    ..start
+                };
+                done = jump.draw(&mut p, f, dt);
+                assert!((p.y - previous.y).abs() <= 570. * dt);
+                previous = p;
+                if phase >= 0.5 {
+                    assert!(p.lift <= lowest + 1e-6);
+                    lowest = p.lift;
+                }
+                if done {
+                    assert_eq!((p.lift, p.squash), (0., 0.));
+                    break;
+                }
+            }
+            assert!(done, "{hz} Hz, hanging at lift {lowest}");
+        }
     }
 
     #[test]

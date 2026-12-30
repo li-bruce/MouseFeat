@@ -23,6 +23,10 @@ namespace MouseFeat
         internal Action<int> Committed;
         internal bool HasChanges { get; private set; }
         int[] initial;
+        internal int SavedMapping(int eventIndex){return initial[eventIndex];}
+        // Use only committed choices. Switching between settings pages or
+        // previewing a draft never flips the live pointer.
+        internal bool HideProps {get{return props[initial[Keys.Length]]=="none";}}
         internal readonly ComboBox[] Mappings=new ComboBox[Keys.Length];
         readonly List<string> props=new List<string>{"wand","laser","bait","none"};
         readonly ComboBox pointer;
@@ -66,7 +70,7 @@ namespace MouseFeat
             Get<CheckBox>("Hotkeys").IsChecked=!values.TryGetValue("Hotkeys",out saved) || !false.Equals(saved);
             for(int i=0;i<Keys.Length;i++){
                 var row=new DockPanel{Height=46};
-                var input=new ComboBox{Width=174,ItemsSource=Titles,VerticalAlignment=VerticalAlignment.Center};
+                var input=new ComboBox{Width=211,ItemsSource=Titles,VerticalAlignment=VerticalAlignment.Center};
                 int index=values.TryGetValue(Keys[i],out saved)?Array.IndexOf(Codes,saved as string):-1;
                 input.SelectedIndex=index>=0?index:Array.IndexOf(Codes,Defaults[i]);
                 if(Keys[i]=="WheelUp" || Keys[i]=="WheelDown")
@@ -117,6 +121,12 @@ namespace MouseFeat
         {
             Get<RadioButton>("PointerNav").IsChecked=true;
             Get<CheckBox>("Reading").BringIntoView();
+        }
+        internal void ShowPointer()
+        {
+            Get<RadioButton>("PointerNav").IsChecked=true;
+            Get<ScrollViewer>("PreferencesScroll").ScrollToTop();
+            pointer.Focus();
         }
         // Compare with the last save so toggling a control back to its
         // original value also clears the pending-changes indicator.
@@ -194,7 +204,8 @@ namespace MouseFeat
             Try(()=>{
                 Save();
                 if(Committed!=null)Committed(code);
-                Get<TextBlock>("Feedback").Text=code==6?"已保存，互动已开启。":code==9?"已保存，当前为普通跟随。":"已保存，当前模式保持不变。";
+                Get<TextBlock>("Feedback").Text=code==6?"已保存，下次启动也会开启互动。":code==9?"已保存，下次启动仍为普通跟随。":
+                    HideProps?"已保存，所有场景仅显示系统指针。":"已保存，当前模式保持不变。";
             });
         }
     }

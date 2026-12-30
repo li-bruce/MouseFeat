@@ -721,39 +721,37 @@ impl Window {
             }
             2 => self.over = true,
             3 => self.over = false,
-            4 => {
+            4 | 6 | 9 => {
                 // Apply in queue order, even while Studio hides the overlay.
                 // A subsequent Ctrl+Alt+0 must win over this saved scene.
+                // Explicit enable/disable saves update options.json as well:
+                // read both files through the same path used on a cold start.
+                if code != 4 {
+                    self.ctl = Controls::load(&crate::scene::data_root());
+                    self.keys(true);
+                }
                 *scene = Scene::load(&mut self.ctl, self.probe);
-                self.set_pause(false);
+                if code == 9 {
+                    self.status();
+                } else {
+                    self.set_pause(false);
+                }
                 self.changed = true;
             }
             5 => self.set_pause(!self.paused),
             10 => {
-                let live = &mut self.ctl;
                 let config = crate::control::Config::load(&crate::scene::data_root());
-                live.reading = config.reading;
-                if live.mode == Mode::Pet && live.pet_pointer.is_empty() {
-                    live.pointer.clone_from(&config.pointer);
-                }
-                live.config = config;
-                live.clear_events();
+                self.ctl.apply_globals(config);
                 self.keys(true);
                 self.changed = true;
                 self.status();
             }
             11 => self.shortcut(b'F'),
-            6..=9 => {
-                let pointer = std::mem::take(&mut self.ctl.pet_pointer);
-                self.ctl = Controls::load(&crate::scene::data_root());
-                self.ctl.pet_pointer = pointer;
+            7 | 8 => {
+                let config = crate::control::Config::load(&crate::scene::data_root());
+                self.ctl.apply_globals(config);
                 self.keys(true);
-                self.shortcut(match code {
-                    6 => b'M',
-                    7 => b'1',
-                    8 => b'2',
-                    _ => b'0',
-                });
+                self.shortcut(if code == 7 { b'1' } else { b'2' });
             }
             _ => {}
         }
@@ -1153,17 +1151,41 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 None
             };
             let moving = f.x != prev.x || f.y != prev.y;
-            let mask_only = win.ctl.fixed() && moving && scene.pin_mask_changed(f.x, f.y);
-            let active = foreground_changed
+            let local =
+                moving && prior == display.monitor && !win.ctl.fixed() && scene.quiet_pointer(f);
+            let mask_only = local || win.ctl.fixed() && moving && scene.pin_mask_changed(f.x, f.y);
+            let event = foreground_changed
                 || changed
                 || command
                 || !win.visible
-                || (!win.ctl.fixed()
-                    && (moving || f.clicks != 0 || f.wheel != 0 || f.down != prev.down));
+                || (!win.ctl.fixed() && (f.clicks != 0 || f.wheel != 0 || f.down != prev.down));
+            // Keep the real pointer protected without raising the animation
+            // cadence or cancelling a scheduled nap on a hand tremor.
+            let active = event || (!win.ctl.fixed() && moving && !local);
             if active {
                 activity = now;
             }
             let free_due = scene.next_free_action().is_some_and(|at| at <= now);
+            if local
+                && hz < display.refresh
+                && !active
+                && !free_due
+                && caret_event.is_none()
+                && !e.display
+                && scene.can_hold_frame(f)
+            {
+                // Raw input brought the deadline forward, but the previous
+                // cutout is still safe. Preserve the original idle cadence.
+                let due = if hz == 0 {
+                    now + 0.4
+                } else {
+                    last + pacer.period(hz)
+                };
+                if now < due {
+                    next = due;
+                    continue;
+                }
+            }
             if hz == 0
                 && !free_due
                 && !active
@@ -1209,7 +1231,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                     input,
                     step,
                     now,
-                    active || caret_event.is_some() || e.display,
+                    event || caret_event.is_some() || e.display,
                 )
             };
             let side = scene.extent(pose.scale);

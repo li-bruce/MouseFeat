@@ -18,8 +18,6 @@ namespace MouseFeat
         readonly Stage stage;
         readonly Pet[] originals;
         readonly List<Pet> library=new List<Pet>();
-        readonly List<Button> actions=new List<Button>();
-        readonly Button rightTurn=new Button{Content="右追尾",Margin=new Thickness(3),Padding=new Thickness(2),ToolTip="滚轮向下，向右追尾"};
         readonly Dictionary<string,BitmapSource> portraits=new Dictionary<string,BitmapSource>();
         readonly List<Action> refresh=new List<Action>();
         readonly Action<Pet,Options> select;
@@ -31,8 +29,12 @@ namespace MouseFeat
         bool loading,editing,dirty,imported,shuttingDown,mine;
         int scene;
         readonly List<Options> presets=new List<Options>(LocalScenes.All());
-        static readonly string[] Props={"laser","bait","wand"};
-        static readonly string[] PropTitles={"激光点","鱼饵","逗猫棒"};
+        static readonly string[] Props={"laser","bait","wand","none"};
+        static readonly string[] PropTitles={"激光点","鱼饵","逗猫棒","仅系统指针"};
+        internal int PreviewPointer {get{return stage.PointerCode(PreviewOptions.ScenePointer);}}
+        bool SceneSuspended {get{return committed.Scene!="" && committed.StartupMode=="off";}}
+        string DesktopSummary {get{return SceneSuspended?"普通跟随   "+committed.Selected+"  ·  场景已关闭":
+            SavedName+"  ·  "+(Active3D()?"3D":"2D");}}
         string SceneTitle {get{return String.IsNullOrEmpty(options.SceneName)?SceneTitles[scene]:options.SceneName;}}
         bool NameTaken(string name){
             return library.Any(x=>Same(x.Name,name)) || presets.Any(x=>Same(x.SceneName,name)) ||
@@ -65,9 +67,9 @@ namespace MouseFeat
         static bool CustomPicture(Pet p) { return Sprite(p) || !string.IsNullOrEmpty(p.Image); }
         static void Pick(Button b,bool yes)
         {
-            b.Background=Color(yes?"#176C59":"#FFFFFF");
-            b.BorderBrush=Color(yes?"#176C59":"#DDE4DE");
-            b.Foreground=yes?Brushes.White:Color("#28443D");
+            b.Background=Color(yes?"#B94327":"#FFFFFF");
+            b.BorderBrush=Color(yes?"#B94327":"#E7E6E2");
+            b.Foreground=yes?Brushes.White:Color("#262830");
         }
 
         public Studio(Pet[] builtin,Pet[] personal,Options initial,Action<Pet,Options> applied,Action toggle,bool? initialWorkspace=null)
@@ -79,7 +81,13 @@ namespace MouseFeat
             win.PreviewDragOver+=(s,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
             win.PreviewDrop+=(s,e)=>{
                 var data=e.Data.GetData(DataFormats.FileDrop) as string[];
-                if(data!=null && data.Length>0) Try(()=>{if(CanLeave())Open(data[0]);});
+                if(data!=null && data.Length>0) Try(()=>{
+                    if(data[0].EndsWith(".motion.json",StringComparison.OrdinalIgnoreCase)){
+                        if(atHome || InSettings)throw new InvalidDataException("请先打开一个作品，再导入动作。");
+                        if(toolPage!=ToolPage.Catalog)OpenIndex();
+                        ImportMotion(data[0]);
+                    }else if(CanLeave())Open(data[0]);
+                });
                 e.Handled=true;
             };
             Btn("FollowTab").Click+=(s,e)=>Tab(false);
@@ -88,13 +96,31 @@ namespace MouseFeat
             Btn("Apply").Click+=(s,e)=>Try(Apply);
             InitializeTools();
             Settings=new Interaction();
+            stage.SetPointerVisibility(Settings.HideProps);
             Settings.Committed=code=>{
+                // Persist the explicit choice only. "Keep mode" must not
+                // capture a temporary hotkey state or the open editor draft.
+                if(code==6 || code==9){
+                    var next=committed.Copy();
+                    next.StartupMode=code==9?"off":"on";
+                    Packs.SaveOptions(next);
+                    committed=next;
+                }
                 if(Notify!=null)Notify(code);
+                stage.SetPointerVisibility(Settings.HideProps);
+                InvalidateSceneArt();
+                if(!atHome){
+                    Label("Applied").Text="桌面正在使用   "+DesktopSummary;
+                    if(scene!=0)ChaseTip();
+                }
                 ReadingStatus();
+                if(toolPage==ToolPage.Bindings)OpenEventList();
+                else if(toolPage==ToolPage.Catalog && inspecting!=null)InspectAction(inspecting);
             };
             Get<ContentControl>("SettingsHost").Content=Settings.View;
             Btn("Interactions").Click+=(s,e)=>Page(true);
             Btn("ReadingLink").Click+=(s,e)=>{Page(true);Settings.ShowReading();};
+            Btn("PointerLink").Click+=(s,e)=>{Page(true);Settings.ShowPointer();};
             Btn("PetsTab").Click+=(s,e)=>Back();
             ReadingStatus();
             var prop=Get<ComboBox>("ScenePointer");
@@ -104,16 +130,12 @@ namespace MouseFeat
                 options.ScenePointer=Props[prop.SelectedIndex];
                 ChaseTip();
             };
-            Btn("Keep").Click+=(s,e)=>Try(()=>{
-                SavePet();
-                mine=true;
-                Choose(pet,false);
-                Note("已加入个人库。桌面仍使用「"+SavedName+"」。");
-            });
             Btn("SaveScene").Click+=(s,e)=>Try(SaveScene);
+            Btn("SaveCurrentScene").Click+=(s,e)=>Try(SaveCurrentScene);
             Btn("Replay").Click+=(s,e)=>{stage.Change(originals[0],scene); stage.Play(0);ChaseTip();};
-            Btn("All").Click+=(s,e)=>{ mine=false; Cards(false); };
-            Btn("Mine").Click+=(s,e)=>{ mine=true; Cards(false); };
+            Btn("All").Click+=(s,e)=>{ mine=builtInOnly=false; Cards(false); };
+            Btn("Mine").Click+=(s,e)=>{ builtInOnly=false;mine=true; Cards(false); };
+            InitializeDesignTools();
             Btn("Remove").Click+=(s,e)=>Try(()=>{
                 if(MessageBox.Show(win,"从本地库移除「"+(scene==0?baseline.Name:SceneTitle)+"」？导入时的原文件会保留。","移除自制桌宠",
                     MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
@@ -126,14 +148,26 @@ namespace MouseFeat
                     Note("追赶已恢复默认触发条件。普通桌宠可按 Ctrl + Alt + M 开启互动。");
                     return;
                 }
-                if(editing && scene==0)Choose(baseline,imported,0,null,sampleCard);
-                else {
-                    var original=presets.FirstOrDefault(p=>Same(p.SceneName,options.SceneName));
-                    options=CaseOptions(baseline,imported,scene,original,is3D,true);
-                    Sync();SyncView();
-                    if(scene!=0)Get<ComboBox>("ScenePointer").SelectedIndex=Array.IndexOf(Props,options.ScenePointer);
+                // A reset belongs to this panel. Keep unrelated edits and
+                // do not discard a hand-authored motion when resetting size.
+                var original=presets.FirstOrDefault(p=>Same(p.SceneName,options.SceneName));
+                var defaults=CaseOptions(baseline,imported,scene,original,is3D,true);
+                if(editing && scene==0){
+                    pet.Body=baseline.Body;pet.Inner=baseline.Inner;pet.Iris=baseline.Iris;pet.Belly=baseline.Belly;
+                    pet.Coat=baseline.Coat;pet.Tail=baseline.Tail;pet.Ears=baseline.Ears;pet.Mark=baseline.Mark;
+                    pet.TailLength=baseline.TailLength;pet.Bulk=baseline.Bulk;
+                    stage.Change(pet);index=null;ConfigureTools();ConfigureActions();Play(0);
+                }else if(editing){
+                    options.ScenePointer=defaults.ScenePointer;
+                    Get<ComboBox>("ScenePointer").SelectedIndex=Array.IndexOf(Props,options.ScenePointer);
+                }else{
+                    options.Size=defaults.Size;options.Sleep=defaults.Sleep;
+                    options.Economy=defaults.Economy;options.Gestures=defaults.Gestures;options.Outline=defaults.Outline;
+                    options.Distance=defaults.Distance;options.Response=defaults.Response;
+                    options.SceneDistance=defaults.SceneDistance;options.SceneResponse=defaults.SceneResponse;
                 }
-                Note("已恢复原始设置，应用后生效。");
+                Sync();SyncView();
+                Note("当前页已重置，其他修改已保留。");
             };
             Btn("ImportButton").Click+=(s,e)=>Try(ChooseFile);
             Btn("Export").Click+=(s,e)=>Try(Export);
@@ -143,21 +177,7 @@ namespace MouseFeat
                 Label("PetName").Text=Label("PageTitle").Text=pet.Name;
                 UpdateButton();
             };
-            // The last button exercises the controller, not a ninth imported clip.
-            for(int i=0;i<=Clips.States.Length;i++)
-            {
-                int n=i;
-                bool chase=i==Clips.States.Length;
-                var b=new Button{Content=chase?"追赶":Clips.Titles[i],Margin=new Thickness(3),Padding=new Thickness(2)};
-                if(chase){
-                    b.ToolTip="跟着小球起跑、变向、减速。使用桌面上的跟随设置。";
-                    System.Windows.Automation.AutomationProperties.SetAutomationId(b,"ChasePreview");
-                }
-                b.Click+=(s,e)=>Play(n);
-                actions.Add(b);
-                Get<System.Windows.Controls.Primitives.UniformGrid>("Actions").Children.Add(b);
-            }
-            rightTurn.Click+=(s,e)=>Play(21);
+            InitializeRail();
             var sliders=Panel("Sliders");
             SliderRow(sliders,"桌宠大小",60,200,"%",()=>options.Size,v=>options.Size=v,false);
             SliderRow(sliders,"额外间距",0,80," px",()=>scene==0?options.Distance:options.SceneDistance,v=>{if(scene==0)options.Distance=v;else options.SceneDistance=v;},false);
@@ -185,14 +205,31 @@ namespace MouseFeat
             saved.SceneName=name;
             LocalScenes.Save(saved);
             presets.Add(saved);
-            mine=true;
+            FocusPersonalLibrary();
             Choose(originals[0],false,scene,saved);
             Note("已在本地保存「"+name+"」。点击「应用到桌面」启用。");
+        }
+        void SaveCurrentScene()
+        {
+            if(scene==0 || atHome || InSettings)return;
+            bool active=CasePreferences.SaveScene(committed,options);
+            if(active){
+                var desktop=options.Copy();
+                desktop.StartupMode=committed.StartupMode;
+                committed=desktop;
+                if(Notify!=null)Notify(4);
+            }
+            InvalidateSceneArt();
+            originalControls=Fingerprint(options);
+            Note(active && !SceneSuspended?"已保存当前场景，桌面已同步。":"已保存当前场景，下次打开时生效。");
         }
         void ChaseTip()
         {
             int i=Array.IndexOf(Props,options.ScenePointer);
-            Label("Tip").Text="移入画布接管"+PropTitles[Math.Max(0,i)]+"，移出后自动演示";
+            Label("Tip").Text=PreviewPointer==4?"移入画布开始追逐，仅显示系统指针":"移入画布接管"+PropTitles[Math.Max(0,i)]+"，移出后自动演示";
+            Btn("PointerLink").Visibility=Settings.HideProps?Visibility.Visible:Visibility.Collapsed;
+            Label("PointerHint").Text=Settings.HideProps?"全局已隐藏道具，当前仅显示系统指针。":
+                options.ScenePointer=="none"?"本场景只隐藏道具，保留追逐。":"选择「仅系统指针」可隐藏本场景的道具。";
             Label("ChaseInfo").Text=scene==2?"六条小鱼各自转向，围着目标聚拢。":"快速移动目标，再停下来，看墨团扑向它。";
         }
         void Render(object sender,EventArgs args)
@@ -203,12 +240,13 @@ namespace MouseFeat
         {
             if(frame==null) return;
             frame.Text=stage.Counter;
+            if(stage.InspectStrip)Label("DemoLabel").Text=frame.Text;
             playPause.Content=stage.Frozen?"继续":"暂停";
         }
         void SliderRow(StackPanel panel,string title,int lo,int hi,string unit,Func<int> read,Action<int> write,bool skin)
         {
             var row=new DockPanel{Margin=new Thickness(0,0,0,5)};
-            var value=new TextBlock{Foreground=Color("#186F5C"),FontWeight=FontWeights.SemiBold};
+            var value=new TextBlock{Foreground=Color("#B94327"),FontWeight=FontWeights.SemiBold};
             DockPanel.SetDock(value,Dock.Right); row.Children.Add(value);
             row.Children.Add(new TextBlock{Text=title});
             panel.Children.Add(row);
@@ -291,8 +329,11 @@ namespace MouseFeat
                 Get<TextBox>("NameBox").Text=Unique(pet.Name);
             dirty=true;
             stage.Change(pet);
-            ConfigureActions();
-            if(!Feline && stage.Playing==21)Play(0);
+            Btn("PaintCoat").Visibility=scene==0 && Feline?Visibility.Visible:Visibility.Collapsed;
+            // A coat slider does not change the set of actions. Rebuild the
+            // navigator only if the user switched animal type.
+            if(index==null || index.Actions.Any(x=>x.Id=="arch")!=Feline)ConfigureActions();
+            if(!Feline && (stage.Playing==21 || ArrivalIds.Contains(stage.Playing)))Play(0);
             UpdateButton();
         }
         void Sync()
@@ -306,6 +347,7 @@ namespace MouseFeat
         {
             CloseTools();
             CloseRig();
+            SetInput(true);
             Section(skin?"SkinTab":"FollowTab");
             Panel("Rules").Visibility=Visibility.Collapsed;
             editing=skin;
@@ -316,28 +358,29 @@ namespace MouseFeat
         }
         void ConfigureActions()
         {
-            // The reverse turn is a preview command only. Keep all eight
-            // imported clip indices and the chase controller unchanged.
-            var row=Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
-            for(int i=0;i<Clips.States.Length;i++)actions[i].Content=Feline?CatTitles[i]:Clips.Titles[i];
-            actions[5].ToolTip=Feline?"滚轮向上，向左追尾":null;
-            if(Feline && rightTurn.Parent==null)row.Children.Insert(6,rightTurn);
-            else if(!Feline && rightTurn.Parent!=null)row.Children.Remove(rightTurn);
+            index=null;RefreshRail();
         }
         void Play(int n)
         {
-            if(Rig!=null && (n<Motions.Length || n==21))Rig.SelectMotion(Motions[n==21?5:n]);
+            int arrival=Array.IndexOf(ArrivalIds,n);
+            if(Rig!=null)Rig.SelectMotion(RigEditor.SlotForPlay(n));
             if(scene==0 || Rig!=null || n>=9){
-                bool chase=n>=Clips.States.Length && n!=21;
+                bool chase=n>=Clips.States.Length && n!=21 && arrival<0;
                 Get<Canvas>("Stars").Visibility=chase?Visibility.Hidden:Visibility.Visible;
                 Label("Tip").Text=n==10?"传送门演示 · 缩入后在目标旁出现":n==9?"提速演示 · 加快脚步后自然减速":chase?"观察起跑和变向，移入画布接管目标，双击或连击":"移动鼠标、点击或滚动，试试它的反应";
             }
             if(n>=11)Label("Tip").Text=ActivityCaption(n);
             if(Feline && n==5)Label("Tip").Text="向左追尾 · 对应滚轮向上";
             stage.Play(n);
-            Btn("PauseDemo").Content="暂停";
-            for(int i=0;i<actions.Count;i++) Pick(actions[i],n==i);
-            Pick(rightTurn,n==21);
+            Btn("PauseDemo").Content=locked?"播放":"暂停";
+            string slot=arrival>=0?ArrivalKeys[arrival]:n==21?"turnRight":RigEditor.SlotForPlay(n);
+            Label("NowPlaying").Text=arrival>=0?ArrivalNames[arrival]:n==15?"随机试播":n==16?SequenceTitle:n==17?"指针道具":slot??"预览";
+            Label("DemoLabel").Text=arrival>=0?"抵达鼠标":n>=11 && n<=17?"":slot;
+            HighlightMotion(editingEntry??slot);
+            if(Rig!=null){
+                SyncKey();Label("Tip").Text="拖动骨架圆点调节姿态，拖动网格旋转视角";
+                if(editingEntry!=null)Label("DemoLabel").Text="自定义";
+            }
         }
         void SyncView()
         {
@@ -348,10 +391,8 @@ namespace MouseFeat
         void UpdateButton()
         {
             SyncView();
-            Label("Applied").Text="桌面正在使用   "+SavedName+"  ·  "+(Active3D()?"3D":"2D");
+            Label("Applied").Text="桌面正在使用   "+DesktopSummary;
             bool modified=scene==0 && (dirty || imported || pet.Name!=baseline.Name);
-            if(toolPage!=ToolPage.None){Btn("Keep").Visibility=Visibility.Collapsed;return;}
-            Btn("Keep").Visibility=modified?Visibility.Visible:Visibility.Collapsed;
             Btn("Apply").Content=modified?"保存并启用":"应用到桌面";
         }
         void Choose(Pet value,bool fresh,int mode=0,Options preset=null,bool example=false)
@@ -370,6 +411,7 @@ namespace MouseFeat
                 Get<TextBox>("SceneName").Text=originalSceneName=Unique(SceneTitle);
             }
             imported=fresh; dirty=false; baseline=value.Copy(); pet=value.Copy();
+            ResetDesignTools(value,preset,example);
             stage.Change(pet,mode);
             bool media=CustomPicture(pet),demo=mode>0,fish=mode==2;
             atHome=false;
@@ -380,18 +422,15 @@ namespace MouseFeat
             Tab(false);
             Label("PetName").Text=demo?SceneTitle:pet.Name;
             Label("PetType").Text=demo?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":is3D?"3D 关节":"2D 实时";
-            Get<Border>("Backdrop").Background=Color(fish?"#D2EDEE":mode==1?"#F8E8DC":"#D9EFE6");
-            var rowActions=Get<System.Windows.Controls.Primitives.UniformGrid>("Actions");
-            rowActions.Visibility=demo?Visibility.Collapsed:Visibility.Visible;
-            rowActions.Columns=media?4:5;
-            actions[Clips.States.Length].Visibility=media?Visibility.Collapsed:Visibility.Visible;
+            Get<Border>("Backdrop").Background=Color(fish?"#E1EFF4":mode==1?"#F7EFE8":"#F8F8F6");
+            ResetRail();
             ConfigureActions();
             Get<FrameworkElement>("ChaseBar").Visibility=demo?Visibility.Visible:Visibility.Collapsed;
             if(demo){
                 Get<Canvas>("Stars").Visibility=Visibility.Hidden;
                 ChaseTip();
             }
-            Label("FollowHint").Text=demo?"在「场景编辑」更换道具并另存。按 Ctrl + Alt + 0 临时返回普通桌宠。":"始终保留系统指针，自动避开鼠标落点。";
+            Label("FollowHint").Text=demo?"在「场景编辑」隐藏或更换道具。点「保存当前场景」保留设置。":"始终保留系统指针，自动避开鼠标落点。";
             Btn("Export").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Btn("Remove").Visibility=(!fresh && !demo && Personal(value)) || (demo && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;
             Get<CheckBox>("Gestures").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
@@ -409,7 +448,7 @@ namespace MouseFeat
                 {
                     var row=new DockPanel{Height=29};
                     row.Children.Add(new TextBlock{Text=Clips.Titles[i]+"  ·  "+Clips.States[i],Width=140});
-                    row.Children.Add(new TextBlock{Text=stage.Info(Clips.States[i]),Foreground=Color("#186F5C"),HorizontalAlignment=HorizontalAlignment.Right});
+                    row.Children.Add(new TextBlock{Text=stage.Info(Clips.States[i]),Foreground=Color("#B94327"),HorizontalAlignment=HorizontalAlignment.Right});
                     details.Children.Add(row);
                 }
                 var controls=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,5,0,0)};
@@ -422,12 +461,12 @@ namespace MouseFeat
                     button.Click+=(s,e)=>{stage.Seek(dir);ShowFrame();};
                     controls.Children.Add(button);
                 }
-                frame=new TextBlock{FontSize=13,Foreground=Color("#186F5C"),VerticalAlignment=VerticalAlignment.Center,
+                frame=new TextBlock{FontSize=13,Foreground=Color("#B94327"),VerticalAlignment=VerticalAlignment.Center,
                     Margin=new Thickness(6,0,0,0)};
                 controls.Children.Add(frame); details.Children.Add(controls);
             }
             if(media)
-                details.Children.Add(new TextBlock{Margin=new Thickness(0,7,0,0),TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Color("#60736E"),
+                details.Children.Add(new TextBlock{Margin=new Thickness(0,7,0,0),TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=Color("#686B72"),
                     Text=Sprite(pet)?"选择左侧动作，可逐帧检查循环接缝。":"单张图片支持跟随、弹动和旋转。要单独绘制走路、飞行或睡觉，请打开动画制作指南。"});
             Sync(); Play(0); UpdateButton();
             originalControls=Fingerprint(options);
@@ -449,8 +488,8 @@ namespace MouseFeat
             value.Name=Unique(value.Name);
             mine=false; Choose(value,true);
             if(value.IsMesh){ShowMesh();return;}
-            if(is3D)ShowRig();else Tab(true);
-            Note("已读入预览。检查动作后可仅保存到本地，或保存并启用。");
+            OpenIndex();
+            Note("导入预览 · 核对必备动作后另存。");
         }
         void ChooseFile()
         {
@@ -465,10 +504,10 @@ namespace MouseFeat
                 else {Tab(true); Get<TextBox>("NameBox").Focus();}
                 throw new InvalidDataException("已经有同名桌宠或场景，请换个名字另存。");
             }
-            if(pet.IsMesh || Feline || options.Cat3D || options.ScenePointer!="" || !String.IsNullOrEmpty(pet.Profile))
-                pet=ProjectProfile.Snapshot(pet,options,pet.Name);
+            pet=ProjectProfile.Snapshot(pet,options,pet.Name);
             Packs.Save(pet);
             library.Add(catalog.Remember(pet));
+            FocusPersonalLibrary();
         }
         internal void Apply()
         {
@@ -476,6 +515,7 @@ namespace MouseFeat
             options.Scene=SceneKeys[scene];
             if(scene==0)options.Selected=pet.Name;
             SaveCaseOptions();
+            if(scene!=0)InvalidateSceneArt();
             committed=options.Copy();
             select(pet,options);
             Choose(pet,false,scene,committed);
@@ -484,12 +524,11 @@ namespace MouseFeat
         void Export()
         {
             bool zip=Sprite(pet);
-            var dialog=new SaveFileDialog{FileName=pet.Name+(zip?".zip":".pet.json"),
-                Filter=zip?"动作帧包|*.zip":"桌宠包|*.pet.json",OverwritePrompt=true};
-            if(dialog.ShowDialog(win)!=true) return;
-            if(zip) File.WriteAllBytes(dialog.FileName,Import.RenamedZip(pet));
-            else Packs.Export(ProjectProfile.Snapshot(pet,options,pet.Name),dialog.FileName);
-            Note("已导出 "+Path.GetFileName(dialog.FileName));
+            string path=ExportPath(pet.Name,"完整作品|*.pet.json"+(zip?"|仅导出动作帧包|*.zip":""),".pet.json",".zip");
+            if(path==null)return;
+            if(zip && path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))File.WriteAllBytes(path,Import.RenamedZip(pet));
+            else Packs.Export(ProjectProfile.Snapshot(pet,options,pet.Name),path);
+            Note("已导出 "+Path.GetFileName(path));
         }
         void ExportKit()
         {
@@ -511,7 +550,11 @@ namespace MouseFeat
                 MessageBox.Show(win,ex.Message,"MouseFeat",MessageBoxButton.OK,MessageBoxImage.Warning);
             }
         }
-        public void Status(bool paused) { Btn("Pause").Content=paused?"恢复跟随":"暂停跟随"; }
+        public void Status(bool paused) {
+            isPaused=paused;UpdateDesktopBadge();
+            Btn("Pause").Content=paused?"恢复跟随":"暂停跟随";
+            Btn("Pause").Tag=paused?"M10 1.8 A8.2 8.2 0 1 0 10 18.2 A8.2 8.2 0 1 0 10 1.8 M8 6 L14 10 L8 14 Z":"M10 1.8 A8.2 8.2 0 1 0 10 18.2 A8.2 8.2 0 1 0 10 1.8 M8 7 V13 M12 7 V13";
+        }
         public void Show()
         {
             if(!win.IsLoaded){
@@ -524,6 +567,7 @@ namespace MouseFeat
         }
         public void Dispose()
         {
+            StopAssistant();
             shuttingDown=true;
             CompositionTarget.Rendering-=Render;
             win.Close(); stage.Dispose();
