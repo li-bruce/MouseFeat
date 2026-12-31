@@ -68,7 +68,7 @@
         <TextBlock Name="Coverage" Foreground="#686B72" FontSize="12" VerticalAlignment="Center"/>
       </DockPanel>
       <UniformGrid Name="RigFiles" Rows="1" Columns="3" Height="30">
-        <Button Name="Example" Content="载入示例" ToolTip="载入墨团的全套动作" Padding="2,2" FontSize="12"/>
+        <Button Name="Example" Content="载入示例" ToolTip="载入黑炭的全套动作" Padding="2,2" FontSize="12"/>
         <Button Name="ImportRig" Content="导入骨架" Margin="5,0" Padding="2,2" FontSize="12" ToolTip="载入 .rig.json，替换全部比例与关节动画"/>
         <Button Name="ExportRig" Content="导出骨架" Padding="2,2" FontSize="12" ToolTip="导出完整 .rig.json"/>
       </UniformGrid>
@@ -78,7 +78,7 @@
   <TextBlock Name="Feedback" Grid.Row="1" Foreground="#B94327" FontSize="12"
              TextTrimming="CharacterEllipsis" Margin="0,6,0,7"/>
   <DockPanel Grid.Row="2" Margin="0,0,0,3">
-    <Button Name="ResetRig" Content="全部重置" Padding="7,4" Margin="0,0,7,0" FontSize="12" ToolTip="恢复墨团的全部默认比例和动作"/>
+    <Button Name="ResetRig" Content="全部重置" Padding="7,4" Margin="0,0,7,0" FontSize="12" ToolTip="恢复猫咪的全部默认比例和动作"/>
     <Button Name="EditSelectedFrame" Content="AI 微调此帧" Padding="9,4" Margin="0,0,7,0" FontSize="13" Visibility="Collapsed"
             Background="#FCE8DE" BorderBrush="#F5D8CB" Foreground="#B94327" ToolTip="将当前动作和帧交给 AI 编辑"/>
     <Button Name="ApplyRig" Content="应用到桌面" FontWeight="SemiBold" FontSize="15"

@@ -12,7 +12,7 @@ const cat = new WebAssembly.Instance(module).exports;
 // per-frame action clock must agree with a second instance at zero yaw.
 const reference = new WebAssembly.Instance(module).exports;
 for (let degrees = 0; degrees <= 360; degrees++) {
-  const args = [1/60, 42 * Math.sin(degrees / 46), 20, 1, 172, 172, degrees ? 0 : -1, 0];
+  const args = [1/60, 42 * Math.sin(degrees / 46), 20, 1, 184, 184, degrees ? 0 : -1, 0];
   cat.orbit(degrees * Math.PI / 180);
   const a = cat.draw(...args);
   const b = reference.draw(...args);
@@ -20,7 +20,7 @@ for (let degrees = 0; degrees <= 360; degrees++) {
     assert.equal(cat[key](), reference[key]());
   }
   if (degrees === 180 || degrees === 360) {
-    const view = new Uint8Array(cat.memory.buffer, a, 172 * 172 * 4);
+    const view = new Uint8Array(cat.memory.buffer, a, 184 * 184 * 4);
     const control = new Uint8Array(reference.memory.buffer, b, view.length);
     if (degrees === 180) assert.notDeepEqual(view, control);
     else assert.deepEqual(view, control);
@@ -29,7 +29,7 @@ for (let degrees = 0; degrees <= 360; degrees++) {
 cat.orbit(0);
 
 function frame(cmd = 0, x = 0, y = 0, rate = 60, scale = 1, coat = 0) {
-  const side = Math.round(scale * 172);
+  const side = Math.round(scale * 184);
   const address = cat.draw(1 / rate, x, y, scale, side, side, cmd, coat);
   assert.ok(address);
   for (const read of [cat.anchor_x, cat.anchor_y, cat.facing, cat.spine, cat.lift, cat.speed, cat.nap]) {

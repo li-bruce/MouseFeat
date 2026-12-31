@@ -26,7 +26,8 @@ namespace MouseFeat
         internal int SavedMapping(int eventIndex){return initial[eventIndex];}
         // Use only committed choices. Switching between settings pages or
         // previewing a draft never flips the live pointer.
-        internal bool HideProps {get{return props[initial[Keys.Length]]=="none";}}
+        internal string SavedPointer {get{return props[initial[Keys.Length]];}}
+        internal bool HideProps {get{return SavedPointer=="none";}}
         internal readonly ComboBox[] Mappings=new ComboBox[Keys.Length];
         readonly List<string> props=new List<string>{"wand","laser","bait","none"};
         readonly ComboBox pointer;
@@ -153,7 +154,7 @@ namespace MouseFeat
             Shortcut(pet,"自在玩或召回","F");
             Shortcut(pet,"切换道具","T");
             var scenes=Get<StackPanel>("SceneKeys");
-            Shortcut(scenes,"黑猫追激光","1");
+            Shortcut(scenes,"激光追逐","1");
             Shortcut(scenes,"鱼群追饵","2");
             Shortcut(scenes,"退出互动","0");
             Shortcut(scenes,"阅读避让开关","R");

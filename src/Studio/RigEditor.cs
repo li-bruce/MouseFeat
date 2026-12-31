@@ -459,7 +459,7 @@ namespace MouseFeat
         }
         void Open()
         {
-            var dialog=new OpenFileDialog{Title="导入墨团关节动画",Filter="关节动画 (*.rig.json)|*.rig.json|JSON (*.json)|*.json"};
+            var dialog=new OpenFileDialog{Title="导入猫咪关节动画",Filter="关节动画 (*.rig.json)|*.rig.json|JSON (*.json)|*.json"};
             if(dialog.ShowDialog(owner)!=true)return;
             if(new FileInfo(dialog.FileName).Length>MaxBytes)throw new InvalidDataException("关节文件不能超过 32 KiB。");
             string json=Packs.ReadText(dialog.FileName,MaxBytes);
@@ -468,7 +468,7 @@ namespace MouseFeat
         }
         void Export()
         {
-            var dialog=new SaveFileDialog{Title="导出墨团关节动画",FileName="墨团.rig.json",DefaultExt=".rig.json",Filter="关节动画 (*.rig.json)|*.rig.json"};
+            var dialog=new SaveFileDialog{Title="导出猫咪关节动画",FileName="黑炭.rig.json",DefaultExt=".rig.json",Filter="关节动画 (*.rig.json)|*.rig.json"};
             if(dialog.ShowDialog(owner)!=true)return;
             string target=Path.GetFullPath(dialog.FileName);
             string temp=Path.Combine(Path.GetDirectoryName(target),Guid.NewGuid().ToString("N")+".tmp");

@@ -80,6 +80,13 @@ impl Move {
                 let catch = pulse(0.49, 0.62, 0.80);
                 let spring = pulse(0.17, 0.54, 1.);
                 let reach = pulse(0.25, 0.53, 0.86);
+                // Both forefeet catch the landing. The leading wrist drops
+                // first. The hindquarters follow, with a delayed tail flick.
+                p.cat.landing = (pulse(0.31, 0.57, 0.92)) as f32;
+                p.cat.wrist = (0.64 * pulse(0.18, 0.32, 0.54)) as f32;
+                p.cat.nod = (0.18 * coil - 0.10 * air + 0.24 * catch) as f32;
+                p.cat.ear = (0.48 * coil + 0.20 * air) as f32;
+                p.attention.tip += (0.58 * pulse(0.48, 0.70, 0.95)) as f32;
                 p.x += dx * spring;
                 p.y += dy * spring + p.scale as f64 * (1.5 * (coil + catch) - 7. * air);
                 p.cat.back = (0.6 * coil) as f32;
@@ -96,15 +103,32 @@ impl Move {
                 // A small feint, a brief hesitation, one long extension, then
                 // a quicker withdrawal. The shoulder keeps its weight aft.
                 let crouch = ease(u / 0.23) * ease((1. - u) / 0.29);
-                let feel = 0.34 * ease((u - 0.045) / 0.18) - 0.09 * ease((u - 0.225) / 0.10)
-                    + 0.75 * ease((u - 0.32) / 0.24);
+                let feel = 0.34 * ease((u - 0.11) / 0.14) - 0.09 * ease((u - 0.25) / 0.08)
+                    + 0.75 * ease((u - 0.33) / 0.24);
                 let reach = strength * feel * ease((0.88 - u) / 0.23);
+                // Load the reaching paw, then settle over the supporting
+                // paw. The wrist leads on the way out and folds again on
+                // release. The muzzle and tail follow different clocks.
+                let beat = |a: f64, b: f64, c: f64| {
+                    strength * ease((u - a) / (b - a)) * ease((c - u) / (c - b))
+                };
+                p.cat.support = (paw as f64
+                    * (0.72 * beat(0., 0.085, 0.20)
+                        - 1.42 * ease((u - 0.09) / 0.20) * ease((0.98 - u) / 0.19) * strength))
+                    as f32;
+                p.cat.wrist = (beat(0.11, 0.28, 0.59) + 0.78 * beat(0.64, 0.765, 0.92)) as f32;
+                p.cat.ear = (0.55 * beat(0.03, 0.19, 0.37) + 0.48 * beat(0.63, 0.72, 0.94)) as f32;
+                p.cat.nod = (0.11 * beat(0.05, 0.27, 0.51) + 0.15 * beat(0.48, 0.62, 0.82)) as f32;
+                p.cat.head_tilt += (-0.075 * paw as f64 * beat(0.03, 0.29, 0.77)) as f32;
+                p.attention.tip += (paw as f64
+                    * (0.68 * beat(0.16, 0.42, 0.64) - 0.55 * beat(0.61, 0.79, 1.)))
+                    as f32;
                 p.cat.probe = reach as f32;
                 p.cat.back = (strength * crouch) as f32;
                 p.hit = reach;
                 p.paw = paw;
                 p.face += 0.11 * paw as f64 * envelope;
-                p.tail -= 0.43 * paw as f64 * envelope;
+                p.cat.tail_sweep -= (0.38 * paw as f64 * envelope) as f32;
                 if strength == 1. {
                     p.state = "click";
                 }
@@ -233,19 +257,110 @@ impl Performance {
     }
 }
 
+/// One-shot, local gestures shared by the desktop and timeline. Never
+/// translate the root or change heading. All offsets ease back to zero.
+#[allow(dead_code)]
+pub(crate) fn daily_pose(p: &mut Pose, id: i32, u: f64) {
+    let u = u.clamp(0., 1.);
+    let envelope = |enter: f64, exit: f64| ease(u / enter) * ease((1. - u) / exit);
+    let wave = |cycles: f64, lag: f64| (TAU * (cycles * u - lag)).sin();
+    let c = &mut p.cat;
+    match id {
+        26 => {
+            // Dip, sample the scent twice, then let the shoulders rise.
+            let bow = envelope(0.34, 0.29);
+            c.nod = (bow * (0.92 + 0.08 * wave(4., 0.18))) as f32;
+            c.head_tilt += (0.11 * bow * wave(1.5, 0.25)) as f32;
+            p.attention.tip += (0.65 * bow * wave(1.4, 0.2)) as f32;
+        }
+        27 => {
+            // Soft eyelids close first; the chin follows and lingers.
+            p.blink = p.blink.max(envelope(0.36, 0.49));
+            c.nod = (0.22 * envelope(0.55, 0.41)) as f32;
+            c.head_tilt += (0.09 * envelope(0.54, 0.36)) as f32;
+        }
+        28 => {
+            // Four alternating presses with weight transfer through the
+            // shoulders. Both paws touch down at each change of support.
+            let weight = envelope(0.12, 0.12);
+            let side = weight * wave(2., 0.);
+            let press = 0.5 - 0.5 * wave(4., 0.);
+            // Lead with the wrist. It reaches the floor before retracting,
+            // so the toes trace an arc instead of sliding up and down a line.
+            c.knead = (
+                (side * side.abs()) as f32,
+                (side * side * (1. - press)) as f32,
+            );
+            c.head_tilt += (0.095 * side) as f32;
+            c.nod = (weight * (-0.28 + 0.09 * press)) as f32;
+            p.squash += weight * 0.28 * press;
+            p.blink = p.blink.max(0.53 * weight);
+            c.tail_sweep += (0.16 * weight * wave(1., 0.16)) as f32;
+        }
+        29 => {
+            // One ear catches the sound before the head tilts towards it.
+            let listen = envelope(0.36, 0.31);
+            c.ear = (envelope(0.13, 0.38) * (0.84 + 0.16 * wave(3., 0.1))) as f32;
+            c.head_tilt -= (0.32 * listen) as f32;
+            c.nod = (-0.18 * listen) as f32;
+            p.attention.tip += (0.72 * listen * wave(1.5, 0.21)) as f32;
+        }
+        30 => {
+            // Compress the legs without lifting any foot or sliding the
+            // pelvis. Tail tip flicks quicken as the body settles.
+            let gather = envelope(0.39, 0.23);
+            p.squash += 0.96 * gather;
+            c.nod = (0.38 * envelope(0.27, 0.28)) as f32;
+            c.tail_sweep += (0.21 * gather * wave(1.5, 0.)) as f32;
+            p.attention.tip += (gather * wave(1.6 + 1.3 * u, 0.1)) as f32;
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn touch(p: &mut Pose, circle: bool, phase: f64) {
+    let action = if circle {
+        Move::Circle(-1.)
+    } else {
+        Move::Reach(if p.spine.cos() >= 0. { -1 } else { 1 })
+    };
+    action.apply(p, phase, 1.);
+}
+
+/// The directed pounce has a brief planted interval. A moving root during
+/// compression would drag the feet even if the local targets were fixed.
+#[allow(dead_code)]
+pub(super) fn pounce(p: &mut Pose, u: f64) {
+    let (x, y) = (p.x, p.y);
+    let (dy, dx) = p.face.sin_cos();
+    let scale = p.scale as f64;
+    Move::Pounce(0., 0., 1).apply(p, u, 1.);
+    let distance = 9. * scale * ease((u - 0.17) / 0.37) * ease((1. - u) / 0.29);
+    let air = ease((u - 0.17) / 0.22) * ease((0.57 - u) / 0.18);
+    p.x = x + dx * distance;
+    p.y = y + dy * distance - 7. * scale * air;
+    p.lift = 0.55 * air;
+    p.cat.touchdown = (
+        u as f32,
+        (ease((u - 0.34) / 0.1) * ease((1. - u) / 0.07)) as f32,
+    );
+    // Let the shoulder accept weight before the back and opposite foreleg.
+    p.cat.support = (0.84 * ease((u - 0.48) / 0.09) * ease((0.74 - u) / 0.17)) as f32;
+}
+
 /// Both the timeline and the desktop use the same normalized curves.
 #[allow(dead_code)] // Preview DLL only.
 pub(super) fn audition(p: &mut Pose, id: i32, phase: Option<f64>) {
     let action = match id {
         5 => Move::Circle(-1.),
         21 => Move::Circle(1.),
-        22 => Move::Pounce(8.7 * p.scale as f64, 1.6 * p.scale as f64, 1),
-        23 => Move::Spin(1.),
-        3 | 24 => {
-            // Three-quarter side view shows the paw moving against the shoulder.
-            p.face = 0.18;
-            Move::Reach(1)
+        22 => {
+            let (dy, dx) = p.face.sin_cos();
+            let reach = 9. * p.scale as f64;
+            Move::Pounce(dx * reach, dy * reach, 1)
         }
+        23 => Move::Spin(1.),
+        3 | 24 => Move::Reach(if p.spine.cos() >= 0. { -1 } else { 1 }),
         _ => return,
     };
     let u =

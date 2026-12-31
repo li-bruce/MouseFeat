@@ -2,10 +2,14 @@
 mod arrival;
 #[path = "scene/attention.rs"]
 mod attention;
+#[path = "scene/behavior.rs"]
+mod behavior;
 #[path = "scene/feline.rs"]
 mod feline;
 #[path = "scene/parking.rs"]
 mod parking;
+#[path = "scene/roam.rs"]
+mod roam;
 #[path = "scene/vault.rs"]
 mod vault;
 use crate::{
@@ -92,6 +96,9 @@ impl Appearance {
         self
     }
     fn selected(base: &Path, opt: &Options) -> Self {
+        if opt.cat_3d && opt.full_cat && opt.selected == "黑炭" {
+            return Self::model(&opt.cat_rig);
+        }
         let custom = !opt.cat_rig.is_empty()
             && safe(&opt.selected)
             && !matches!(opt.selected.as_str(), "枫糖" | "雪绒" | "蓝羽");
@@ -814,6 +821,9 @@ fn chase_options(opt: &Options, mode: Mode) -> Option<Options> {
 }
 
 pub struct Scene {
+    touch: behavior::Player,
+    touch_enabled: bool,
+    outings: roam::Outings,
     play: Interaction,
     skin: Appearance,
     leisure: Schedule,
@@ -830,24 +840,28 @@ pub struct Scene {
 }
 impl Scene {
     pub fn load(c: &mut Controls, probe: bool) -> Self {
-        Self::load_at(&data_root(), c, probe)
+        let mut scene = Self::load_at(&data_root(), c, probe);
+        // The editor and synthetic benchmarks never inspect the desktop.
+        scene.outings.enabled = !probe;
+        scene
     }
     fn load_at(base: &Path, c: &mut Controls, probe: bool) -> Self {
         let path = base.join("options.json");
         let mut opt = limited(&path, 128 * 1024)
             .and_then(|v| Options::read(v.strip_prefix(&[239, 187, 191]).unwrap_or(&v)))
-            // First run starts with the 3D ink cat and the system cursor.
-            // Legacy profiles without Cat3D still describe the 2D renderer.
-            .unwrap_or_else(|| Options {
-                cat_3d: !path.exists(),
-                ..Options::default()
-            });
+            // New profiles start with the full 3D cat. Keep missing fields
+            // in older personal profiles compatible with the old renderer.
+            .unwrap_or_else(|| if path.exists() { Options::default() } else { Options::black_cat() });
+        opt.upgrade_laser();
         opt.size = opt.size.clamp(60, 200);
         opt.sleep = opt.sleep.clamp(3, 120);
         opt.response = opt.response.clamp(0, 100);
         opt.distance = opt.distance.clamp(0, 80);
         opt.quiet_radius = opt.quiet_radius.clamp(4, 48);
-        Self::restore(base, opt, c, probe)
+        let touch = behavior::Player::load(base, &mut opt, probe);
+        let mut scene = Self::restore(base, opt, c, probe);
+        scene.touch = touch;
+        scene
     }
     fn restore(base: &Path, opt: Options, c: &mut Controls, probe: bool) -> Self {
         c.bind_project(&opt.scene, &opt.bindings, &opt.scene_pointer);
@@ -874,6 +888,9 @@ impl Scene {
         Self {
             opt,
             skin,
+            outings: Default::default(),
+            touch: Default::default(),
+            touch_enabled: false,
             leisure: Schedule::default(),
             release: leisure::Release::default(),
             cat: Default::default(),
@@ -888,6 +905,8 @@ impl Scene {
     pub fn control(&mut self, c: &mut Controls, probe: bool) {
         let parked = c.fixed();
         if self.play.parked != parked || c.mode != self.play.mode {
+            self.cancel_touch();
+            self.outings.reset();
             self.leisure.cancel();
             self.play.arrival.clear();
             self.pinned_input = None;
@@ -974,6 +993,7 @@ impl Scene {
     pub fn chase_rules(&self) -> Option<(bool, u8)> {
         let a = &self.play;
         if a.mode == Mode::Off
+            || self.outings.away()
             || a.parked
             || a.rest.target.is_some()
             || a.effects.crossing()
@@ -984,6 +1004,7 @@ impl Scene {
         chase::rules(&self.opt)
     }
     pub fn resume(&mut self) {
+        self.outings.reset();
         self.tracking = Default::default();
         self.leisure.cancel();
         self.play.arrival.clear();
@@ -1067,12 +1088,25 @@ impl Scene {
         }
     }
     pub fn next_free_action(&self) -> Option<f64> {
-        self.leisure.deadline()
+        match (self.leisure.deadline(), self.outings.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
     /// The independent, absolute schedule continues across a suspended
     /// renderer. Motion only advances by a bounded step on the wake frame.
     pub fn resident_pose(&mut self, input: Input, dt: f64, now: f64, active: bool) -> Pose {
-        let mut p = self.pose(input, dt);
+        let excursion = self.outing_pose(input, dt, now, active);
+        let mut p = excursion.unwrap_or_else(|| self.pose(input, dt));
+        self.poll_hello(now, input.down || input.wheel != 0 || input.clicks != 0);
+        if self.touch_busy() {
+            if input.down || input.wheel != 0 || input.clicks != 0 || self.play.parked
+                || self.play.rest.animating() || self.motion.chasing() {
+                self.cancel_touch();
+            } else if self.touch.apply(&mut p, dt) {
+                return p;
+            }
+        }
         let a = &self.play;
         let point = (input.x, input.y);
         let moved = self
@@ -1082,14 +1116,18 @@ impl Scene {
         // A quiet paragraph corner is a valid rest site. The hidden
         // follower and insertion caret may keep moving while the cat stays
         // there. Keep a faded cat still when no clear corner was available.
-        let resting = match a.rest.target {
-            Some(_) => a.rest.resting_at_margin(),
-            None => {
-                !active
-                    && (!moved || self.motion.settled())
-                    && !a.rest.animating()
-                    && !self.motion.chasing()
-                    && !a.arrival.pending()
+        let resting = if excursion.is_some() {
+            !self.outings.walking()
+        } else {
+            match a.rest.target {
+                Some(_) => a.rest.resting_at_margin(),
+                None => {
+                    !active
+                        && (!moved || self.motion.settled())
+                        && !a.rest.animating()
+                        && !self.motion.chasing()
+                        && !a.arrival.pending()
+                }
             }
         };
         let may_play = a.parked
@@ -1101,7 +1139,8 @@ impl Scene {
                 && !a.effects.busy()
                 && p.speed < 8.);
         let cat = self.skin.is_cat();
-        let local = !a.parked
+        let local = excursion.is_none()
+            && !a.parked
             && a.rest.target.is_none()
             && !a.rest.animating()
             && !a.effects.busy()
@@ -1298,13 +1337,14 @@ impl Scene {
             && self.motion.quiet_target(f.x as f64, f.y as f64).is_some()
     }
     pub fn can_hold_frame(&self, f: Input) -> bool {
-        !self.has_pointer()
+        !self.outings.away()
+            && !self.has_pointer()
             && self.guard.covered(f)
             && self.motion.in_quiet_core(f.x as f64, f.y as f64)
             && !self.motion.quiet_pending()
     }
     pub fn resolving_boundary(&self) -> bool {
-        !self.play.parked && self.motion.quiet_pending()
+        !self.play.parked && (self.motion.quiet_pending() || self.outings.pending_exit())
     }
     /// Raw mouse traffic outside the pinned overlay cannot change pixels.
     /// Always allow one last repaint to erase a previous cursor cutout.
@@ -1340,6 +1380,11 @@ impl Scene {
             ..f
         });
         self.draw_actor(s, actor_input, p, dt, left, top);
+        self.outings.mask_icon(s, left, top);
+        if self.touch_enabled && self.allows_touch() {
+            self.guard.settling = false;
+            return (255. * self.play.rest.opacity()).round() as u8;
+        }
         let mut mask = f;
         if self.play.parked {
             // Far-away drags must neither dim nor steer a resting animal.
@@ -1393,6 +1438,7 @@ impl Scene {
         let p = &actor;
         match &mut self.skin {
             Appearance::Mesh(v) => v.draw(s, p, x, y, self.opt.outline),
+            Appearance::Model(v) if self.opt.full_cat => v.draw(s, &p.heitan(), x, y, self.opt.outline),
             Appearance::Model(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Vector(v) => v.draw(s, p, x, y, self.opt.outline),
             Appearance::Frames(v) => v.draw(s, p, x, y),
@@ -1414,10 +1460,10 @@ impl Scene {
     pub fn hz(&self, p: &Pose, quiet: f64, refresh: u32) -> u32 {
         // Finish retracting a visible cursor cutout before a sleeping or
         // parked cat stops drawing. Distant pointer motion stays cheap.
-        if self.guard.settling || self.tracking.moving() {
+        if self.guard.settling || self.tracking.moving() || self.outings.walking() {
             return refresh;
         }
-        if self.leisure.playing() {
+        if self.touch_busy() || self.leisure.playing() {
             if let Appearance::Frames(m) = &self.skin {
                 if m.playing_free_clip() {
                     return m.rate().clamp(6, 60).min(refresh);
@@ -1429,7 +1475,7 @@ impl Scene {
             || (p.cue.is_some() && self.skin.is_cat())
             || self.play.arrival.pending()
             || self.release.playing()
-            || self.play.rest.animating()
+            || (!self.roaming() && self.play.rest.animating())
             || self.play.effects.busy()
         {
             return refresh;
@@ -1812,15 +1858,42 @@ mod tests {
         let base = env::temp_dir().join(format!("MouseFeat-new-user-{}", std::process::id()));
         let scene = Scene::load_at(&base, &mut c, false);
         assert!(matches!(scene.skin, Appearance::Model(_)));
-        assert_eq!(scene.opt.selected, "墨团");
+        assert_eq!(scene.opt.selected, "黑炭");
+        assert!(scene.opt.full_cat);
         assert_eq!(scene.opt.free_mode, 1);
-        assert_eq!(c.mode, Mode::Off);
-        assert!(!scene.has_pointer() && !base.join("options.json").exists());
+        assert_eq!(c.mode, Mode::Pet);
+        assert_eq!(c.pointer, "laser");
+        assert!(scene.has_pointer() && !base.join("options.json").exists());
         for json in [r#"{"Selected":"墨团"}"#, r#"{"Cat3D":false}"#] {
             let old = Options::read(json.as_bytes()).unwrap();
             let scene = Scene::restore(&base, old, &mut c, false);
             assert!(matches!(scene.skin, Appearance::Vector(_)));
         }
+    }
+
+    #[test]
+    fn laser_migration_preserves_user_choices_and_named_scenes() {
+        let mut saved = Options {
+            scene: "laser".into(),
+            cat_3d: true,
+            scene_distance: 29,
+            scene_response: 47,
+            scene_quiet_radius: 26,
+            scene_pointer: "none".into(),
+            cat_rig: "custom".into(),
+            ..Default::default()
+        };
+        let mut named = saved.clone();
+        named.scene_name = "我的场景".into();
+        named.upgrade_laser();
+        assert_eq!(named.scene, "laser");
+        assert!(!named.full_cat);
+        saved.upgrade_laser();
+        assert!(saved.full_cat && saved.scene.is_empty());
+        assert_eq!((saved.distance,saved.response,saved.quiet_radius),(29,47,26));
+        assert_eq!(saved.cat_rig, "custom");
+        assert_eq!(saved.scene_pointer, "none");
+        assert!(saved.chase_play);
     }
 
     #[test]

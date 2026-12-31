@@ -101,7 +101,7 @@
 
 ## v0.9.0 · 分开的作品库与作品编辑
 
-在 Windows x64 上用 `.\build.ps1 -Test -Soak` 验证运行时，另用 `-Demo` 在隔离目录里创建 WPF 控件，按 1064 × 732 逻辑尺寸渲染 [2D 库](library-2d.png)、[3D 库](library-3d.png)、[作品详情](studio.png)、[模型编辑器](dog-workshop.png)和[全局设置](interaction.png)等页面。
+在 Windows x64 上用 `.\build.ps1 -Test -Soak` 验证运行时，另用 `-Demo` 在隔离目录里创建 WPF 控件，按 1064 × 732 逻辑尺寸渲染 [2D 库](library-2d.png)、[3D 库](studio-library.png)、[作品详情](studio.png)、[模型编辑器](dog-workshop.png)和[全局设置](interaction.png)等页面。
 
 - 98 项 Rust 常规测试、4 项发布模式专项测试通过。专项测试中的角色切换与睡眠唤醒共 125 轮、52,500 帧。预热后私有内存首样本 2,040 KiB，峰值 2,044 KiB，末样本 2,040 KiB。麦芽独立绘制 1,200 帧，125% 缩放下中位数 0.689 ms，P95 为 0.900 ms。
 - C# 睡眠与唤醒循环 96 轮、28,656 帧，GDI 对象起始和峰值均为 3，测试进程私有内存从 49.7 MiB 起，峰值 51.0 MiB。这两组数据分别来自不同的测试进程，无法代表打开工坊后的整机占用。

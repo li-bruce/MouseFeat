@@ -1,4 +1,4 @@
-//! Observe only foreground insertion-point geometry. No keyboard hook and no
+//! Observe foreground dialog and insertion-point geometry. No keyboard hook and no
 //! text or window contents. Receive events on the resident message thread.
 use super::*;
 use windows_sys::Win32::UI::Accessibility::*;
@@ -37,6 +37,7 @@ pub(super) struct Caret {
     location: HWINEVENTHOOK,
     thread: u32,
     enabled: bool,
+    track_caret: bool,
     last: Option<(i32, i32)>,
 }
 
@@ -49,7 +50,7 @@ unsafe fn release(hook: &mut HWINEVENTHOOK) {
 impl Caret {
     // Rebind only on a foreground switch. A busy background browser cannot
     // force us to query every accessibility event on the desktop.
-    pub(super) unsafe fn update(&mut self, enabled: bool, e: Pending) -> bool {
+    pub(super) unsafe fn update(&mut self, enabled: bool, track_caret: bool, e: Pending) -> bool {
         if !enabled {
             if self.enabled {
                 release(&mut self.focus);
@@ -58,20 +59,25 @@ impl Caret {
             }
             return false;
         }
-        if self.enabled && !e.focus {
-            return e.caret;
+        if self.enabled && self.track_caret == track_caret && !e.focus {
+            return track_caret && e.caret;
         }
         if !self.enabled {
             self.enabled = true;
             self.focus = watch(EVENT_SYSTEM_FOREGROUND, 0);
         }
         release(&mut self.location);
-        self.thread = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+        self.track_caret = track_caret;
+        self.thread = if track_caret {
+            GetWindowThreadProcessId(GetForegroundWindow(), null_mut())
+        } else {
+            0
+        };
         if self.thread != 0 {
             self.location = watch(EVENT_OBJECT_LOCATIONCHANGE, self.thread);
         }
         self.last = None;
-        true
+        track_caret || e.focus
     }
 
     unsafe fn position(&self) -> Option<(i32, i32)> {
@@ -103,6 +109,48 @@ impl Caret {
         Some(point)
     }
 }
+
+/// Foreground changes are rare. Check only the newly active HWND, never
+/// enumerate windows, read their titles, or install a mouse/keyboard hook.
+pub(super) unsafe fn foreground_dialog(f: crate::scene::Input) -> Option<Bounds> {
+    let hwnd = GetForegroundWindow();
+    if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return None;
+    }
+    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+    let owned_popup = style & WS_POPUP != 0 && !GetWindow(hwnd, GW_OWNER).is_null();
+    // Native dialogs use the predefined #32770 class. Also accept owned
+    // popup windows from apps which draw custom dialogs.
+    if !owned_popup && GetClassLongW(hwnd, GCW_ATOM) != 32770 {
+        return None;
+    }
+    let mut r: RECT = zeroed();
+    if GetWindowRect(hwnd, &mut r) == 0 {
+        return None;
+    }
+    let (w, h) = ((r.right - r.left) as f64, (r.bottom - r.top) as f64);
+    let b = f.bounds;
+    let width = b.right - b.left;
+    let height = b.bottom - b.top;
+    if w < 112. * f.dpi as f64
+        || h < 60. * f.dpi as f64
+        || w > 0.85 * width
+        || h > 0.82 * height
+        || r.right as f64 <= b.left
+        || r.left as f64 >= b.right
+        || r.bottom as f64 <= b.top
+        || r.top as f64 >= b.bottom
+    {
+        return None;
+    }
+    Some(Bounds {
+        left: r.left as f64,
+        top: r.top as f64,
+        right: r.right as f64,
+        bottom: r.bottom as f64,
+    })
+}
+
 impl Drop for Caret {
     fn drop(&mut self) {
         unsafe {

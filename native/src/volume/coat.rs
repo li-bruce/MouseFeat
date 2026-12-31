@@ -9,6 +9,11 @@ use crate::model::Pet;
 /// Colours are bound when a case is loaded. The surface pass retains the same
 /// packed normals for every skin and only varies the final light response.
 pub(super) struct Palette {
+    // Heitan has a darker base and amber eyes. Only use these defaults
+    // when the author has not supplied independent color overrides.
+    custom_body: bool,
+    custom_iris: bool,
+    pub(super) custom_ear: bool,
     shadow: V,
     gain: V,
     pub(super) ear: Material,
@@ -20,6 +25,9 @@ pub(super) struct Palette {
 impl Default for Palette {
     fn default() -> Self {
         Self {
+            custom_body: false,
+            custom_iris: false,
+            custom_ear: false,
             shadow: V(13., 12., 20.),
             gain: V(35., 32., 44.),
             ear: PINK,
@@ -44,6 +52,14 @@ fn custom(value: &str, original: u32) -> Option<V> {
 }
 
 impl Palette {
+    pub(super) fn eye_color(&self, heitan: bool) -> V {
+        if heitan && !self.custom_iris {
+            V(243., 196., 110.)
+        } else {
+            self.iris
+        }
+    }
+
     #[inline]
     pub(super) fn pigment(&self, ink: [u8; 4], normal: V) -> u32 {
         let [r, g, b, a] = ink;
@@ -104,13 +120,16 @@ impl Volume {
         // Preserve the original ink cat's hand-tuned lighting on a round trip.
         let mut coat = Palette::default();
         if let Some(v) = custom(&pet.body, 0x242431) {
+            coat.custom_body = true;
             coat.shadow = v * 0.47 + V(1., 1., 4.);
             coat.gain = v * 0.61 + V(19., 18., 21.);
         }
         if let Some(V(r, g, b)) = custom(&pet.inner, 0xef8e9b) {
+            coat.custom_ear = true;
             coat.ear = paint(r, g, b, 2.);
         }
         if let Some(v) = custom(&pet.iris, 0xc2eb83) {
+            coat.custom_iris = true;
             coat.iris = v;
         }
         self.skin = Skin::from_pet(pet);
@@ -160,12 +179,17 @@ impl Volume {
         }
     }
 
-    pub(super) fn light_coat(&mut self) {
+    pub(super) fn light_coat(&mut self, heitan: bool) {
         let [left, top, right, bottom] = self.bounds;
         // Preserve capacity across frames, clear stale spans after a crop.
         self.spans.clear();
         self.spans.resize(self.height, [self.width, 0]);
         let scale = 1. / self.zoom;
+        let (shadow, gain) = if heitan && !self.coat.custom_body {
+            (V(7., 8., 13.), V(38., 39., 48.))
+        } else {
+            (self.coat.shadow, self.coat.gain)
+        };
         for y in top..bottom {
             let start = y * self.width;
             let row = &mut self.pixels[start + left..start + right];
@@ -184,7 +208,7 @@ impl Volume {
                 let sky = (0.38 - 0.46 * n.1 - 0.19 * n.0 + 0.12 * n.2).max(0.);
                 let fill = (0.5 + pixel.z * scale * 0.044).clamp(0., 1.);
                 let light = 0.68 * sky * sky + 0.32 * fill;
-                let c = self.coat.shadow + self.coat.gain * light;
+                let c = shadow + gain * light;
                 pixel.color = u32::from_le_bytes([c.0 as u8, c.1 as u8, c.2 as u8, 255]);
             }
         }

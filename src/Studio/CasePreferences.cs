@@ -31,13 +31,14 @@ namespace MouseFeat
             public int Version, Size, Sleep, Distance, Response, QuietRadius, BoostPercent, PortalClicks;
             public bool Outline, Gestures, Economy, ChasePlay;
             public int FreeMode, FreeDelay, FreeInterval, LookWeight, StretchWeight, GroomWeight, PlayWeight;
+            public bool WanderEnabled, CuriousEnabled;
             public int ArchWeight, BallWeight, LickWeight, FocusWeight;
             public int ArrivalPounceWeight, ArrivalSpinWeight, ArrivalProbeWeight;
         }
 
         static bool Same(Options a,Options b)
         {
-            if(a.Scene!=b.Scene || a.Cat3D!=b.Cat3D)return false;
+            if(a.Scene!=b.Scene || a.Cat3D!=b.Cat3D || a.FullCat!=b.FullCat)return false;
             return String.Equals(a.Scene==""?a.Selected:a.SceneName,
                 b.Scene==""?b.Selected:b.SceneName,StringComparison.OrdinalIgnoreCase);
         }
@@ -46,17 +47,41 @@ namespace MouseFeat
         {
             Options opt;
             if(scene==""){
-                opt=new Options{Selected=pet.Name};
+                opt=pet.FullCat?Packs.FullCatDefaults():new Options{Selected=pet.Name};
                 ProjectProfile.Read(pet,opt);
                 // Cat3D selects the procedural ink-cat renderer only. A GLB
                 // has its own mesh renderer even inside the 3D workspace.
-                if(!fresh && pet.Name=="墨团")opt.Cat3D=is3D;
+                if(!fresh && pet.Name=="墨团"){
+                    opt.Cat3D=is3D;
+                    if(is3D){
+                        // Keep the complete editable rig. Only the bundled
+                        // choreography is smaller; a saved case wins below.
+                        opt.ArchWeight=opt.BallWeight=opt.LickWeight=opt.FocusWeight=0;
+                        opt.ArrivalPounceWeight=opt.ArrivalSpinWeight=opt.ArrivalProbeWeight=0;
+                        opt.WanderEnabled=opt.CuriousEnabled=false;
+                        opt.BoostPercent=opt.PortalClicks=0;
+                    }
+                }
             }else{
                 bool named=preset!=null && preset.Scene==scene && !String.IsNullOrEmpty(preset.SceneName);
                 opt=named?preset.Copy():new Options{Scene=scene};
                 opt.Cat3D=scene=="laser" && (named?opt.Cat3D:is3D);
             }
-            if(!fresh && !reset)opt=Same(opt,active)?active.Copy():Restore(opt);
+            if(!fresh && !reset){
+                if(opt.FullCat)active=Packs.UpgradeLaser(active);
+                if(Same(opt,active))opt=active.Copy();
+                else{
+                    var restored=Restore(opt);
+                    if(opt.FullCat && ReferenceEquals(restored,opt)){
+                        // Inactive pre-upgrade settings live under 3d-laser-.
+                        // Never overwrite a saved 黑炭 case with an older one.
+                        var legacy=new Options{Scene="laser",Cat3D=true};
+                        var previous=Restore(legacy);
+                        if(!ReferenceEquals(previous,legacy))restored=Packs.UpgradeLaser(previous);
+                    }
+                    opt=restored;
+                }
+            }
             opt.StartupMode=""; // A desktop preference must not leak into a draft.
             if(!opt.Cat3D)opt.CatRig="";
             if(scene!=""){
@@ -79,7 +104,7 @@ namespace MouseFeat
         {
             bool scene=opt.Scene!="";
             string name=scene?opt.SceneName:opt.Selected;
-            bool builtin=scene?name=="":name=="蓝羽" || Packs.BuiltIns().Any(p=>p.Name==name);
+            bool builtin=scene?name=="":opt.FullCat || name=="蓝羽" || Packs.BuiltIns().Any(p=>p.Name==name);
             if(!scene || !builtin)Packs.ValidateName(name);
             if(scene && opt.Scene!="laser" && opt.Scene!="fish")throw new InvalidDataException("无法识别场景。");
 
@@ -159,6 +184,7 @@ namespace MouseFeat
                 BoostPercent=value.BoostPercent,PortalClicks=value.PortalClicks,
                 CatRig=value.Cat3D?value.CatRig:"",
                 FreeMode=value.FreeMode,FreeDelay=value.FreeDelay,FreeInterval=value.FreeInterval,
+                WanderEnabled=value.WanderEnabled,CuriousEnabled=value.CuriousEnabled,
                 LookWeight=value.LookWeight,StretchWeight=value.StretchWeight,
                 GroomWeight=value.GroomWeight,PlayWeight=value.PlayWeight,
                 ArchWeight=value.ArchWeight,BallWeight=value.BallWeight,LickWeight=value.LickWeight,FocusWeight=value.FocusWeight,
@@ -184,14 +210,14 @@ namespace MouseFeat
         internal static void Apply(Options previous,Options next)
         {
             next.StartupMode="";
-            if(next.Scene!=""){
+            if(next.Scene!="" || next.FullCat){
                 Packs.ValidateSceneSettings(next);
                 Archive(next,true);
             }
             if(!Same(previous,next) && File.Exists(Path.Combine(Packs.Root,"options.json")))Archive(previous);
             // The resident recognizes personal procedural models by the rig
             // in options.json, even when the only change was the coat.
-            if(next.Cat3D && next.Scene=="" && next.Selected!="墨团")
+            if(next.Cat3D && next.Scene=="" && !next.FullCat && next.Selected!="墨团")
                 next.CatRig=ProjectProfile.RigJson(next.CatRig);
             Packs.SaveOptions(next);
         }

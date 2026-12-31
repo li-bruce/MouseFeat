@@ -24,6 +24,12 @@ namespace MouseFeat
                 Unreadable=true;
             }
             if(rows==null)rows=new Dictionary<string,string>();
+            // Preserve annotations from the retired card until the next tag edit.
+            const string legacy="3D:1:builtin:黑猫追激光", current="3D:0:builtin:黑炭";
+            if(rows.ContainsKey(legacy) && !rows.ContainsKey(current)){
+                rows[current]=rows[legacy];
+                rows.Remove(legacy);
+            }
         }
         internal bool Unreadable {get;private set;}
         internal static string[] Split(string value)

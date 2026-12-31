@@ -1,15 +1,18 @@
 //! The procedural pets use the same local joint coordinates as the studio.
 //! The renderer owns just the selected pet's palette and static contours.
+pub(crate) mod brush;
 pub(crate) mod cat;
 pub(crate) mod raster;
 pub(crate) mod skin;
+pub(crate) mod stride;
 pub(crate) mod tail;
 
 use crate::model::{Pet, Pose};
+use brush::{ellipse, fill, rgb, round_pen, solid, stroke};
 use raster::{line, oval, Rgba, Shade};
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path, PathBuilder,
-    PixmapMut, Point, Rect, SpreadMode, Stroke, Transform,
+    Color, GradientStop, LinearGradient, Paint, Path, PathBuilder, PixmapMut, Point, SpreadMode,
+    Transform,
 };
 
 const INK: Rgba = [20, 20, 35, 255];
@@ -36,20 +39,9 @@ struct Palette {
     iris: Shade,
 }
 
-fn rgb(hex: &str) -> Rgba {
-    let value = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0x242431);
-    [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]
-}
-
 fn mix(a: Rgba, b: Rgba, f: f32) -> Rgba {
     let channel = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * f) as u8;
     [channel(0), channel(1), channel(2), 255]
-}
-
-fn solid(c: Rgba) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(c[0], c[1], c[2], c[3]);
-    paint
 }
 
 fn gradient(a: Rgba, b: Rgba, y0: f32, y1: f32) -> Paint<'static> {
@@ -144,30 +136,6 @@ fn spline(start: [f32; 2], segments: &[[f32; 6]], closed: bool) -> Path {
         pb.close();
     }
     pb.finish().expect("finite cubic geometry")
-}
-
-fn round_pen(width: f32) -> Stroke {
-    Stroke {
-        width,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Stroke::default()
-    }
-}
-
-fn fill(dst: &mut PixmapMut<'_>, t: Transform, path: &Path, paint: &Paint<'_>) {
-    dst.fill_path(path, paint, FillRule::Winding, t, None);
-}
-
-fn stroke(dst: &mut PixmapMut<'_>, t: Transform, path: &Path, c: Rgba, width: f32) {
-    dst.stroke_path(path, &solid(c), &round_pen(width), t, None);
-}
-
-fn ellipse(x: f32, y: f32, rx: f32, ry: f32) -> Path {
-    PathBuilder::from_oval(
-        Rect::from_xywh(x - rx, y - ry, 2. * rx, 2. * ry).expect("positive ellipse"),
-    )
-    .unwrap()
 }
 
 struct Contour {

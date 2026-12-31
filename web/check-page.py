@@ -134,7 +134,7 @@ def exercise(browser, w, h):
     p.keyboard.press("Escape")
     assert p.locator(".controller").is_hidden()
     p.locator("nav a[href='#demo']").click()
-    for tab, movie in [("avoid","vault.gif"), ("rest","feline.gif"), ("chase","chase-3d.gif")]:
+    for tab, movie in [("hide","site/peek.webp"), ("avoid","vault.gif"), ("rest","feline.gif"), ("chase","chase-3d.gif")]:
         p.locator(f".tabs a[href='#{tab}']").click()
         panel = p.locator(f"#{tab} .player")
         panel.scroll_into_view_if_needed()
@@ -150,7 +150,7 @@ def exercise(browser, w, h):
     p.locator(".tabs a[href='#library']").click()
     p.locator("#library img").evaluate("img=>img.decode()")
     p.locator("nav a[href='#studios']").click()
-    for tab in ["joints", "coat", "activities", "assist"]:
+    for tab in ["behaviors", "joints", "coat", "activities", "assist"]:
         p.locator(f"#studios a[href='#{tab}']").click()
         link = p.locator(f"#{tab} .shot")
         assert link.is_visible() and p.locator("#studios .shot:visible").count() == 1
@@ -344,6 +344,7 @@ def page_gestures(browser):
     mouse.click(23, 260, click_count=3)
     seen(16)
     # Park by the first paragraph, then move to the opposite margin.
+    p.locator(".tabs a[href='#avoid']").click()
     p.locator("#demo").evaluate("el=>el.scrollIntoView()")
     p.wait_for_timeout(400)
     b = p.locator("#avoid p").first.bounding_box()

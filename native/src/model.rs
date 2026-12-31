@@ -10,13 +10,29 @@ pub const STATES: [&str; 15] = [
 /// normalized except angles in radians, turn curvature and the ball's X.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CatPose {
+    /// Opt in on the render copy only. Older cats and imported models
+    /// retain their original proportions and palette.
+    pub heitan: bool,
     // Local joints. A cheek rub or a swishing tail must not rotate the
     // ground plane or steer the hind legs of a resting cat.
     pub head_tilt: f32,
+    /// Local 3D gestures. Positive nod lowers the nose, ear swivels one
+    /// pinna, and knead pairs a signed forepaw reach with a wrist lift.
+    pub nod: f32,
+    pub ear: f32,
+    pub knead: (f32, f32),
     pub tail_sweep: f32,
     pub coil: f32,
     pub turn: f32,
     pub probe: f32,
+    /// Raised carpus and lateral weight transfer. They belong to the
+    /// shoulder girdle, never to the desktop origin or input hit point.
+    pub wrist: f32,
+    pub support: f32,
+    pub landing: f32,
+    /// Normalized catch phase and weight. Only the directed pounce uses
+    /// staggered paw contacts; ordinary reaches keep their own targets.
+    pub touchdown: (f32, f32),
     pub back: f32,
     pub arch: f32,
     pub jaw: f32,
@@ -103,6 +119,13 @@ pub struct Pose {
     pub tail_sway: f32,
 }
 
+impl Pose {
+    pub fn heitan(mut self) -> Self {
+        self.cat.heitan = true;
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Bounds {
     pub left: f64,
@@ -118,11 +141,16 @@ pub struct Options {
     pub bindings: String,
     #[serde(rename = "Cat3D")]
     pub cat_3d: bool,
+    // Do not claim an older personal pet just because it is named 黑炭.
+    pub full_cat: bool,
     pub cat_rig: String,
     pub chase_play: bool,
     pub boost_percent: i32,
     pub portal_clicks: i32,
     pub free_mode: i32,
+    pub wander_enabled: bool,
+    pub curious_enabled: bool,
+    pub icon_play: bool,
     pub free_delay: i32,
     pub free_interval: i32,
     pub look_weight: i32,
@@ -156,6 +184,49 @@ pub struct Options {
     pub economy: bool,
 }
 impl Options {
+    /// New 3D installs use the old laser performance as an ordinary pet.
+    /// Keep Default unchanged: serde uses it for fields absent from V1 files.
+    pub fn black_cat() -> Self {
+        Self {
+            selected: "黑炭".into(),
+            cat_3d: true,
+            full_cat: true,
+            chase_play: true,
+            scene_pointer: "laser".into(),
+            distance: 15,
+            response: 18,
+            ..Self::default()
+        }
+    }
+
+    // Only the anonymous built-in 3D preset was retired. Named scenes and
+    // saved 2D work keep their own identity, controls and animation bindings.
+    #[allow(dead_code)] // The preview renderer does not read saved scenes.
+    pub fn upgrade_laser(&mut self) {
+        if self.scene != "laser" || !self.cat_3d || !self.scene_name.is_empty() {
+            return;
+        }
+        let defaults = Self::black_cat();
+        self.selected = defaults.selected;
+        self.full_cat = true;
+        self.chase_play = true;
+        self.scene.clear();
+        if self.scene_pointer.is_empty() {
+            self.scene_pointer = defaults.scene_pointer;
+        }
+        self.distance = if (0..=80).contains(&self.scene_distance) {
+            self.scene_distance
+        } else {
+            defaults.distance
+        };
+        self.response = if (0..=100).contains(&self.scene_response) {
+            self.scene_response
+        } else {
+            defaults.response
+        };
+        self.quiet_radius = self.scene_quiet_radius;
+    }
+
     /// Preserve an explicitly empty old activity pool on the first upgrade.
     pub fn read(bytes: &[u8]) -> Option<Self> {
         let mut opt: Self = serde_json::from_slice(bytes).ok()?;
@@ -185,6 +256,16 @@ impl Options {
             {
                 opt.focus_weight = 0;
             }
+            if [
+                opt.arch_weight,
+                opt.ball_weight,
+                opt.lick_weight,
+                opt.focus_weight,
+            ] == [0; 4]
+            {
+                opt.wander_enabled &= map.get("WanderEnabled").is_some();
+                opt.curious_enabled &= map.get("CuriousEnabled").is_some();
+            }
         }
         Some(opt)
     }
@@ -195,11 +276,15 @@ impl Default for Options {
             selected: "墨团".into(),
             bindings: String::new(),
             cat_3d: false,
+            full_cat: false,
             cat_rig: String::new(),
             chase_play: false,
             boost_percent: 35,
             portal_clicks: 4,
             free_mode: 1,
+            wander_enabled: true,
+            curious_enabled: true,
+            icon_play: false,
             free_delay: 5,
             free_interval: 9,
             look_weight: 4,

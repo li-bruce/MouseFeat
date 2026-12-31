@@ -18,7 +18,12 @@ namespace MouseFeat
         {
             playMode=null;
             foreach(string key in portraits.Keys.Where(k=>k.StartsWith("2D:1:") || k.StartsWith("2D:2:") ||
-                k.StartsWith("3D:1:")).ToArray())portraits.Remove(key);
+                k.StartsWith("3D:1:") || k=="3D:0:builtin:黑炭").ToArray())portraits.Remove(key);
+        }
+        BitmapSource FullCatPortrait(int density)
+        {
+            var opt=CaseOptions(fullCat,false,0,null,true);
+            return Stage.Portrait(fullCat,1,stage.PointerCode(opt.ScenePointer),true,opt.CatRig,density);
         }
         BitmapSource ScenePortrait(int mode,Options preset,int density)
         {
@@ -86,7 +91,7 @@ namespace MouseFeat
 
             internal static Brush For(string name,int mode,bool dog,bool sprite)
             {
-                if(mode==1)return Dusk;
+                if(mode==1 || name=="黑炭")return Dusk;
                 if(mode==2)return Lagoon;
                 if(dog || name=="枫糖")return Orchard;
                 if(name=="雪绒")return Blossom;
@@ -152,11 +157,14 @@ namespace MouseFeat
         {
             bool personal=preset!=null || (!dog && mode==0 && Personal(item));
             string title=dog?"麦芽":preset!=null?preset.SceneName:mode>0?SceneTitles[mode]:item.Name;
-            bool active=!SceneSuspended && !dog && Same(title,SavedName) && Active3D()==is3D;
+            bool full=!dog && item.FullCat;
+            bool simple=is3D && !dog && !personal && mode==0 && !full;
+            bool active=!SceneSuspended && !dog && full==committed.FullCat && Same(title,SavedName) && Active3D()==is3D;
             string key=ModeName+":"+mode+":"+(personal?"custom:":"builtin:")+title;
             string[] labels=tags.Get(key);
             if(tagFilter!="" && !labels.Contains(tagFilter,StringComparer.OrdinalIgnoreCase))return;
-            if((title+" "+String.Join(" ",labels)).IndexOf(query.TrimStart('#'),StringComparison.OrdinalIgnoreCase)<0)return;
+            string description=full?"完整版 · 激光追逐、抵达动作和自由游荡":simple?"简化版 · 默认 4 项停留动作，动作更少":"";
+            if((title+" "+description+" "+String.Join(" ",labels)).IndexOf(query.TrimStart('#'),StringComparison.OrdinalIgnoreCase)<0)return;
             BitmapSource img;
             bool model,sprite;
             if(dog){
@@ -168,10 +176,11 @@ namespace MouseFeat
                     var opt=preset??new Options();
                     if(personal && mode==0)ProjectProfile.Read(item,opt);
                     int density=personal?1:is3D?3:2;
-                    portraits[key]=img=mode>0?ScenePortrait(mode,preset,density):Stage.Portrait(item,0,0,is3D,opt.CatRig,density);
+                    portraits[key]=img=full?FullCatPortrait(density):mode>0?ScenePortrait(mode,preset,density):Stage.Portrait(item,0,0,is3D,opt.CatRig,density);
                 }
             }
             string label=mode>0?"互动场景":dog?"GLB 模型":sprite?"逐帧动画":is3D?"关节动画":"实时动画";
+            if(full || simple)label=full?"完整版 · 激光追逐":"简化版 · 动作更少";
             if(personal)label="个人 · "+(mode==0 && !sprite?ModeName+" 作品":label);
             var body=new Grid();
             body.RowDefinitions.Add(new RowDefinition());
@@ -182,7 +191,7 @@ namespace MouseFeat
             RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
             art.Children.Add(image);
             // The default pet and the active pet can differ after an upgrade.
-            if(is3D && !dog && !personal && mode==0 && Same(title,originals[0].Name)){
+            if(full){
                 art.Children.Add(new Border{
                     HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
                     Margin=new Thickness(12),Padding=new Thickness(8,4,8,4),CornerRadius=new CornerRadius(7),
@@ -241,7 +250,7 @@ namespace MouseFeat
             info.Children.Add(details);
             Grid.SetRow(info,1);body.Children.Add(info);
             var button=new Button{Style=(Style)win.FindResource("Card"),Content=body,Height=266,
-                BorderBrush=Color(active?"#DB876C":"#E7E6E2"),ToolTip="打开「"+title+"」"};
+                BorderBrush=Color(active?"#DB876C":"#E7E6E2"),ToolTip=description!=""?description:"打开「"+title+"」"};
             var container=Get<WrapPanel>("Cards");
             System.Windows.Automation.AutomationProperties.SetName(button,title);
             System.Windows.Automation.AutomationProperties.SetAutomationId(button,preset!=null?"CustomScene"+container.Children.Count:dog?"DogCard":mode==1?"LaserCard":mode==2?"FishCard":"PetCard"+container.Children.Count);
@@ -260,6 +269,10 @@ namespace MouseFeat
                 if(imported || !Personal(baseline))throw new InvalidOperationException("只能移除已保存的自制桌宠。");
                 if(Same(baseline.Name,committed.Selected))throw new InvalidOperationException("这只桌宠仍在使用中。请先应用另一只普通桌宠。");
                 Packs.Remove(baseline);
+                // A newly imported pet may later reuse this display name.
+                // Never grant it the previous pet's desktop permissions.
+                var book=BehaviorBook.FileName(baseline.Name);
+                if(System.IO.File.Exists(book))System.IO.File.Delete(book);
                 catalog.Forget(baseline.Name);
                 library.RemoveAll(p=>Same(p.Name,baseline.Name));
             }

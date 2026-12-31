@@ -48,7 +48,7 @@ namespace MouseFeat
                 using(var s=new Studio(pets,new Pet[0],new Options(),(p,o)=>{},()=>{})){
                     s.OpenWorkspace(true);
                     Hit(s,"LibraryPageNav");
-                    ((Button)s.Get<WrapPanel>("Cards").Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ((Button)s.Get<WrapPanel>("Cards").Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Checks.Require(s.Get<TextBlock>("MeshCount").Text.Contains("15 / 15"),"demo coverage");
                     s.TestFrame();capture(s,"dog-workshop");
                     int i=0;

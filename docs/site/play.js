@@ -1,7 +1,7 @@
-import { connect } from "./channel.js?v=v0144";
-import { showcase } from "./showcase.js?v=v0144";
-import { gestures } from "./gestures.js?v=v0144";
-import { reader } from "./reading.js?v=v0144";
+import { connect } from "./channel.js?v=v0150";
+import { showcase } from "./showcase.js?v=v0150";
+import { gestures } from "./gestures.js?v=v0150";
+import { reader } from "./reading.js?v=v0150";
 
 const room = document.querySelector("#playground");
 const get = selector => room.querySelector(selector);
@@ -222,7 +222,7 @@ function showPose(next) {
     (h * .5 + (8 + 11 * depth) * z) * pivot;
   const y = Math.max(z * 37, floor - (advice?.height || 0));
   const lift = Math.max(pose.lift, advice?.lift || 0);
-  const size = z * 172;
+  const size = z * 184;
   if (!pose.busy && !edges.length) room.classList.remove("with-ball");
   // Dim just the small sprite, never the document. A link, a text
   // selection or crossing the head should leave the destination readable.

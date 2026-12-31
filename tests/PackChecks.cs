@@ -157,9 +157,18 @@ namespace MouseFeat
         private static void CheckSettings(string scratch)
         {
             Options opt = Packs.LoadOptions();
-            Check(opt.Size == 100 && opt.Selected == "墨团" && opt.Cat3D && opt.Scene == "" &&
-                !opt.ChasePlay && opt.ScenePointer == "" && opt.StartupMode == "" && opt.FreeMode == 1 &&
-                ActivityPolicy.ArrivalWeights(opt).SequenceEqual(new[]{4,2,4}), "first launch uses the 3D ink cat without a prop");
+            Check(opt.Size == 100 && opt.Selected == "黑炭" && opt.FullCat && opt.Cat3D && opt.Scene == "" &&
+                opt.ChasePlay && opt.ScenePointer == "laser" && opt.StartupMode == "" && opt.FreeMode == 1 &&
+                opt.Distance==15 && opt.Response==18 && ActivityPolicy.ArrivalWeights(opt).SequenceEqual(new[]{4,2,4}),
+                "first launch uses the complete 3D cat and its original pursuit settings");
+            File.WriteAllText(Path.Combine(scratch,"options.json"),"{\"Selected\":\"黑炭\",\"Cat3D\":true}");
+            Check(!Packs.LoadOptions().FullCat,"a personal namesake keeps its own identity");
+            File.WriteAllText(Path.Combine(scratch,"options.json"),
+                "{\"Scene\":\"laser\",\"Cat3D\":true,\"ScenePointer\":\"none\",\"StartupMode\":\"off\",\"SceneResponse\":24,\"SceneQuietRadius\":41}");
+            var upgrade=Packs.LoadOptions();
+            Check(upgrade.FullCat && upgrade.Scene=="" && upgrade.Selected=="黑炭" && upgrade.ChasePlay &&
+                upgrade.Response==24 && upgrade.Distance==15 && upgrade.QuietRadius==41 &&
+                upgrade.StartupMode=="off" && upgrade.ScenePointer=="none","legacy laser preferences migrate in memory");
             File.WriteAllText(Path.Combine(scratch,"options.json"),"{\"Selected\":\"墨团\",\"StartupMode\":\"off\"}");
             var old=Packs.LoadOptions();
             Check(!old.Cat3D && old.Selected=="墨团" && old.StartupMode=="off","legacy 2D selection survives upgrade");

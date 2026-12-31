@@ -91,6 +91,11 @@ def api_setting(data):
     if context and MODEL_ID.search(text):
         return True
     for key, value in ASSIGNMENT.findall(text):
+        # WPF LinearGradientBrush.EndPoint is a pair of drawing coordinates.
+        # Keep string endpoints, including URLs elsewhere in XAML, in scope.
+        if (key == "EndPoint" and "<LinearGradientBrush" in text
+                and re.fullmatch(r"(?:\d+(?:\.\d+)?|\.\d+),\s*(?:\d+(?:\.\d+)?|\.\d+)", value)):
+            continue
         key = key.casefold()
         if key in {"model", "token", "effort"} and not context:
             continue

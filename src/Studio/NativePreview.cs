@@ -148,7 +148,7 @@ namespace MouseFeat
                 return;
             }
             byte[] bytes=mode==0?Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=17*1024*1024}.Serialize(pet)):new byte[]{0};
-            try { SetHandle(mf_preview_new(bytes,bytes.Length,mode)); }
+            try { SetHandle(mf_preview_new(bytes,bytes.Length,mode | (pet!=null && pet.FullCat?4:0))); }
             catch(DllNotFoundException ex) {throw new IOException("找不到工坊绘图库。请将新版 ZIP 完整解压，保留两个程序和 mousefeat_preview.dll。",ex);}
             if(IsInvalid)throw new InvalidDataException("无法初始化动画预览。");
         }

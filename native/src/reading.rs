@@ -96,15 +96,22 @@ struct Area {
 
 impl Area {
     fn around(f: Input, p: &Pose) -> Option<Self> {
-        let b = f.bounds;
         let (dpi, scale) = (f.dpi, p.scale);
         // Leave room to see both margins of a short paragraph. Never straddle
-        // a monitor boundary and never read more than 640 x 480 physical pixels.
+        // a monitor boundary or sample outside the requested physical bounds.
         let width = (608. * dpi).max(400. * scale).round() as i32;
         let height = (368. * dpi).max(250. * scale).round() as i32;
-        let width = width.min(640).min((b.right - b.left) as i32);
-        let height = height.min(480).min((b.bottom - b.top) as i32);
-        if width < 48 || height < 48 || scale <= 0. || dpi <= 0. {
+        if scale <= 0. || dpi <= 0. {
+            return None;
+        }
+        Self::centered(f, width.min(640), height.min(480))
+    }
+
+    fn centered(f: Input, width: i32, height: i32) -> Option<Self> {
+        let b = f.bounds;
+        let width = width.min((b.right - b.left) as i32);
+        let height = height.min((b.bottom - b.top) as i32);
+        if width < 48 || height < 48 {
             return None;
         }
         Some(Self {
@@ -532,6 +539,43 @@ fn sample(area: Area) -> Option<Texture> {
     analyze(screen.0, area)
 }
 
+/// One bounded read for an entire outing decision, never one per direction
+/// or animation frame. Drop the integral image as soon as the route is chosen.
+pub(crate) fn walkable(f: Input, p: &Pose) -> Option<impl Fn(f64, f64, f64) -> bool> {
+    let center = Input {
+        x: p.x.round() as i32,
+        y: p.y.round() as i32,
+        ..f
+    };
+    // At very high DPI a single enlarged animal can fill the usual sample.
+    // Expand only the source crop. The integral table stays the same size.
+    let mut area = Area::around(center, p)?;
+    if p.scale > 3.0 {
+        let width = (180. * p.scale).clamp(640., 1080.) as i32;
+        let height = (144. * p.scale).clamp(480., 864.) as i32;
+        area = Area::centered(center, width, height)?;
+    }
+    route_filter(sample(area)?, p)
+}
+
+fn route_filter(texture: Texture, p: &Pose) -> Option<impl Fn(f64, f64, f64) -> bool> {
+    let scale = f64::from(p.scale);
+    let (sx, sy) = (p.x, p.y);
+    let start = texture.risk(sx, sy, scale, p.spine, false)?.min(0.035);
+    // A safe reading perch can already have a few edges. Allow the first
+    // stride to clear them, but never increase coverage to get out.
+    Some(move |x: f64, y: f64, angle| {
+        let near = (1. - (x - sx).hypot(y - sy) / (28. * scale)).max(0.);
+        let limit = 0.024 + near * (start - 0.024).max(0.);
+        texture
+            .risk(x, y, scale, angle, true)
+            .is_some_and(|r| r <= limit)
+            && texture
+                .density(x, y, 14. * scale, true)
+                .is_some_and(|d| d <= limit)
+    })
+}
+
 pub fn assess(f: Input, p: &Pose, typing: bool) -> Option<Advice> {
     match Area::around(f, p).and_then(sample) {
         Some(texture) => texture.choose(f, p, typing),
@@ -610,6 +654,20 @@ mod tests {
             }
         }
         source
+    }
+
+    #[test]
+    fn outing_filter_checks_the_whole_cat_on_light_and_dark_paragraphs() {
+        let (f, p) = setup();
+        for dark in [false, true] {
+            let page = paragraph(|x, _| x > 200, dark);
+            let area = Area::around(f, &p).unwrap();
+            let clear = route_filter(analyze(page.dc, area).unwrap(), &p).unwrap();
+            assert!(clear(129., 136., 0.));
+            assert!(!clear(236., 136., 0.));
+            assert!(!clear(165., 136., std::f64::consts::PI)); // tail in text
+            assert!(!clear(350., 136., 0.)); // outside the sample
+        }
     }
 
     #[test]

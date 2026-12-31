@@ -37,6 +37,11 @@ namespace MouseFeat
             // Preserve an explicit opt-out in both the four- and seven-action formats.
             bool allOff=disabled && opt.ArchWeight==0 && opt.BallWeight==0 && opt.LickWeight==0;
             opt.FocusWeight=ReadInt(map,"FocusWeight",allOff?0:Options.DefaultFocusWeight);
+            // Old profiles used zero weights to opt out. Once saved, each
+            // desktop behaviour is independent of the idle action sliders.
+            bool explore=!allOff || opt.FocusWeight!=0;
+            opt.WanderEnabled=map.ContainsKey("WanderEnabled")?Packs.Field<bool>(map,"WanderEnabled"):explore;
+            opt.CuriousEnabled=map.ContainsKey("CuriousEnabled")?Packs.Field<bool>(map,"CuriousEnabled"):explore;
             opt.ArrivalPounceWeight=ReadInt(map,"ArrivalPounceWeight",opt.ArrivalPounceWeight);
             opt.ArrivalSpinWeight=ReadInt(map,"ArrivalSpinWeight",opt.ArrivalSpinWeight);
             opt.ArrivalProbeWeight=ReadInt(map,"ArrivalProbeWeight",opt.ArrivalProbeWeight);
@@ -98,6 +103,8 @@ namespace MouseFeat
             target.FreeMode=source.FreeMode;
             target.FreeDelay=source.FreeDelay;
             target.FreeInterval=source.FreeInterval;
+            target.WanderEnabled=source.WanderEnabled;
+            target.CuriousEnabled=source.CuriousEnabled;
             target.LookWeight=source.LookWeight;
             target.StretchWeight=source.StretchWeight;
             target.GroomWeight=source.GroomWeight;
@@ -130,6 +137,7 @@ namespace MouseFeat
         private sealed class Record
         {
             public int Version, FreeMode, FreeDelay, FreeInterval;
+            public bool WanderEnabled, CuriousEnabled;
             public int LookWeight, StretchWeight, GroomWeight, PlayWeight;
             public int ArchWeight, BallWeight, LickWeight, FocusWeight;
             public int ArrivalPounceWeight, ArrivalSpinWeight, ArrivalProbeWeight;
@@ -146,6 +154,7 @@ namespace MouseFeat
             Packs.ValidateName(name);
             Packs.ValidateSceneSettings(opt);
             var result=original.Copy();
+            result.FullCat=false;
             result.Name=name;
             var names=original.IsMesh?MeshAsset.Sources(original):
                 String.IsNullOrEmpty(original.Animation)?null:FrameSlots.Sources(original);
@@ -157,6 +166,7 @@ namespace MouseFeat
                 Version=1, Cat3D=opt.Cat3D, CatRig=opt.Cat3D?RigJson(opt.CatRig):"",
                 Pointer=opt.ScenePointer, ChasePlay=opt.ChasePlay, BoostPercent=opt.BoostPercent,
                 PortalClicks=opt.PortalClicks, FreeMode=opt.FreeMode, FreeDelay=opt.FreeDelay,
+                WanderEnabled=opt.WanderEnabled, CuriousEnabled=opt.CuriousEnabled,
                 FreeInterval=opt.FreeInterval, LookWeight=opt.LookWeight, StretchWeight=opt.StretchWeight,
                 GroomWeight=opt.GroomWeight, PlayWeight=opt.PlayWeight,
                 ArchWeight=opt.ArchWeight, BallWeight=opt.BallWeight, LickWeight=opt.LickWeight, FocusWeight=opt.FocusWeight,
@@ -194,7 +204,7 @@ namespace MouseFeat
             Packs.ReadChase(opt,fields);
             if(opt.Cat3D && (pet.IsMesh || !String.IsNullOrEmpty(pet.Animation) || !String.IsNullOrEmpty(pet.Image) ||
                 String.IsNullOrWhiteSpace(opt.CatRig)))
-                throw new InvalidDataException("3D 作品需要独立的墨团关节配置。");
+                throw new InvalidDataException("3D 作品需要独立的关节配置。");
             Packs.ValidateSceneSettings(opt);
         }
 

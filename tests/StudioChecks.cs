@@ -15,10 +15,6 @@ namespace MouseFeat
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        static void Capture(Studio studio,string name)
-        {
-            Snapshot(studio.Window,name,1064,732);
-        }
         static void HubPage(Studio studio,string expected)
         {
             Checks.Require(studio.AtHome && !studio.InSettings,"expected top level page "+expected);
@@ -36,7 +32,7 @@ namespace MouseFeat
         }
         // Walking through the UI matters here. Raising a click directly on a
         // collapsed template button can otherwise pass even if it is unreachable.
-        static void Hub(Studio studio)
+        static void Hub(Studio studio,bool render)
         {
             Action<string> tap=name=>{
                 var control=studio.Get<Button>(name);
@@ -48,9 +44,7 @@ namespace MouseFeat
             var cards=studio.Get<WrapPanel>("Cards");
             HubPage(studio,"StartPage");
             Checks.Require(!studio.Is3D && cards.Children.Count==0,"no gallery thumbnails on startup");
-            Capture(studio,"ui18-start2d");
             tap("StartCreate");HubPage(studio,"CreatePage");
-            Capture(studio,"ui18-create2d");
             var cells=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("StudyFrames");
             Click((Button)cells.Children[cells.Children.Count-1]);
             tap("CreateMotion");studio.TestFrame();
@@ -64,28 +58,26 @@ namespace MouseFeat
             studio.OpenWorkspace(true);
             HubPage(studio,"StartPage");
             Checks.Require(studio.Is3D && cards.Children.Count==0,"3D landing without opening the shelf");
-            Capture(studio,"ui18-start");
             tap("ManageDesktop");
             Checks.Require(!studio.Is3D && studio.DraftName=="墨团","open running 2D pet from the 3D hub");
             tap("PetsTab");HubPage(studio,"StartPage");
             tap("SwitchStudio");
             tap("StartPlay");studio.TestFrame();
-            Checks.Require(!studio.AtHome && studio.Is3D && studio.Get<TextBlock>("PetName").Text=="黑猫追激光",
-                "start playing the 3D scene directly");
+            Checks.Require(!studio.AtHome && studio.Is3D && studio.Get<TextBlock>("PetName").Text=="黑炭" &&
+                studio.DraftOptions.Scene=="" && studio.DraftOptions.FullCat,"start playing the editable full cat directly");
             tap("PetsTab");HubPage(studio,"StartPage");
             tap("StartAI");
             Checks.Require(!studio.AtHome && studio.Is3D && studio.DesignView!=null &&
-                studio.Get<TextBlock>("PetName").Text=="墨团","AI shortcut opens a cat draft");
+                studio.Get<TextBlock>("PetName").Text=="黑炭","AI shortcut opens the full cat draft");
             tap("PetsTab");HubPage(studio,"StartPage");
             tap("CreateNav");HubPage(studio,"CreatePage");
-            Capture(studio,"ui18-create");
+            if(render)Capture(studio,"studio-create");
             var shots=studio.Get<System.Windows.Controls.Primitives.UniformGrid>("StudyFrames");
             var pose=studio.Get<Image>("StudyCat").Source;
             Click((Button)shots.Children[2]);
             Checks.Require(shots.Children.Count==4 && pose!=studio.Get<Image>("StudyCat").Source,"preview an authored key pose");
             tap("CreateMotion");studio.TestFrame();
             Checks.Require(studio.Rig!=null && studio.Rig.SelectedSlot=="click" && studio.Rig.SelectedFrame==2,"carry chosen pose into the editor");
-            Capture(studio,"ui18-open-key");
             tap("PetsTab");HubPage(studio,"CreatePage");
             tap("CreateSkin");Checks.Require(studio.Get<StackPanel>("Skin").Visibility==Visibility.Visible,"coat tool shortcut");
             tap("PetsTab");HubPage(studio,"CreatePage");
@@ -93,7 +85,7 @@ namespace MouseFeat
             Checks.Require(!studio.AtHome && studio.DraftOptions.Cat3D,"open 3D example from creation page");
             tap("PetsTab");HubPage(studio,"CreatePage");
             tap("LearnNav");HubPage(studio,"LearnPage");
-            Capture(studio,"ui18-learn");
+            if(render)Capture(studio,"studio-learn");
             Checks.Require(shots.Children.Count==0,"discard study frames outside the creation page");
             tap("Lesson1");tap("LessonGo");
             Checks.Require(studio.Rig!=null,"open exercise from learning topic");
@@ -112,7 +104,6 @@ namespace MouseFeat
             tap("HomeNav");HubPage(studio,"StartPage");
             tap("BrowsePets");HubPage(studio,"Home");
             Checks.Require(cards.Children.Count==3,"browse shortcut loads the three 3D entries");
-            Capture(studio,"ui18-library");
             var info=(DockPanel)((Grid)((Button)cards.Children[0]).Content).Children[1];
             Click(info.Children.OfType<Button>().Single(x=>System.Windows.Automation.AutomationProperties.GetAutomationId(x)=="PreviewPet"));
             Checks.Require(!studio.AtHome && studio.Get<StackPanel>("Follow").Visibility==Visibility.Visible,"preview opens the usage page");
@@ -157,26 +148,24 @@ namespace MouseFeat
             var cards=studio.Get<WrapPanel>("Cards");
             var empty=studio.Get<StackPanel>("Empty");
             var search=studio.Get<TextBox>("Search");
-            Checks.Require(studio.AtHome && !studio.Is3D && cards.Children.Count==6 &&
+            Checks.Require(studio.AtHome && !studio.Is3D && cards.Children.Count==5 &&
                 studio.Get<Grid>("Subpage").Visibility==Visibility.Collapsed,"2D gallery without an editor");
             if(render)Capture(studio,"library-2d");
-            Capture(studio,"ui18-library2d");
             CheckShelfLayout(studio);
             Click(studio.Get<Button>("Mine"));
             Checks.Require(cards.Children.Count==0 && empty.Visibility==Visibility.Visible,"empty personal library");
             if(render)Capture(studio,"library-empty");
             Click(studio.Get<Button>("EmptyAll"));
-            Checks.Require(cards.Children.Count==6 && empty.Visibility==Visibility.Collapsed,"recover from an empty library");
+            Checks.Require(cards.Children.Count==5 && empty.Visibility==Visibility.Collapsed,"recover from an empty library");
             search.Text="鱼群";
             Checks.Require(cards.Children.Count==1 && studio.Get<Button>("ClearSearch").Visibility==Visibility.Visible,"filter 2D scene by name");
             search.Text="no-such-pet-947";
             Checks.Require(cards.Children.Count==0 && empty.Visibility==Visibility.Visible,"empty search");
             Click(studio.Get<Button>("ClearSearch"));
-            Checks.Require(search.Text=="" && cards.Children.Count==6,"clear search");
+            Checks.Require(search.Text=="" && cards.Children.Count==5,"clear search");
             Click(studio.Get<Button>("SwitchStudio"));
             HubPage(studio,"Home");
             Checks.Require(studio.AtHome && studio.Is3D && cards.Children.Count==3,"3D starts with its own three cards");
-            if(render)Capture(studio,"library-3d");
             CheckShelfLayout(studio);
             Checks.Require(studio.Get<Image>("Preview").Source==null,"no preview surface on the shelf");
             Click(studio.Get<Button>("CreateNav"));
@@ -193,7 +182,7 @@ namespace MouseFeat
             Checks.Require(cards.Children.Count==1,"find 3D model");
             Click(studio.Get<Button>("SwitchStudio"));
             HubPage(studio,"Home");
-            Checks.Require(!studio.Is3D && search.Text=="" && cards.Children.Count==6,"switching studios resets the search");
+            Checks.Require(!studio.Is3D && search.Text=="" && cards.Children.Count==5,"switching studios resets the search");
             search.Text="麦芽";
             Checks.Require(cards.Children.Count==0,"3D models stay out of 2D search");
             Click(studio.Get<Button>("ClearSearch"));
@@ -234,7 +223,7 @@ namespace MouseFeat
             radius.Value=48;
             studio.TestFrame();
             Checks.Require(studio.DraftOptions.QuietRadius==48 && value.Text.Contains("生效") &&
-                Stage.EffectiveQuietRadius(studio.DraftOptions,0)==23.5 && studio.QuietGuideRadius>initial,
+                Stage.EffectiveQuietRadius(studio.DraftOptions,0)==25 && studio.QuietGuideRadius>initial,
                 "show capped radius without replacing the request");
             distance.Value=80;
             Checks.Require(value.Text=="48 px","increasing the gap restores the requested radius");
@@ -265,7 +254,7 @@ namespace MouseFeat
             Checks.Require(!studio.ShowingQuietZone && studio.QuietGuideRadius==0,"guide stays out of unrelated tools");
             Click(studio.Get<Button>("FollowTab"));
             Click(studio.Get<Button>("Reset"));
-            Checks.Require(radius.Value==18 && value.Text=="18 px" && distance.Value==12 && size.Value==100,
+            Checks.Require(radius.Value==18 && value.Text=="18 px" && distance.Value==15 && size.Value==100,
                 "reset restores radius, gap and size");
             studio.TestFrame();
             Checks.Require(studio.ShowingQuietZone && Math.Abs(studio.QuietGuideRadius-initial)<.01,
@@ -303,11 +292,12 @@ namespace MouseFeat
             economy.IsChecked=true;
             economy.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         }
-        internal static void Snapshot(Window window,string name,int w,int h)
+        internal static void Capture(Studio studio,string name)
         {
+            var window=studio.Window;
             var view=(Viewbox)window.Content;
             var panel=(Grid)view.Child;
-            w=(int)panel.Width;h=(int)panel.Height;
+            int w=(int)panel.Width,h=(int)panel.Height;
             window.Dispatcher.Invoke(DispatcherPriority.Render,new Action(()=>{}));
             panel.Measure(new Size(w,h));
             panel.Arrange(new Rect(0,0,w,h));
@@ -317,6 +307,51 @@ namespace MouseFeat
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(capture));
             using(var stream=File.Create("build/"+name+".png")) png.Save(stream);
+        }
+        static void Companion(Studio studio,Pet cat,bool render)
+        {
+            Checks.Require(studio.Get<Button>("CompanionTab").Visibility==Visibility.Visible,"3D cat interaction entry");
+            var book=BehaviorBook.Defaults();
+            int saves=0;
+            using(var hub=new Studio.CompanionWorkspace(studio.Window,cat,Packs.FullCatDefaults(),book,
+                b=>{b.Validate();saves++;},"wand")){
+                var w=hub.Page;
+                var view=(FrameworkElement)w.Content;
+                ((Panel)view).Background=w.Background;
+                Action<string> click=name=>Click((Button)w.FindName(name));
+                click("Interact");click("Train");
+                foreach(string page in new[]{"Train","Prop","Clip","Rule"}){
+                    click(page+"Tab");
+                    Checks.Require(((StackPanel)w.FindName(page+"Shelf")).Visibility==Visibility.Visible,"show "+page);
+                    int width=page=="Prop"?850:1080, height=page=="Prop"?525:696;
+                    view.Measure(new Size(width,height));
+                    view.Arrange(new Rect(0,0,width,height));
+                    view.UpdateLayout();
+                    if(render){
+                        var target=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+                        target.Render(view);
+                        var png=new PngBitmapEncoder();
+                        png.Frames.Add(BitmapFrame.Create(target));
+                        using(var file=File.Create("build/workshop-"+page+".png"))png.Save(file);
+                    }
+                }
+                int count=book.Rules[0].B.Count;
+                click("ClipTab");
+                var rows=(StackPanel)w.FindName("Clips");
+                Checks.Require(rows.Children.Count==ActionIndex.Slots.Length+BehaviorBook.Gestures.Length,"all static clips");
+                foreach(Button clip in rows.Children)Click(clip);
+                Checks.Require(hub.SelectedClip=="spin" && !((Button)w.FindName("Joint")).IsEnabled,
+                    "procedural clips have no editable rig track");
+                click("RuleTab");
+                click("BranchB");click("AddWait");click("PlayBranch");
+                ((Slider)w.FindName("Chance")).Value=71;
+                Checks.Require(book.Mode=="train" && book.Rules[0].B.Count==count+1 && book.Rules[0].Chance==71 && saves==0,
+                    "trial must not mutate the resident configuration");
+                click("ApplyBook");
+                Checks.Require(saves==1,"one explicit apply");
+                click("TrainTab");click("HideDemo");click("Stop");
+                w.Close();
+            }
         }
         static void PreviewTrace(Pet cat)
         {
@@ -411,13 +446,14 @@ namespace MouseFeat
                 // Exercise the regular startup path before installing any legacy fixtures.
                 using(var first=new Studio(pets,new Pet[0],Packs.LoadOptions(),(p,o)=>{},()=>{})){
                     Checks.Require(first.Is3D,"a clean installation opens the 3D workshop");
-                    if(render)Capture(first,"first-home");
+                    if(render)Capture(first,"studio-home");
                     OpenLibrary(first);
-                    if(render)Capture(first,"first-library");
+                    if(render)Capture(first,"studio-library");
                     Card(first,0);
-                    Checks.Require(first.Is3D && first.DraftName=="墨团" &&
-                        first.Get<TextBlock>("PetType").Text=="3D 关节","first card is the ordinary 3D ink cat");
+                    Checks.Require(first.Is3D && first.DraftName=="黑炭" &&
+                        first.Get<TextBlock>("PetType").Text=="完整版","first card is the ordinary full 3D cat");
                     QuietZoneControls(first,render);
+                    Companion(first,Packs.FullCatPet(),render);
                     Console.WriteLine("PASS clean install, 3D workshop and first library card");
                 }
                 LibraryIndexChecks.Run();
@@ -532,19 +568,16 @@ namespace MouseFeat
                     Checks.Require(chosen.Cat3D && chosen.CatRig.Contains("boost") && chosen.ChasePlay &&
                         chosen.BoostPercent==45 && chosen.PortalClicks==5,"persist rig and conditions");
                     Home(trial);
-                    Card(trial,2);
+                    Card(trial,1);
                     Click(trial.Get<Button>("RuleTab"));
-                    Checks.Require(trial.Get<Slider>("BoostSlider").Value==35 &&
-                        trial.Get<ComboBox>("PortalCount").SelectedIndex==1,"laser starts independently from the 3D cat");
-                    trial.Get<Slider>("BoostSlider").Value=42;
-                    trial.Get<ComboBox>("PortalCount").SelectedIndex=2;
-                    Click(trial.Get<Button>("SkinTab"));
-                    trial.Get<TextBox>("SceneName").Text="测试五击";
-                    Click(trial.Get<Button>("SaveScene"));
-                    var saved=LocalScenes.All().Single();
-                    Checks.Require(saved.Cat3D && saved.CatRig=="" && saved.PortalClicks==5 && saved.BoostPercent==42,"independent 3D scene rules");
-                    trial.RemovePersonal();
-                    Checks.Require(trial.AtHome && trial.Is3D,"deleting a scene returns to the same library");
+                    Checks.Require(trial.DraftName=="墨团" && trial.Get<TextBlock>("PetType").Text=="简化版" &&
+                        trial.Get<TextBlock>("FollowHint").Text.Contains("动作更少") &&
+                        !trial.Get<Button>("TestBoost").IsEnabled && !trial.Get<Button>("TestPortal").IsEnabled &&
+                        trial.DraftOptions.CatRig=="" && ActivityPolicy.Weights(trial.DraftOptions).Count(x=>x>0)==4,
+                        "the simplified cat starts independently from the full cat");
+                    Click(trial.Get<Button>("FullRules"));Click(trial.Get<Button>("Reset"));
+                    Checks.Require(trial.DraftOptions.BoostPercent==0 && trial.DraftOptions.PortalClicks==0,
+                        "reset on the simple cat returns to the reduced preset");
                     trial.Open(Path.Combine(kit,"examples/ink-cat.rig.json"));
                     trial.TestFrame();
                     Checks.Require(trial.Rig!=null,"open standalone rig file");
@@ -574,7 +607,7 @@ namespace MouseFeat
                 {
                     var cards=studio.Get<WrapPanel>("Cards");
                     var actions=studio.Get<StackPanel>("Actions");
-                    Hub(studio);
+                    Hub(studio,render);
                     Checks.Require(active==null,"exploring the homepage must not change the active pet");
                     Library(studio,render);
                     Card(studio,0);
@@ -616,7 +649,7 @@ namespace MouseFeat
                         Checks.Require(reopened.AtHome && reopened.Is3D,"restore active 3D library");
                         OpenLibrary(reopened);
                         Card(reopened,0);
-                        Checks.Require(reopened.Get<TextBlock>("PageTitle").Text=="墨团","open restored 3D cat");
+                        Checks.Require(reopened.Get<TextBlock>("PageTitle").Text=="黑炭","open restored 3D cat");
                     }
                     studio.OpenWorkspace(false);
                     OpenLibrary(studio);
@@ -628,17 +661,18 @@ namespace MouseFeat
                     Card(studio,0);
                     studio.Apply();
                     Checks.Require(!Packs.LoadOptions().Cat3D,"switch back to 2D");
-                    foreach(int index in new[]{4,5}) {
-                        string scene=index==4?"laser":"fish";
+                    {
+                        const int index=4;
+                        const string scene="fish";
                         Home(studio);
                         Card(studio,index);
-                        Checks.Require(studio.Get<TextBlock>("PetName").Text==(index==4?"黑猫追激光":"鱼群追饵") &&
+                        Checks.Require(studio.Get<TextBlock>("PetName").Text=="鱼群追饵" &&
                             actions.Visibility==Visibility.Visible,"chase card preview");
                         Checks.Require(studio.Get<Button>("TemplateTab").Visibility==Visibility.Collapsed &&
-                            studio.Get<Button>("RuleTab").Visibility==(index==4?Visibility.Visible:Visibility.Collapsed),
+                            studio.Get<Button>("RuleTab").Visibility==Visibility.Collapsed,
                             "scene navigation shows only applicable tools");
                         for(int n=0;n<8;n++)studio.TestFrame();
-                        Checks.Require(studio.ShowingQuietZone && studio.QuietGuideRadius>0,"laser and fish follow guides");
+                        Checks.Require(studio.ShowingQuietZone && studio.QuietGuideRadius>0,"fish follow guide");
                         if(render) Capture(studio,"studio-"+scene);
                         Click(studio.Get<Button>("Replay"));
                         studio.Apply();
@@ -650,18 +684,21 @@ namespace MouseFeat
                             Checks.Require(reopened.Get<TextBlock>("PetName").Text==studio.Get<TextBlock>("PetName").Text,"restore scene");
                         }
                     }
-                    studio.OpenWorkspace(true);
+                }
+                // A 3D laser that the user named before upgrading is still editable.
+                LocalScenes.Save(new Options{Scene="laser",SceneName="墨团追羽毛",ScenePointer="laser",Cat3D=true});
+                using(var studio=new Studio(pets,new Pet[0],Packs.LoadOptions(),(p,o)=>active=p.Name,()=>{},true)){
+                    var cards=studio.Get<WrapPanel>("Cards");
                     OpenLibrary(studio);
-                    Card(studio,2);
+                    Card(studio,3);
                     if(render) Capture(studio,"studio-3d-laser");
                     Click(studio.Get<Button>("SkinTab"));
                     studio.Get<ComboBox>("ScenePointer").SelectedIndex=2;
-                    studio.Get<TextBox>("SceneName").Text="墨团追羽毛";
                     studio.TestFrame();
                     if(render)Capture(studio,"scene-editor");
-                    Click(studio.Get<Button>("SaveScene"));
-                    var local=LocalScenes.All().Single();
-                    Checks.Require(!studio.AtHome && local.ScenePointer=="wand" && local.Cat3D,"save 3D chase and keep its detail open");
+                    Click(studio.Get<Button>("SaveCurrentScene"));
+                    Checks.Require(!studio.AtHome && studio.DraftOptions.ScenePointer=="wand" && studio.DraftOptions.Cat3D,
+                        "save a legacy 3D chase and keep its detail open");
                     studio.Apply();
                     var saved=Packs.LoadOptions();
                     Checks.Require(saved.Scene=="laser" && saved.SceneName=="墨团追羽毛" && saved.ScenePointer=="wand" && saved.Cat3D,"apply custom chase");
@@ -676,7 +713,7 @@ namespace MouseFeat
                     }
                     studio.OpenWorkspace(false);
                     OpenLibrary(studio);
-                    Checks.Require(cards.Children.Count==6,"3D scenes absent from 2D library");
+                    Checks.Require(cards.Children.Count==5,"3D scenes absent from 2D library");
                     Click(studio.Get<Button>("Mine"));
                     Checks.Require(cards.Children.Count==0,"3D scenes absent from 2D personal filter");
                     Click(studio.Get<Button>("All"));
@@ -730,7 +767,7 @@ namespace MouseFeat
                     Click(studio.Get<Button>("Mine"));
                     Checks.Require(cards.Children.Count==2,"local filter");
                     Card(studio,0); studio.RemovePersonal();
-                    Checks.Require(studio.AtHome && Packs.Custom().Length==1 && cards.Children.Count==7,"remove local, keep six built-ins");
+                    Checks.Require(studio.AtHome && Packs.Custom().Length==1 && cards.Children.Count==6,"remove local, keep five built-ins");
                     studio.Open(Path.GetFullPath("examples/cat-walk.zip"));
                     for(int i=0;i<8;i++){Click(studio.Player(Clips.States[i]));studio.TestFrame();}
                     studio.StoreCopy(studio.DraftName);

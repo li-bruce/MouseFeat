@@ -2,6 +2,7 @@ mod blank;
 mod caret;
 mod launch;
 mod pacing;
+mod touch;
 mod viewport;
 use crate::control::{Action, Controls, Edge, Mode};
 use crate::model::{Bounds, Pose};
@@ -63,6 +64,7 @@ const EXTENDED: u32 =
 
 #[derive(Clone, Copy, Default)]
 struct Pending {
+    contact: touch::Contact,
     clicks: i32,
     wheel: i32,
     edges: [Edge; 16],
@@ -183,6 +185,7 @@ struct Surface {
     old: HGDIOBJ,
     bits: *mut u8,
     side: i32,
+    opacity: u8,
     view: Viewport,
 }
 impl Surface {
@@ -216,6 +219,7 @@ impl Surface {
             old,
             bits: p.cast(),
             view: Viewport::default(),
+            opacity: 0,
             side,
         })
     }
@@ -243,13 +247,14 @@ impl Surface {
             scene.draw(&mut pixmap, f, p, dt, dst.x, dst.y)
         };
         let bounds = crate::surface::windows_pixels(pixels, side as usize);
+        self.opacity = if hidden { 0 } else { alpha };
         let (x, y, w, height) = self.view.fit(bounds, side, dt);
         dst.x += x;
         dst.y += y;
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: if hidden { 0 } else { alpha },
+            SourceConstantAlpha: self.opacity,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         if UpdateLayeredWindow(
@@ -342,6 +347,8 @@ struct Window {
     keys: u32,
     changed: bool,
     target: HWND,
+    touch: touch::Touch,
+    hello: bool,
 }
 impl Window {
     unsafe fn new(probe: bool) -> Result<Self, String> {
@@ -432,6 +439,8 @@ impl Window {
             keys: 0,
             changed: false,
             target: null_mut(),
+            touch: touch::Touch::default(),
+            hello: false,
         };
         if !probe {
             win.keys(true);
@@ -480,6 +489,13 @@ impl Window {
         if self.ctl.reading {
             title += " · 阅读避让";
         }
+        if self.touch.configured {
+            title += if self.touch.enabled() {
+                " · 身体互动 · Esc 暂停"
+            } else {
+                " · 身体穿透"
+            };
+        }
         if self.ctl.mode != Mode::Off && !self.ctl.fixed() {
             title += " · ";
             title += match self.ctl.pointer.as_str() {
@@ -527,6 +543,9 @@ impl Window {
             _ => return,
         }
         self.ctl.clear_events();
+        if key == b'0' {
+            self.touch.suspend(true);
+        }
         signal(|s| {
             s.len = 0;
             s.clicks = 0;
@@ -598,6 +617,9 @@ impl Window {
         self.raw = RegisterRawInputDevices(&d, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 && on;
     }
     unsafe fn show(&mut self, on: bool) {
+        if !on {
+            self.touch.reset();
+        }
         if on == self.visible {
             return;
         }
@@ -643,6 +665,7 @@ impl Window {
         }
     }
     unsafe fn menu(&mut self) {
+        self.touch.reset();
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return;
@@ -680,6 +703,13 @@ impl Window {
                 wide(&(label.to_owned() + &suffix)).as_ptr(),
             );
         }
+        if self.touch.configured {
+            let checked = if self.touch.suspended { 0 } else { MF_CHECKED };
+            AppendMenuW(menu, MF_STRING | checked, 4, w!("身体互动\tEsc 暂停"));
+            if self.touch.enabled() {
+                AppendMenuW(menu, MF_STRING, 5, w!("向墨团打招呼"));
+            }
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, 3, w!("退出 MouseFeat"));
         let mut pt = POINT { x: 0, y: 0 };
@@ -698,6 +728,13 @@ impl Window {
         PostMessageW(self.handle, WM_NULL, 0, 0);
         if id == 3 {
             signal(|s| s.exit = true)
+        } else if id == 4 {
+            self.touch.suspend(!self.touch.suspended);
+            self.changed = true;
+            self.status();
+        } else if id == 5 && self.touch.enabled() {
+            self.hello = true;
+            self.changed = true;
         } else if id >= 100 {
             if let Some(&(key, _)) = KEYS.get(id as usize - 100) {
                 self.shortcut(key)
@@ -731,6 +768,7 @@ impl Window {
                     self.keys(true);
                 }
                 *scene = Scene::load(&mut self.ctl, self.probe);
+                self.touch.suspend(false);
                 if code == 9 {
                     self.status();
                 } else {
@@ -937,6 +975,10 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
         let mut win = Window::new(probe)?;
         drop(startup);
         let mut scene = Scene::load(&mut win.ctl, probe);
+        // A saved interactive profile does not imply consent to intercept
+        // clicks after login. Re-arm it from the tray or by applying in Studio.
+        win.touch.suspend(true);
+        win.touch.configured = !probe && scene.allows_touch();
         if !probe && std::env::args_os().any(|a| a == "--paused") {
             win.set_pause(true);
         } else {
@@ -986,6 +1028,20 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if e.exit {
                 break;
             }
+            let previous = (win.touch.configured, win.touch.suspended);
+            let allowed =
+                !probe && !win.paused && !win.over && !win.ctl.fixed() && scene.allows_touch();
+            let reset_touch = win.changed || e.popup;
+            if win.touch.poll(&mut e, allowed, reset_touch) || reset_touch && scene.touch_busy() {
+                scene.cancel_touch();
+                win.ctl.clear_events();
+                edge_count = 0;
+                clicks = 0;
+                next = 0.;
+            }
+            if previous != (win.touch.configured, win.touch.suspended) {
+                win.status();
+            }
             if win.changed {
                 edge_count = 0;
                 clicks = 0;
@@ -993,8 +1049,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 next = 0.;
                 raw = false;
             }
-            let observe = !probe && win.ctl.reading && !win.paused && !win.over && !win.ctl.fixed();
-            if watch.update(observe, e) {
+            let observe = !probe
+                && (win.ctl.reading || scene.curious() || win.touch.hovering())
+                && !win.paused
+                && !win.over
+                && !win.ctl.fixed();
+            if watch.update(observe, win.ctl.reading, e) {
                 caret_pending = true;
                 focus_pending |= e.focus;
             }
@@ -1063,6 +1123,13 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 } else {
                     deadline
                 };
+                // Do not bind global Escape or monitor keyboard input. While
+                // the hit layer is live also notice Esc on a sleeping frame.
+                let deadline = if win.touch.hovering() {
+                    Some(deadline.unwrap_or(0.025).min(0.025))
+                } else {
+                    deadline
+                };
                 win.wait(deadline, !raw && hz < pacer.limit())?;
                 continue;
             }
@@ -1077,7 +1144,8 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             if prior != display.monitor || changed {
                 pacer = Pacer::new(display.refresh, display.primary);
             }
-            let down = GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
+            let left = GetAsyncKeyState(1) < 0;
+            let right = GetAsyncKeyState(2) < 0;
             let mut f = Input {
                 x: pt.x,
                 y: pt.y,
@@ -1085,7 +1153,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                 bounds: display.bounds,
                 clicks,
                 wheel: wheel / 120,
-                down,
+                down: left || right,
             };
             if probe {
                 // Diagnostic run, isolated synthetic inputs and an invisible surface.
@@ -1113,6 +1181,9 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
                     break;
                 }
             }
+            let physical = f;
+            let touch_event = !probe
+                && (win.touch.steer(&mut f, prev, left, right) || raw && win.touch.hovering());
             clicks = 0;
             wheel %= 120;
             raw = false;
@@ -1146,7 +1217,11 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             edge_count = 0;
             let foreground_changed = std::mem::take(&mut focus_pending);
             let caret_event = if std::mem::take(&mut caret_pending) {
-                watch.sample(f.bounds, foreground_changed)
+                if win.ctl.reading {
+                    watch.sample(f.bounds, foreground_changed)
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1156,6 +1231,7 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             let mask_only = local || win.ctl.fixed() && moving && scene.pin_mask_changed(f.x, f.y);
             let event = foreground_changed
                 || changed
+                || touch_event
                 || command
                 || !win.visible
                 || (!win.ctl.fixed() && (f.clicks != 0 || f.wheel != 0 || f.down != prev.down));
@@ -1210,8 +1286,21 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             let t0 = Instant::now();
             let pending_before = scene.resolving_boundary();
             scene.control(&mut win.ctl, probe);
+            if !probe && (win.ctl.fixed() || !scene.allows_touch()) {
+                win.touch.reset();
+            }
+            scene.set_touch_enabled(win.touch.hovering());
+            if std::mem::take(&mut win.hello) && win.touch.enabled() {
+                scene.request_hello(now);
+            }
+            if let Some(code) = win.touch.take() {
+                scene.touch_event(code);
+            }
             if std::mem::take(&mut hidden) {
                 scene.resume();
+            }
+            if foreground_changed && scene.curious() && !win.ctl.fixed() {
+                scene.new_dialog(caret::foreground_dialog(f), now);
             }
             if let Some(position) = caret_event {
                 scene.caret(position, foreground_changed);
@@ -1219,7 +1308,12 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             let pose = if probe && !probe_activity {
                 scene.pose(f, dt)
             } else {
-                let steps = pacer.physics_steps(hz, dt);
+                // A roaming pet advances its own bounded leg, never the hidden follower.
+                let steps = if scene.roaming() || scene.touch_busy() {
+                    1
+                } else {
+                    pacer.physics_steps(hz, dt)
+                };
                 let step = dt / f64::from(steps);
                 let mut input = f;
                 for _ in 1..steps {
@@ -1247,8 +1341,9 @@ pub fn run(tray: bool, probe: bool) -> Result<(), String> {
             surface
                 .as_mut()
                 .unwrap()
-                .draw(win.handle, &mut scene, f, &pose, dt, probe, false)?;
-            win.draw_target(&mut pointer_surface, &mut scene, f, &pose, dt)?;
+                .draw(win.handle, &mut scene, physical, &pose, dt, probe, false)?;
+            win.draw_target(&mut pointer_surface, &mut scene, physical, &pose, dt)?;
+            win.touch.present(surface.as_ref().unwrap(), &pose);
             submitted += 1;
             let work = t0.elapsed().as_micros();
             if probe {

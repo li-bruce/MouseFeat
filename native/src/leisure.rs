@@ -90,15 +90,19 @@ impl Dice {
         Self(seed.max(1))
     }
 
+    pub(crate) fn below(&mut self, total: u32) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        ((self.0 as u64 * total as u64) >> 32) as u32
+    }
+
     pub(crate) fn draw(&mut self, pool: &[u32]) -> Option<usize> {
         let total: u32 = pool.iter().sum();
         if total == 0 {
             return None;
         }
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        let mut ticket = ((self.0 as u64 * total as u64) >> 32) as u32;
+        let mut ticket = self.below(total);
         for (i, &weight) in pool.iter().enumerate() {
             if ticket < weight {
                 return Some(i);

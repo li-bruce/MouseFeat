@@ -5,8 +5,8 @@
 mod coat;
 mod face;
 mod posture;
-use crate::art::cat::Stride;
 use crate::art::skin::{Charm, Hat, Skin};
+use crate::art::stride::Stride;
 use crate::model::Pose;
 use crate::rig::{Joints, Rig};
 use face::Face;
@@ -341,16 +341,25 @@ impl Volume {
         points: &mut [[f32; 3]],
     ) {
         let action = p.cat;
+        let heitan = action.heitan;
         let time = p.time as f32;
         let gaze = posture::gaze(p, nap);
         let side = gaze.right();
-        let pitch = 0.406 - 0.20 * nap + 0.045 * run * (p.step as f32 - 0.6).sin() + raise
+        let follow = if heitan {
+            0.064 - 0.07 * action.landing
+                + 0.07 * p.lift as f32
+                + 0.03 * (time * 2.35 - 0.54).sin() * (1. - run) * (1. - nap)
+        } else {
+            0.
+        };
+        let pitch = 0.406 - 0.20 * nap + 0.045 * run * (p.step as f32 - 0.6).sin() + raise + follow
             - 0.28 * action.lick
             - 0.08 * action.tongue
             - 0.18 * p.wash
             - 0.24 * action.ball
             - 0.15 * action.back
             + 0.18 * action.jaw
+            - 0.56 * action.nod
             - 0.20 * p.stretch;
         let front = gaze * pitch.cos() - Y * pitch.sin();
         let down = front.cross(side);
@@ -384,13 +393,25 @@ impl Volume {
         let at_local = |x: f32, y: f32, z: f32| at + side * x + down * y + front * z;
         let axes = [side, down, front];
         let (eye_x, eye_y) = tangent(p.attention.eyes, side, down);
+        let lids = if heitan {
+            // Let a tucked chin and the squash on impact reach the lids
+            // a beat after the wrist. A listening cat keeps both eyes open.
+            let catch = action.touchdown.1
+                * posture::ease((action.touchdown.0 - 0.56) / 0.07)
+                * posture::ease((0.79 - action.touchdown.0) / 0.16);
+            0.32 * catch + 0.22 * p.dizzy as f32 + 0.13 * action.arch
+        } else {
+            0.
+        };
         let eyes = Face {
+            heitan,
             open: (1.
                 - (p.blink as f32).max(nap)
                 - 0.86 * action.lick
                 - 0.74 * p.wash
                 - 0.6 * p.stretch
-                - 0.26 * action.back)
+                - 0.26 * action.back
+                - lids)
                 .clamp(0., 1.),
             look: (
                 0.067 * gaze.0
@@ -399,11 +420,20 @@ impl Volume {
                     + 0.12 * eye_x,
                 0.12 * eye_y,
             ),
-            iris: self.coat.iris,
+            iris: self.coat.eye_color(heitan),
             slit: self.skin.slit,
         };
+        let nose = if heitan {
+            at_local(0., 5.28, 13.94)
+        } else {
+            at_local(0., 5.35, 13.1)
+        };
         if GUIDE {
-            points[6] = at_local(0., 5.35, 13.1).into();
+            points[6] = nose.into();
+        } else if heitan {
+            let load = (p.squash as f32 + 0.26 * action.landing).min(1.);
+            let r = V(18.55 + 0.59 * load, 15.67 - 0.64 * load, 14.6);
+            self.ellipsoid(at, axes, r, fur(5.4), Some(eyes));
         } else {
             self.ellipsoid(at, axes, V(16.7, 14.3, 13.5), fur(3.0), Some(eyes));
         }
@@ -411,15 +441,73 @@ impl Volume {
             let twitch = 0.43 * (time * 3.2 + sign).sin()
                 + p.hit as f32 * 1.7
                 + 1.0 * run * (p.step as f32 * 2. - 1.3 + sign * 0.28).sin();
-            let base = at_local(sign * 9.35, -8., -0.8);
-            let tip = at_local(
-                sign * (12.8 + nap * 2.5 + 5.6 * action.arch + 2. * action.back),
-                -20.8 + twitch + 5. * nap + 7.4 * action.arch,
-                -2. - 2.1 * run - 6.8 * action.arch - 2. * action.back,
-            );
+            let base = if heitan {
+                at_local(sign * 10.45, -8.25, -0.86)
+            } else {
+                at_local(sign * 9.35, -8., -0.8)
+            };
+            let ear = if sign > 0. { action.ear } else { 0. };
+            let tip = if heitan {
+                // Pin the ears back at speed. A brief, asymmetric twitch
+                // travels to the opposite ear after the load has peaked.
+                let ripple =
+                    (time * 1.58 + sign * 0.28).sin().max(0.).powi(14) * (1. - run) * (1. - nap);
+                let fold = 0.65 * run
+                    + 0.36 * p.grip as f32
+                    + 0.45 * action.landing
+                    + 0.39 * p.lift as f32
+                    + 0.18 * ripple
+                    + 0.3 * p.dizzy as f32;
+                at_local(
+                    sign * (14.45 + 2.6 * nap + 4.1 * action.arch + 3.6 * ear + 1.7 * fold),
+                    -21.4
+                        + 0.6 * twitch
+                        + 3.45 * nap
+                        + 6.1 * action.arch
+                        + 3.6 * ear
+                        + 2.6 * fold
+                        + 0.72 * ripple,
+                    -2.1 - 4.4 * fold - 6. * action.arch - 2. * action.back - 6.3 * ear,
+                )
+            } else {
+                at_local(
+                    sign * (12.8 + nap * 2.5 + 5.6 * action.arch + 2. * action.back + 4.2 * ear),
+                    -20.8 + twitch + 5. * nap + 7.4 * action.arch + 3.8 * ear,
+                    -2. - 2.1 * run - 6.8 * action.arch - 2. * action.back - 6.5 * ear,
+                )
+            };
             if GUIDE {
                 points[7 + index] = tip.into();
-                points[9 + index] = at_local(sign * 7.2, 1.32, 12.).into();
+                points[9 + index] = if heitan {
+                    at_local(sign * 8.24, 1.3, 13.03)
+                } else {
+                    at_local(sign * 7.2, 1.32, 12.)
+                }
+                .into();
+                continue;
+            }
+            if heitan {
+                self.sweep(base, tip, 7.65, 2.42, fur(8.));
+                self.sweep(
+                    base.mix(tip, 0.42) + front * 4.45,
+                    base.mix(tip, 0.79) + front * 3.24,
+                    2.86,
+                    1.04,
+                    if self.coat.custom_ear {
+                        self.coat.ear
+                    } else {
+                        paint(229., 144., 152., 1.)
+                    },
+                );
+                for j in [0., 1.] {
+                    let root = at_local(sign * 7.5, 7.52 + 1.54 * j, 11.83);
+                    let end = at_local(
+                        sign * (19.6 - 1.2 * j),
+                        7.6 + 4.2 * j - 1.1 * action.probe,
+                        10.4,
+                    );
+                    self.sweep(root, end, 0.26, 0.115, paint(95., 99., 113., 1.));
+                }
                 continue;
             }
             self.sweep(base, tip, 7.0, 1.85, fur(8.));
@@ -432,12 +520,11 @@ impl Volume {
             );
             for i in 0..2 {
                 let j = i as f32;
-                self.link(
-                    at_local(5.8 * sign, 6.4 + 1.53 * j, 11.8),
-                    at_local(sign * (17.8 - j), 6.7 + 4.65 * j, 10.5),
-                    0.235,
-                    SILVER,
-                );
+                let root = at_local(5.8 * sign, 6.4 + 1.53 * j, 11.8);
+                let bend = at_local(11.9 * sign, 5.94 + 3.02 * j, 11.75);
+                let tip = at_local(sign * (18.2 - j), 6.8 + 4.3 * j - 0.76 * action.probe, 10.5);
+                self.link(root, bend, 0.24, SILVER);
+                self.sweep(bend, tip, 0.235, 0.13, SILVER);
             }
         }
         if GUIDE {
@@ -466,32 +553,46 @@ impl Volume {
                 }
             }
         }
-        self.solid(
-            at_local(0., 5.35, 13.1),
-            axes,
-            V(1.36, 0.87, 0.77),
-            self.coat.nose,
-        );
+        if heitan {
+            let color = if self.skin.nose.is_some() {
+                self.coat.nose
+            } else {
+                paint(245., 151., 157., 5.)
+            };
+            self.solid(nose, axes, V(1.48, 0.98, 0.81), color);
+            // Two short curves below the nose turn with the skull.
+            for s in [-1., 1.] {
+                let a = at_local(0., 6.04, 13.7);
+                let b = at_local(s * 1.12, 7.04, 13.1);
+                let c = at_local(s * 2.65, 6.45, 13.22);
+                let ink = paint(3., 3., 6., 0.);
+                self.sweep(a, b, 0.32, 0.41, ink);
+                self.sweep(b, c, 0.41, 0.18, ink);
+            }
+        } else {
+            self.solid(nose, axes, V(1.36, 0.87, 0.77), self.coat.nose);
+        }
         // Keep the gape, teeth and tongue in skull space so that turning
         // away naturally hides the far side of the mouth.
+        let muzzle = if heitan { 1.18 } else { 0. };
         if action.jaw > 0.025 {
             let j = action.jaw;
             self.solid(
-                at_local(0., 6.9 + 1.6 * j, 11.),
+                at_local(0., 6.9 + 1.6 * j, 11. + muzzle),
                 axes,
                 V(2.9 + 1.8 * j, 0.44 + 3.55 * j, 1.55),
                 paint(57., 21., 34., 0.),
             );
             self.solid(
-                at_local(0., 7.1 + 3.4 * j, 11.5),
+                at_local(0., 7.1 + 3.4 * j, 11.5 + muzzle),
                 axes,
                 V(2.47 * j, 1.16 * j, 1.),
                 PINK,
             );
             for x in [-2.4, 2.4] {
                 self.sweep(
-                    at_local(x, 6.9, 12.2),
-                    at_local(x * 0.88, 6.9 + 2.3 * j, 12.2),
+                    at_local(x, 6.9, 12.2 + muzzle),
+                    at_local(x * 0.88, 6.9 + 2.3 * j, 12.2 + muzzle),
                     0.88 * j,
                     0.15 * j,
                     paint(255., 245., 222., 2.),
@@ -501,8 +602,8 @@ impl Volume {
         if action.tongue > 0.02 {
             let l = action.tongue;
             self.sweep(
-                at_local(0., 7., 11.4),
-                at_local(0.8 * l, 7. + 5.3 * l, 12.2 + 2.1 * l),
+                at_local(0., 7., 11.4 + muzzle),
+                at_local(0.8 * l, 7. + 5.3 * l, 12.2 + 2.1 * l + muzzle),
                 1.7 * l,
                 1.35 * l,
                 paint(241., 118., 147., 3.),
@@ -529,15 +630,17 @@ impl Volume {
         joints: Joints,
         points: &mut [[f32; 3]],
     ) {
-        self.bank = (p.roll as f32
-            + 0.18 * p.dizzy as f32 * (17. * p.time as f32).sin()
-            + 0.19 * p.lean as f32)
-            .sin_cos();
         let arch = joints.spine.to_radians();
         let (t, a) = (p.time as f32, p.step as f32);
         let rest = posture::ease(p.nap as f32);
         let nap = posture::ease((p.nap as f32 - 0.19) / 0.81);
         let c = p.cat;
+        let heitan = c.heitan;
+        // Damp both amplitude and frequency so the ears can follow.
+        let (wobble, rate) = if heitan { (0.105, 11.) } else { (0.18, 17.) };
+        self.bank =
+            (p.roll as f32 + wobble * p.dizzy as f32 * (rate * t).sin() + 0.19 * p.lean as f32)
+                .sin_cos();
         let tuck = (p.tuck as f32).max(p.lift as f32 * 0.68);
         let grip = p.grip as f32;
         let squash = p.squash as f32;
@@ -545,6 +648,15 @@ impl Volume {
         let cycle = Stride::new(p, run);
         let f = V::heading(p.spine as f32);
         let right = f.right();
+        if !GUIDE && heitan && rest > 0. {
+            // A folded, thicker tail changes the projected centre of mass.
+            // Counter the lost silhouette in the camera only, leaving the
+            // physical support, animation root and cursor targets at rest.
+            // The extra term fades once the far-side rump has turned in.
+            let crossing = (-f.0).max(0.) * 4. * rest * (1. - rest);
+            let folded = 0.8 + f.0 * (0.52 - 1.38 * f.2);
+            self.center.0 += self.zoom * (1.25 * crossing * (1. - f.2) - rest * folded);
+        }
         let hind = V::heading(p.tail as f32);
         let stride = cycle.extension;
         // Raise the pelvis when legs grow, keeping the ground plane and
@@ -560,20 +672,22 @@ impl Volume {
                 + 1.75 * stride
                 + 3.5 * c.back
                 + 5.8 * p.stretch
+                + 8.6 * c.nod
                 + 3. * c.lick
                 + 0.94 * c.tongue
                 - 2. * c.jaw)
             + f * (1.35 * stride + 1.5 * p.stretch - 4.1 * c.back - 3.4 * c.lick)
-            + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank - 3.5 * c.turn);
+            + right * (run * a.sin() * 0.73 - 3.9 * cycle.bank - 3.5 * c.turn + 0.75 * c.support);
         let shoulder = Y
             * (y + 1.4
                 + run * 1.55 * (a - 0.19).sin()
                 + 5.3 * p.stretch
+                + 3.1 * c.nod
                 + 0.46 * breath
                 + 2.8 * c.back
                 - 2.4 * c.arch)
             - f * (8. + 5.4 * c.back)
-            - right * (2.6 * cycle.bank);
+            - right * (2.6 * cycle.bank - c.support);
         let length =
             12. + run * (2.9 + 2.4 * cycle.gallop) + stride * 6.65 + 6. * p.stretch - 4.2 * c.coil;
         let hips = (shoulder - f * (length * body) - hind * 4.
@@ -583,6 +697,25 @@ impl Volume {
                 + 15. * p.stretch
                 + 1.8 * c.arch))
             .mix(shoulder - f * 5. - right * 8., tuck * 0.65);
+        let (head, shoulder, hips) = if heitan {
+            // Load the front during contact, then let the pelvis absorb
+            // the landing. Both terms vanish before recovery. Sideways
+            // kneading is carried by the neck, never by the planted paw.
+            let (phase, weight) = c.touchdown;
+            let settle = |start, end| {
+                weight * posture::ease((phase - start) / 0.11) * posture::ease((end - phase) / 0.17)
+            };
+            let impact = settle(0.51, 0.79);
+            let rebound = settle(0.64, 0.94);
+            let lead = 0.58 * c.knead.0 + 0.4 * c.ear * (1. - c.landing);
+            (
+                head + Y * (0.58 * impact - 0.72 * rebound - 0.62 * p.grip as f32) - right * lead,
+                shoulder + Y * (0.9 * impact - 0.71 * rebound),
+                hips + Y * (1.18 * rebound - 0.47 * impact),
+            )
+        } else {
+            (head, shoulder, hips)
+        };
         // The walking origin follows the head. Align the folded pose to
         // the standing support so curling never drags the body towards it.
         let (hips, shoulder, head, bed) = if rest > 0. {
@@ -630,10 +763,20 @@ impl Volume {
             - Y * (1.77 + 3.18 * flex + 0.36 * breath + 0.89 * ripple + 12.5 * c.arch)
             - right * (1.85 * cycle.bank + 0.64 * run * (a - 0.8).sin() - 5.1 * c.turn);
         let waist = waist.mix(V(-1., 2.5 + 0.54 * breath, -11.) + bed, rest);
-        let rib =
-            10.08 + 1.02 * flex - 0.85 * p.stretch + 0.34 * breath + 1.4 * c.arch + 1.6 * rest;
-        let rump = 11.37 - 0.65 * stride + 1.6 * rest;
-        let chest = 10.62 - 0.52 * stride;
+        // Gather under the chest, then narrow through the airborne stride.
+        // Keep the feet and the follower's anchor independent of this volume.
+        let fullness = if heitan {
+            1.66 + 0.75 * squash - 0.43 * stride - 0.31 * c.arch - 0.83 * rest
+        } else {
+            0.
+        };
+        let rib = 10.08 + 1.02 * flex - 0.85 * p.stretch
+            + 0.34 * breath
+            + 1.4 * c.arch
+            + 1.6 * rest
+            + fullness;
+        let rump = 11.37 - 0.65 * stride + 1.6 * rest + fullness * 0.87;
+        let chest = 10.62 - 0.52 * stride + fullness;
         let lumbar = hips.mix(waist, 0.67);
         let thorax = waist.mix(shoulder, 0.33);
         let lumbar_r = rump * 0.22 + rib * 0.78;
@@ -643,15 +786,26 @@ impl Volume {
             points[..6]
                 .copy_from_slice(&[hips, lumbar, crest, thorax, shoulder, head].map(Into::into));
         } else {
-            self.sweep(hips, lumbar, rump, lumbar_r, COAT);
-            self.sweep(lumbar, crest, lumbar_r, rib, fur(3.7));
-            self.sweep(crest, thorax, rib, thorax_r, fur(3.7));
-            self.sweep(thorax, shoulder, thorax_r, chest, fur(3.7));
+            if heitan {
+                // The spine bulges at its crest. Two overlapping sweeps
+                // share a tangent there and eliminate stacked joint rims.
+                self.sweep(hips, crest, rump, rib, COAT);
+                self.sweep(crest, shoulder, rib, chest, fur(6.1));
+            } else {
+                self.sweep(hips, lumbar, rump, lumbar_r, COAT);
+                self.sweep(lumbar, crest, lumbar_r, rib, fur(3.7));
+                self.sweep(crest, thorax, rib, thorax_r, fur(3.7));
+                self.sweep(thorax, shoulder, thorax_r, chest, fur(3.7));
+            }
             if self.skin.body.is_some() {
                 self.paint_torso(hips, crest, shoulder, rib);
             }
             // The neck follows the head even in a deep bow or a custom pose.
-            self.sweep(shoulder, head - f * 2., 10.25, 10.8, fur(4.5));
+            if heitan {
+                self.sweep(shoulder, head - f * 2., chest, 12.9, fur(7.4));
+            } else {
+                self.sweep(shoulder, head - f * 2., 10.25, 10.8, fur(4.5));
+            }
         }
         // Undo the camera's depth foreshortening for ground travel. Keep the
         // heel independent of the up/down and fore/aft motion of the torso.
@@ -662,6 +816,9 @@ impl Volume {
             for s in [-1., 1.] {
                 let base = if rear { hips } else { shoulder };
                 let axis = right.mix(X, rest.max(c.ball).max(p.wash));
+                let lead = !rear && (s > 0.) == (p.paw >= 0);
+                let reach = if lead { p.hit as f32 } else { 0. };
+                let fold = if lead { c.wrist } else { 0. };
                 let root = base + axis * (s * 5.35) + Y * 2.85;
                 // In camera coordinates the near side is -right when facing east.
                 let step = cycle.foot(rear, -s);
@@ -670,7 +827,8 @@ impl Volume {
                 // stay planted and absorb the retreat through the elbows.
                 let stance = root
                     + f * ((if rear { -1.6 } else { 1.8 }) + 5.4 * c.back)
-                    + Y * (20.5 - root.1);
+                    + Y * (20.5 - root.1)
+                    - right * c.support;
                 let track =
                     f * (if rear {
                         -30. - length * (body - 1.)
@@ -689,6 +847,11 @@ impl Volume {
                     + Y * (if rear { flight * 3.35 } else { 0. });
                 if !rear {
                     foot = foot + f * (19. * p.stretch) - Y * (1.5 * p.stretch);
+                    // The opposite paw stays planted while this wrist folds.
+                    let (reach, lift) = c.knead;
+                    if s * reach > 0. {
+                        foot = foot + f * (14.8 * reach.abs()) - Y * (9.4 * lift);
+                    }
                     if s < 0. && p.wash > 0. {
                         // The raised wrist slides from muzzle to ear. A
                         // second pass over the same arc cleans the cheek.
@@ -700,18 +863,39 @@ impl Volume {
                         foot = posture::bat(p, foot, s);
                     }
                 }
-                let reach = if !rear && (s > 0.) == (p.paw >= 0) {
-                    p.hit as f32
-                } else {
-                    0.
-                };
-                foot = foot.mix(
-                    head + V::heading(p.face as f32) * (24. + 2.2 * c.probe)
-                        + right * (s * 5.)
-                        + Y * (3. + 5.6 * c.probe - 5.4 * c.back * (1. - c.probe)),
-                    reach,
-                );
+                // A feline shoulder glides forward before the elbow opens.
+                // Keep the three supporting feet in world space. A raised
+                // wrist follows a higher arc than the withdrawing toes.
+                let root = root + f * (5.6 * reach + 1.7 * fold) + Y * (1.45 * reach);
+                if lead {
+                    let direction = f.mix(V::heading(p.face as f32), 0.55).unit();
+                    let target = head
+                        + direction * (18.8 + 1.4 * c.probe)
+                        + right * (s * 6.)
+                        + Y * (11.9 + 3.4 * c.probe + 2.5 * c.landing);
+                    foot = foot.mix(target, reach) - Y * (6.6 * fold) + axis * (s * 1.6 * fold);
+                } else if !rear && c.landing > 0. {
+                    foot = foot + f * (12.6 * c.landing) - Y * (3.6 * c.landing);
+                }
                 foot = foot.mix(root + f * 6. + Y * 5., tuck);
+                let (phase, weight) = c.touchdown;
+                if weight > 0. {
+                    // The two forefeet take the impact before the heels.
+                    // Lock to a torso-independent floor target through the
+                    // compression, then lift one wrist at a time to recover.
+                    let (contact, release, ahead) = if rear {
+                        (0.66, 0.78, -11. - 12. * body)
+                    } else if lead {
+                        (0.57, 0.71, 5.4)
+                    } else {
+                        (0.61, 0.75, 2.1)
+                    };
+                    let catch = posture::ease((phase - contact + 0.16) / 0.16);
+                    let retract = posture::ease((phase - release) / 0.18);
+                    let lift = 4. * (1. - catch) + 13. * retract * (1. - retract);
+                    let target = f * ahead + right * (s * 5.35) + Y * (20.5 - lift);
+                    foot = foot.mix(target, weight * catch * (1. - retract));
+                }
                 let folded = if rear {
                     V(-8. + 3. * s, 11., 8.)
                 } else {
@@ -722,13 +906,24 @@ impl Volume {
                     root + Y * (14. * legs) + f * (if rear { -4. } else { 5. }) + right * (s * 1.7),
                     grip,
                 );
+                let hinge = if heitan {
+                    if rear {
+                        2.65
+                    } else {
+                        -1.97
+                    }
+                } else if rear {
+                    3.85
+                } else {
+                    -2.45
+                };
                 let knee = root.mix(foot, 0.49)
-                    + f * (if rear { 3.85 } else { -2.45 })
+                    + f * hinge
                         * (1. + lift * 0.7 + 0.74 * step.fold)
                         * (1. - 0.48 * c.arch)
                         * (1. - rest)
                     + axis * (s * (0.65 + lift))
-                    + Y * (3.6 * reach + 2. * p.wash);
+                    + Y * (3.9 * reach - 3.5 * fold + 2. * p.wash);
                 let (knee, foot) = if swing == 0. {
                     (knee, foot)
                 } else {
@@ -748,20 +943,63 @@ impl Volume {
                 let high = root.mix(knee, 0.69);
                 let low = knee.mix(foot, 0.39);
                 let bend = (high + low + knee * 2.) * 0.25;
-                let upper = if rear { 6.8 } else { 5.75 };
-                self.sweep(root - Y * 1.6, high, upper, 4.76, fur(7.2));
-                self.sweep(high, bend, 4.76, 4.32, fur(2.6));
-                self.sweep(bend, low, 4.32, 3.85, fur(2.2));
-                self.sweep(low, foot, 3.85, 3.68, fur(2.2));
+                if heitan {
+                    let upper = if rear { 7.42 } else { 6.26 };
+                    self.sweep(root - Y * 1.6, bend, upper, 5.05, fur(6.9));
+                    let wrist =
+                        low.mix(foot, 0.46) - Y * (1.86 * fold + 1.4 * reach + 1.27 * step.fold);
+                    self.sweep(bend, wrist, 5.05, 3.95, fur(3.2));
+                    self.sweep(wrist, foot, 3.95, 3.74, fur(2.2));
+                } else {
+                    let upper = if rear { 6.8 } else { 5.75 };
+                    self.sweep(root - Y * 1.6, high, upper, 4.76, fur(7.2));
+                    self.sweep(high, bend, 4.76, 4.32, fur(2.6));
+                    self.sweep(bend, low, 4.32, 3.85, fur(2.2));
+                    if reach > 0. || fold > 0. {
+                        let wrist = low.mix(foot, 0.64) - Y * (2.6 * fold + 1.35 * reach);
+                        let width = 3.78 - 0.70 * reach - 0.34 * fold;
+                        self.sweep(low, wrist, 3.85, width, fur(1.62));
+                        self.sweep(wrist, foot, width, 3.68, fur(1.45));
+                    } else {
+                        self.sweep(low, foot, 3.85, 3.68, fur(2.2));
+                    }
+                }
                 let (sn, cs) = (0.82 * step.fold * (1. - grip) * (1. - reach) - swing).sin_cos();
                 let mut toe = (f * cs + Y * sn).mix(Z, rest);
                 if !rear {
                     toe = toe
                         .mix(X * s, c.ball * c.bat)
                         .mix(-Y, p.wash * (if s < 0. { 1. } else { 0. }))
-                        .mix(V::heading(p.face as f32) - Y * 0.34, c.probe * reach);
+                        .mix(V::heading(p.face as f32) + Y * 0.26, reach)
+                        .mix(Y, fold * 0.84);
                 }
-                self.sweep(foot, foot + toe * 2.14, 3.68, 3.73, fur(1.55));
+                if heitan {
+                    let load = (squash + 0.28 * c.landing).min(1.) * (1. - lift);
+                    let pad = foot + toe * 1.85 - Y * 0.33;
+                    // A soft oval mitten flattens under weight without
+                    // sinking below the floor. Toe direction still follows
+                    // a folded wrist or a sideways reach for the ball.
+                    self.solid(
+                        pad,
+                        [f, right, Y],
+                        V(4.76 + load * 0.45, 4.2 + load * 0.55, 4.03),
+                        fur(2.2),
+                    );
+                } else {
+                    self.sweep(foot, foot + toe * 2.14, 3.68, 3.73, fur(1.55));
+                }
+                if reach > 0. && self.zoom > 1.6 {
+                    let amount = posture::ease(reach);
+                    // Three overlapping toe volumes, never three detached
+                    // spheres. Pad width eases open near contact.
+                    for j in [-1.0_f32, 0., 1.] {
+                        let end = foot
+                            + toe * (2.1 + amount * (2.5 - 0.62 * j.abs()))
+                            + axis * (j * 2.22 * amount)
+                            + Y * (0.61 * amount);
+                        self.oval(end, V(1.96, 1.97, 1.96), fur(0.45));
+                    }
+                }
             }
         }
 
@@ -785,8 +1023,8 @@ impl Volume {
             radius = next;
         }
         let raise = arch + joints.head.to_radians();
-        if GUIDE {
-            self.head::<true>(head, p, rest, run, raise, points);
+        if GUIDE || (heitan && self.skin.collar.is_none()) {
+            self.head::<GUIDE>(head, p, rest, run, raise, points);
             return;
         }
         let collar = (head + Y * 7.65 - f * 4.3).mix(shoulder, nap);
@@ -813,7 +1051,9 @@ impl Volume {
     }
     pub fn draw(&mut self, dst: &mut PixmapMut<'_>, p: &Pose, x: f32, y: f32, outline: bool) {
         let scale = p.scale.clamp(0.1, 10.);
-        let ss = if scale < 2.2 { 2usize } else { 1 };
+        let detailed =
+            p.rig_phase >= 1. && u64::from(dst.width()) * u64::from(dst.height()) <= 640 * 420;
+        let ss = if scale < 2.2 || detailed { 2usize } else { 1 };
         let extra = self.rig.as_deref().map_or(0., |rig| {
             let (body, _, tail) = rig.proportions();
             ((body - 1.).max(0.) + (tail - 1.).max(0.)) * 36.
@@ -853,7 +1093,7 @@ impl Volume {
             .map(|rig| rig.pose(p))
             .unwrap_or_default();
         self.cat::<false>(p, scale, joints, &mut []);
-        self.light_coat();
+        self.light_coat(p.cat.heitan);
         if ss == 2 {
             self.composite::<2>(dst, left as usize, top as usize, outline);
         } else {
@@ -1038,6 +1278,15 @@ mod tests {
 
     #[test]
     fn sleep_silhouette_stays_near_its_standing_center() {
+        check_sleep_silhouette(false);
+    }
+
+    #[test]
+    fn heitan_sleep_silhouette_stays_near_its_standing_center() {
+        check_sleep_silhouette(true);
+    }
+
+    fn check_sleep_silhouette(heitan: bool) {
         let mut volume = Volume::default();
         let mut frame = Pixmap::new(192, 192).unwrap();
         let mut centroid = |p: &Pose| {
@@ -1063,6 +1312,7 @@ mod tests {
                 time: 3.,
                 ..Pose::default()
             };
+            p.cat.heitan = heitan;
             let start = centroid(&p);
             for k in 1..=32 {
                 p.nap = k as f64 / 32.;
@@ -1251,12 +1501,19 @@ mod tests {
 
     #[test]
     fn palette_does_not_change_the_rig_and_can_be_reset() {
+        for heitan in [false, true] {
+            check_palette(heitan);
+        }
+    }
+
+    fn check_palette(heitan: bool) {
         let mut v = Volume::default();
-        let pose = Pose {
+        let mut pose = Pose {
             face: 1.14,
             scale: 2.,
             ..Default::default()
         };
+        pose.cat.heitan = heitan;
         let render = |v: &mut Volume| {
             let mut image = Pixmap::new(240, 240).unwrap();
             v.draw(&mut image.as_mut(), &pose, 120., 120., false);
@@ -1275,7 +1532,7 @@ mod tests {
             }
             v.set_coat(&pet);
             let changed = render(&mut v);
-            assert!(default.data() != changed.data());
+            assert!(default.data() != changed.data(), "heitan={heitan}, target={target}");
             assert!(default.data().iter().skip(3).step_by(4).eq(changed
                 .data()
                 .iter()

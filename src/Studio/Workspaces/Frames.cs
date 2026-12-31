@@ -23,11 +23,10 @@ namespace MouseFeat
                 GuideCaption="画布、分镜、帧数与 AI 提示词";
                 KitCaption="离线绘制工具与空白帧条";
             }
-            internal override int Count(Studio owner){return owner.originals.Length+2;}
+            internal override int Count(Studio owner){return owner.originals.Length+1;}
             internal override void Populate(Studio owner,string query)
             {
                 foreach(var item in owner.originals)owner.AddCard(item,0,null,false,query);
-                owner.AddCard(owner.originals[0],1,null,false,query);
                 owner.AddCard(owner.originals[0],2,null,false,query);
             }
             internal override Pet Example(Studio owner,Options opt)

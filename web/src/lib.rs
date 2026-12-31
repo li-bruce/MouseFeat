@@ -407,7 +407,9 @@ impl Player {
         self.pixels.resize(size, 0);
         self.pixels.fill(0);
         let mut dst = PixmapMut::from_bytes(&mut self.pixels, w, h).unwrap();
-        let mut p = self.pose;
+        // Switching coats preserves Heitan's silhouette, anchor and gait.
+        // The pose copy keeps the change local to this renderer.
+        let mut p = self.pose.heitan();
         feline::follow_drag(&mut p, self.motion.chasing());
         p.scale = scale;
         // A gallery turntable rotates only the rendered copy. The pointer,

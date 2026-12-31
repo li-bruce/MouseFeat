@@ -49,10 +49,10 @@ namespace MouseFeat
             Btn("BrowsePets").Click+=(s,e)=>Try(()=>ShowHub(Hub.Library));
             Btn("StartCreate").Click+=(s,e)=>Try(()=>ShowHub(Hub.Create));
             Btn("LearnLink").Click+=(s,e)=>Try(()=>ShowHub(Hub.Learn));
-            Btn("StartPlay").Click+=(s,e)=>Try(()=>Choose(originals[0],false,1));
+            Btn("StartPlay").Click+=(s,e)=>Try(()=>{Choose(DefaultCat,false);Play(8);});
             Btn("StartAI").Click+=(s,e)=>Try(AssistantForCat);
             Btn("CreateAI").Click+=(s,e)=>Try(AssistantForCat);
-            Btn("CreateSkin").Click+=(s,e)=>Try(()=>{Choose(originals[0],false);Tab(true);});
+            Btn("CreateSkin").Click+=(s,e)=>Try(()=>{Choose(DefaultCat,false);Tab(true);});
             Btn("CreateImport").Click+=(s,e)=>Try(ChooseFile);
             Btn("CreateMotion").Click+=(s,e)=>Try(OpenMotionLesson);
             Get<Image>("ArtShelf").Source=ShortcutArt.Picture("library");
@@ -70,7 +70,7 @@ namespace MouseFeat
             // Resolve by identity, never by the first card in a filtered shelf.
             bool models=Active3D();
             int mode=Array.IndexOf(SceneKeys,committed.Scene);
-            var current=mode>0?originals[0]:library.FirstOrDefault(p=>Same(p.Name,committed.Selected));
+            var current=mode>0?originals[0]:committed.FullCat?fullCat:library.FirstOrDefault(p=>Same(p.Name,committed.Selected));
             if(current==null)throw new InvalidDataException("在本地库找不到当前桌宠。请先导入原作品。");
             var value=mode>0?current:catalog.Resolve(current);
             if(models!=is3D)ChangeWorkspace(models,Hub.Start);
@@ -78,7 +78,7 @@ namespace MouseFeat
         }
         void AssistantForCat()
         {
-            Choose(originals[0],false);
+            Choose(DefaultCat,false);
             OpenAssistant();
         }
         void OpenMotionLesson()
@@ -105,7 +105,9 @@ namespace MouseFeat
                     if(playMode!=is3D){
                         var art=Get<Border>("Panorama");
                         if(!(art.Background is DrawingBrush))art.Background=HomeArt.Landscape();
-                        Get<Image>("PlayArt").Source=ScenePortrait(1,null,3);
+                        Label("PlayTitle").Text=DefaultCat.Name;
+                        Label("PlayIntro").Text=is3D?"完整版 · 移动鼠标，试试追逐与扑击。":"移动鼠标，让墨团跟着你。";
+                        Get<Image>("PlayArt").Source=is3D?FullCatPortrait(3):Stage.Portrait(DefaultCat,0,0,false,"",3);
                         playMode=is3D;
                     }
                     break;
@@ -124,7 +126,7 @@ namespace MouseFeat
         {
             if(studyMode==is3D)return;
             Label("MotionToolTitle").Text=is3D?"关节与关键帧":"逐帧动画";
-            Label("StudyCaption").Text=is3D?"墨团  /  探爪关键帧":"墨团  /  探爪选帧";
+            Label("StudyCaption").Text=is3D?"黑炭  /  探爪关键帧":"墨团  /  探爪选帧";
             Label("AssetToolTitle").Text=is3D?"导入自己的模型":"导入自己的画稿";
             Label("AssetToolCaption").Text=is3D?"GLB 模型、骨架配置与完整作品":"PNG、帧包与 Aseprite 图集";
             var strip=Get<UniformGrid>("StudyFrames");
@@ -222,20 +224,20 @@ namespace MouseFeat
                         "应用到桌面","在「跟随与显示」调节大小与间距，点「应用到桌面」。双击托盘图标可以再打开工坊。",
                         "打开桌宠库",()=>ShowHub(Hub.Library));break;
                 case 1:
-                    Lesson("create",is3D?"为墨团调整探爪姿态":"检查一段逐帧动作",is3D?"拖动网格旋转视角，拖动圆点调整关节。":"每帧保持相同的画布大小与脚底基线。",
+                    Lesson("create",is3D?"为黑炭调整探爪姿态":"检查一段逐帧动作",is3D?"拖动网格旋转视角，拖动圆点调整关节。":"每帧保持相同的画布大小与脚底基线。",
                         "打开动作示例","下方按钮会直接打开「必备动作 → 探爪」。点动作名编辑，点右侧三角形试播。",
                         is3D?"编辑关键帧":"逐帧检查",is3D?"在时间轴选中一帧，拖动关节或输入角度。插入补间后播放检查过渡。":"点「上一帧」和「下一帧」检查动作，回到播放状态后切换速度观察衔接。",
                         "复用动作","点「动作编辑」，配置触发事件。可单独导出动作，也可另存成新的桌宠。",
                         "打开探爪示例",OpenMotionLesson);break;
                 case 2:
                     Lesson("ai","从一句话开始创作",is3D?"试试「生成一个点头动作」":"试试「暖橘色的猫，戴蓝色蝴蝶结」",
-                        "打开墨团的 AI 创作",is3D?"点「本地指令」可生成点头、挥爪等动作。在关节页选中一帧，也可点「AI 微调此帧」。":"点「填入示例」查看配色和事件方案。也可以复制任务，再粘贴外部模型的方案。",
+                        "打开"+DefaultCat.Name+"的 AI 创作",is3D?"点「本地指令」可生成点头、挥爪等动作。在关节页选中一帧，也可点「AI 微调此帧」。":"点「填入示例」查看配色和事件方案。也可以复制任务，再粘贴外部模型的方案。",
                         "按需连接云端","点「接口设置」填写模型和密钥。点「云端生成」后，服务会收到描述与相关配置。",
                         "检查并保存","查看预览后，选「用于草稿」继续编辑，或「保存到个人库」留下副本。",
                         "打开 AI 创作",AssistantForCat);break;
                 case 3:
                     Lesson("library","导入自己的作品",is3D?"GLB  ·  .rig.json  ·  .pet.json":"PNG  ·  ZIP  ·  Aseprite JSON",
-                        "准备文件",is3D?"从 Blender 导出带有蒙皮与动作的 GLB。墨团的关键帧可使用 .rig.json。":"准备透明 PNG、按动作命名的 ZIP 帧包，或同名的 Aseprite JSON 与 PNG。",
+                        "准备文件",is3D?"从 Blender 导出带有蒙皮与动作的 GLB。黑炭的关键帧可使用 .rig.json。":"准备透明 PNG、按动作命名的 ZIP 帧包，或同名的 Aseprite JSON 与 PNG。",
                         "检查动作","从桌宠库点导入，核对待机、移动、点击与拖动。按需要调整素材与事件映射。",
                         "保存与分享","另存为个人作品。导出完整作品使用 .pet.json，单个动作使用 .motion.json。",
                         "查看制作指南",()=>workspace.Guide(this));break;

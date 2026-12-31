@@ -118,7 +118,7 @@ namespace MouseFeat
             Get<FrameworkElement>("ChaseBar").Visibility=scene==0?Visibility.Collapsed:Visibility.Visible;
             if(sample){samplePet=null; sampleOptions=null;}
             Label("PetName").Text=scene==0?pet.Name:SceneTitle;
-            Label("PetType").Text=scene!=0?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":CustomPicture(pet)?"PNG 贴纸":is3D?"3D 关节":"2D 实时";
+            Label("PetType").Text=PetTypeLabel;
             Btn("Export").Visibility=scene==0?Visibility.Visible:Visibility.Collapsed;
             Btn("Remove").Visibility=(!imported && scene==0 && Personal(baseline)) ||
                 (scene!=0 && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;
@@ -161,6 +161,11 @@ namespace MouseFeat
             for(int i=0;i<ArrivalIds.Length;i++)
                 arrivalRows[i]=WeightControl("ArrivalRows",ArrivalKeys[i],ArrivalNames[i],ArrivalIds[i],true);
             foreach(string key in new[]{"Delay","Interval"})Get<Slider>(key).ValueChanged+=(s,e)=>ActivityChanged();
+            foreach(string key in new[]{"WanderEnabled","CuriousEnabled"}){
+                var toggle=Get<CheckBox>(key);
+                toggle.Checked+=(s,e)=>ActivityChanged();
+                toggle.Unchecked+=(s,e)=>ActivityChanged();
+            }
             int mode=0;
             foreach(string key in new[]{"ModeOff","ModeAuto","ModeFree"}){
                 int index=mode++;
@@ -169,8 +174,9 @@ namespace MouseFeat
             Btn("IdleGroup").Click+=(s,e)=>Try(()=>SelectActivity(false));
             Btn("ArrivalGroup").Click+=(s,e)=>Try(()=>SelectActivity(true));
             Btn("ResetActivity").Click+=(s,e)=>Try(()=>{
-                if(showingArrival)ActivityPolicy.CopyArrival(options,new Options());
-                else ActivityPolicy.CopyIdle(options,new Options());
+                var defaults=SimpleCat?CaseOptions(baseline,false,0,null,true,true):new Options();
+                if(showingArrival)ActivityPolicy.CopyArrival(options,defaults);
+                else ActivityPolicy.CopyIdle(options,defaults);
                 SelectActivity(showingArrival);
             });
             Btn("DisableArrival").Click+=(s,e)=>Try(()=>{
@@ -223,6 +229,8 @@ namespace MouseFeat
             fillingActivity=true;
             Get<Slider>("Delay").Value=options.FreeDelay;
             Get<Slider>("Interval").Value=options.FreeInterval;
+            Get<CheckBox>("WanderEnabled").IsChecked=options.WanderEnabled;
+            Get<CheckBox>("CuriousEnabled").IsChecked=options.CuriousEnabled;
             var values=ActivityPolicy.Weights(options,Feline);
             for(int i=0;i<idleRows.Length;i++){
                 ((DockPanel)idleRows[i].Weight.Parent).Visibility=i<values.Length?Visibility.Visible:Visibility.Collapsed;
@@ -239,17 +247,25 @@ namespace MouseFeat
             if(fillingActivity || options==null)return;
             options.FreeDelay=(int)Get<Slider>("Delay").Value;
             options.FreeInterval=(int)Get<Slider>("Interval").Value;
+            options.WanderEnabled=Get<CheckBox>("WanderEnabled").IsChecked==true;
+            options.CuriousEnabled=Get<CheckBox>("CuriousEnabled").IsChecked==true;
             int count=Feline?idleRows.Length:Clips.FreeStates.Length;
             for(int i=0;i<count;i++)ActivityPolicy.SetWeight(options,ActivityKeys[i],idleRows[i].Value);
             if(Feline)for(int i=0;i<arrivalRows.Length;i++)ActivityPolicy.SetWeight(options,ArrivalKeys[i],arrivalRows[i].Value);
             Label("DelayLabel").Text=options.FreeDelay+" 秒";
             Label("IntervalLabel").Text=options.FreeInterval+" 秒";
             Get<DockPanel>("DelayRow").IsEnabled=options.FreeMode==1;
+            // The shoal has its own swimming controller and never takes land routes.
+            var explore=Get<FrameworkElement>("ExploreOptions");
+            explore.Visibility=scene==2?Visibility.Collapsed:Visibility.Visible;
+            explore.IsEnabled=scene!=2 && options.FreeMode==1;
             Pick(Btn("ModeOff"),options.FreeMode==0); Pick(Btn("ModeAuto"),options.FreeMode==1);
             Pick(Btn("ModeFree"),options.FreeMode==2);
             Label("ModeHint").Text=new[]{
                 "关闭自动播放。手动固定时仍会随机休息。",
-                "停稳后自己玩，在文字边角休息时也会触发。",
+                scene==2?"鱼群在空闲时随机游动。":
+                    options.WanderEnabled || options.CuriousEnabled?"自动探索仅在桌面生效。固定后留在原地。":
+                    "空闲时只做停留动作。勾选下方开关可探索桌面。",
                 "固定休息，按 Ctrl + Alt + F 召回。"}[options.FreeMode];
             int enabled=idleRows.Take(count).Count(w=>w.Value>0);
             int arrivals=arrivalRows.Count(w=>w.Value>0);

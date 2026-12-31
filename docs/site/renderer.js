@@ -2,7 +2,7 @@
 // code runs on the UI thread when the browser lacks transferable canvases.
 let compiled;
 async function compile() {
-  const url = new URL("ink.wasm?v=v0144", import.meta.url);
+  const url = new URL("ink.wasm?v=v0150", import.meta.url);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Missing ink.wasm");
   return WebAssembly.compile(await response.arrayBuffer());
@@ -18,7 +18,7 @@ export async function renderer(canvas) {
   let data, reactions = false;
   return ({dt, x, y, resolution, command, coat, yaw, interactive=false, gestures=false, selecting=false, lift=0, tilt=0, radius=11}) => {
     const start = performance.now();
-    const side = Math.round(172 * resolution);
+    const side = Math.round(184 * resolution);
     if (canvas.width !== side) canvas.width = canvas.height = side;
     // Seed once per live companion. The scripted hero has its own cues.
     if (interactive && !reactions) {

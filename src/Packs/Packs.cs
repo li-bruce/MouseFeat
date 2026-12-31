@@ -23,6 +23,8 @@ namespace MouseFeat
         public string MotionLibrary;
         // Immutable wire data keeps Pet.Copy() independent during a paint edit.
         public string Coat;
+        // Library identity is local. A .pet.json can never claim a built-in slot.
+        internal bool FullCat;
         internal bool IsMesh { get { return !String.IsNullOrEmpty(Mesh); } }
 
         public Pet Copy() { return (Pet)MemberwiseClone(); }
@@ -49,10 +51,12 @@ namespace MouseFeat
         }
         public int Size = 100, Distance = 12, Response = 70, Sleep = 12;
         public bool Outline = true, Gestures = true, Economy = true, Cat3D = false;
+        public bool FullCat;
         public bool ChasePlay = false;
         public int BoostPercent = 35, PortalClicks = 4;
         public string CatRig = "";
         public int FreeMode=1, FreeDelay=5, FreeInterval=9;
+        public bool WanderEnabled=true, CuriousEnabled=true;
         public int LookWeight=4, StretchWeight=3, GroomWeight=2, PlayWeight=1;
         internal const int DefaultFocusWeight=2;
         public int ArchWeight=1, BallWeight=2, LickWeight=3, FocusWeight=DefaultFocusWeight;
@@ -90,6 +94,38 @@ namespace MouseFeat
         private static string OptionsPath { get { return Path.Combine(Root, "options.json"); } }
 
         public static Pet[] BuiltIns() { return Originals.Select(p => p.Copy()).ToArray(); }
+
+        // The classic 2D palette and imported frame packs still use Originals[0].
+        internal static Pet FullCatPet()
+        {
+            var cat=Originals[0].Copy();
+            cat.Name="黑炭";
+            cat.FullCat=true;
+            return cat;
+        }
+
+        internal static Options FullCatDefaults()
+        {
+            return new Options{Selected="黑炭",Cat3D=true,FullCat=true,ScenePointer="laser",
+                ChasePlay=true,Distance=15,Response=18};
+        }
+
+        // Upgrade the unnamed 3D preset in memory only. Named scenes and
+        // existing personal projects named 黑炭 retain their own identities.
+        internal static Options UpgradeLaser(Options source)
+        {
+            if(!source.Cat3D || source.Scene!="laser" || !String.IsNullOrEmpty(source.SceneName))return source;
+            var value=source.Copy();
+            value.Selected="黑炭";
+            value.FullCat=true;
+            value.Scene="";
+            if(String.IsNullOrEmpty(value.ScenePointer))value.ScenePointer="laser";
+            value.Distance=source.SceneDistance<0?15:source.SceneDistance;
+            value.Response=source.SceneResponse<0?18:source.SceneResponse;
+            value.QuietRadius=source.SceneQuietRadius;
+            value.ChasePlay=true;
+            return value;
+        }
 
         private static Pet ReadBuiltIn(string file)
         {
@@ -184,7 +220,7 @@ namespace MouseFeat
             {
                 // Match the resident's first launch. Keep the plain Options
                 // defaults for old 2D files and drafts that omit Cat3D.
-                if (!File.Exists(OptionsPath)) return new Options { Cat3D = true };
+                if (!File.Exists(OptionsPath)) return FullCatDefaults();
                 var map = ObjectMap(ReadText(OptionsPath, 128*1024), typeof(Options));
                 var value = new Options();
                 if (map.ContainsKey("Selected")) value.Selected = Field<string>(map, "Selected");
@@ -210,10 +246,12 @@ namespace MouseFeat
                 if (map.ContainsKey("Gestures")) value.Gestures = Field<bool>(map, "Gestures");
                 if (map.ContainsKey("Economy")) value.Economy = Field<bool>(map, "Economy");
                 if (map.ContainsKey("Cat3D")) value.Cat3D = Field<bool>(map, "Cat3D");
+                value.FullCat=value.Cat3D && value.Scene=="" && value.Selected=="黑炭" &&
+                    map.ContainsKey("FullCat") && Field<bool>(map,"FullCat");
                 if (map.ContainsKey("ChasePlay")) value.ChasePlay = Field<bool>(map, "ChasePlay");
                 ReadChase(value,map);
                 Validate(value);
-                return value;
+                return UpgradeLaser(value);
             }
             catch (InvalidDataException) { }
             catch (IOException) { }
@@ -421,14 +459,14 @@ namespace MouseFeat
         }
 
         // Write beside the destination, then swap in one step. A failed save leaves the old file intact.
-        internal static void WriteJson(string path, object value, bool overwrite = true)
+        internal static void WriteJson(string path, object value, bool overwrite = true, JavaScriptSerializer serializer = null)
         {
             string target = Path.GetFullPath(path);
             string dir = Directory.CreateDirectory(Path.GetDirectoryName(target)).FullName;
             string temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                File.WriteAllText(temp, Serializer().Serialize(value), Utf8);
+                File.WriteAllText(temp, (serializer??Serializer()).Serialize(value), Utf8);
                 if (overwrite && File.Exists(target)) File.Replace(temp, target, null);
                 else File.Move(temp, target);
             }

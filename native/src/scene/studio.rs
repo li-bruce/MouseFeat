@@ -56,6 +56,7 @@ pub struct Guide {
 
 pub struct Preview {
     scene: Scene,
+    folder: Option<Box<roam::hide::Rehearsal>>,
     guide: Guide,
     live: bool,
     pursuit: bool,
@@ -75,6 +76,10 @@ use handoff::Handoff;
 #[no_mangle]
 pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) -> *mut Preview {
     let empty = std::ptr::null_mut();
+    // Bit 2 marks the built-in full cat. A custom cat with the same name
+    // must still render with its own coat and proportions.
+    let full_cat = mode & 4 != 0;
+    let mode = mode & !4;
     if json.is_null() || !(1..=17 * 1024 * 1024).contains(&len) || !(0..=2).contains(&mode) {
         return empty;
     }
@@ -102,6 +107,7 @@ pub unsafe extern "C" fn mf_preview_new(json: *const u8, len: i32, mode: i32) ->
         Appearance::Shoal
     };
     let view = make_preview(skin, mode);
+    (*view).scene.opt.full_cat = full_cat;
     (*view).coat = coat;
     view
 }
@@ -115,6 +121,7 @@ fn make_preview(skin: Appearance, mode: i32) -> *mut Preview {
     }
     Box::into_raw(Box::new(Preview {
         scene,
+        folder: None,
         guide: Guide::default(),
         live: false,
         pursuit: false,
@@ -319,6 +326,37 @@ pub unsafe extern "C" fn mf_preview_free(ptr: *mut Preview) {
 mod input_tests {
     use super::*;
     use std::ptr::null;
+
+    #[test]
+    fn full_cat_gestures_render_separately_in_the_workshop() {
+        let mut pixels = tiny_skia::Pixmap::new(780,470).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        unsafe {
+            let view = mf_preview_new(CAT.as_ptr(), CAT.len() as i32, 4);
+            assert!(!view.is_null());
+            assert!((*view).scene.opt.full_cat);
+            for id in [0,22,23,26,27,28,29,30] {
+                let mut fingerprint = 0_u64;
+                for phase in [0.25,0.49,0.72] {
+                    pixels.fill(tiny_skia::Color::TRANSPARENT);
+                    let frame = Frame{action:id,cat_3d:1,size:100,rig_phase:5.+phase,
+                        time:phase,delta:1./60.,prop:4,..Default::default()};
+                    (*view).render(&mut pixels.as_mut(),&frame,false);
+                    assert!((*view).folder.is_none());
+                    let mut visible=0;
+                    for (i,px) in pixels.pixels().iter().enumerate(){
+                        if px.alpha()==0 {continue;}
+                        assert!((1..779).contains(&(i%780)) && (1..469).contains(&(i/780)), "clip {id}");
+                        visible+=1;
+                        fingerprint=fingerprint.wrapping_mul(31).wrapping_add(i as u64 + px.red() as u64);
+                    }
+                    assert!(visible>1000);
+                }
+                assert!(seen.insert(fingerprint),"duplicate motion {id}");
+            }
+            mf_preview_free(view);
+        }
+    }
 
     #[test]
     fn guide_tracks_native_anchor_limits_and_legacy_callers() {
@@ -894,6 +932,25 @@ impl Preview {
             pose.rig_phase = 1. + (args.rig_phase - 3.).clamp(0., 0.999999);
             pose.free_phase = pose.rig_phase - 1.;
             scene.draw_actor(dst, Input::default(), &pose, dt, 0, 0);
+            return 255;
+        }
+        if model && args.action == 26 && args.rig_phase < 5. && dst.width() == 780 && dst.height() == 470 {
+            if reset || self.folder.is_none() {
+                self.folder = roam::hide::Rehearsal::new().map(Box::new);
+            }
+            if let Some(folder) = &mut self.folder {
+                folder.advance(t);
+                scene.draw_actor(dst, Input::default(), &folder.pose, dt, 0, 0);
+                folder.mask(dst);
+                return 255;
+            }
+        }
+        // The edited duration changes the rate, never the fraction of the
+        // action shown. This ABI range is reserved for a behavior step.
+        if model && (5.0..6.0).contains(&args.rig_phase) {
+            let mut p = sample(0, t, 4.2 * zoom.min(1.15), w, h);
+            behavior::sample_pose(&mut p, args.action, args.rig_phase - 5.);
+            scene.draw_actor(dst, Input::default(), &p, dt, 0, 0);
             return 255;
         }
         if model && (1.0..2.0).contains(&args.rig_phase) {

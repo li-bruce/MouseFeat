@@ -17,6 +17,11 @@ namespace MouseFeat
         readonly Window win;
         readonly Stage stage;
         readonly Pet[] originals;
+        readonly Pet fullCat=Packs.FullCatPet();
+        Pet DefaultCat { get {return is3D?fullCat:originals[0];} }
+        bool SimpleCat { get {return is3D && scene==0 && !imported && baseline!=null && baseline.Name=="墨团";} }
+        string PetTypeLabel {get{return scene!=0?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":
+            CustomPicture(pet)?"PNG 贴纸":pet.FullCat?"完整版":SimpleCat?"简化版":is3D?"3D 关节":"2D 实时";}}
         readonly List<Pet> library=new List<Pet>();
         readonly Dictionary<string,BitmapSource> portraits=new Dictionary<string,BitmapSource>();
         readonly List<Action> refresh=new List<Action>();
@@ -31,6 +36,14 @@ namespace MouseFeat
         readonly List<Options> presets=new List<Options>(LocalScenes.All());
         static readonly string[] Props={"laser","bait","wand","none"};
         static readonly string[] PropTitles={"激光点","鱼饵","逗猫棒","仅系统指针"};
+        static void PickPetPointer(Options draft,string pointer)
+        {
+            if(draft.ScenePointer==pointer)return; // Refreshing a panel must not enable interaction.
+            draft.ScenePointer=pointer;
+            // The resident only draws props while interaction is active.
+            // Hiding a prop leaves the user's chase rules untouched.
+            if(pointer=="laser" || pointer=="bait" || pointer=="wand")draft.ChasePlay=true;
+        }
         internal int PreviewPointer {get{return stage.PointerCode(PreviewOptions.ScenePointer);}}
         internal bool ShowingQuietZone {get{return stage.ShowQuietZone;}}
         internal double QuietGuideRadius {get{return stage.QuietGuideRadius;}}
@@ -39,12 +52,13 @@ namespace MouseFeat
             SavedName+"  ·  "+(Active3D()?"3D":"2D");}}
         string SceneTitle {get{return String.IsNullOrEmpty(options.SceneName)?SceneTitles[scene]:options.SceneName;}}
         bool NameTaken(string name){
-            return library.Any(x=>Same(x.Name,name)) || presets.Any(x=>Same(x.SceneName,name)) ||
+            return Same(name,fullCat.Name) || Same(name,"黑炭（内置）") ||
+                library.Any(x=>Same(x.Name,name)) || presets.Any(x=>Same(x.SceneName,name)) ||
                 SceneTitles.Skip(1).Any(x=>Same(x,name));
         }
         static readonly string[] SceneKeys={"","laser","fish"};
-        static readonly string[] SceneTitles={"","黑猫追激光","鱼群追饵"};
-        bool Personal(Pet p) {return !originals.Any(x=>Same(x.Name,p.Name));}
+        static readonly string[] SceneTitles={"","激光追逐","鱼群追饵"};
+        bool Personal(Pet p) {return !p.FullCat && !originals.Any(x=>Same(x.Name,p.Name));}
         string SavedName {
             get {int n=Array.IndexOf(SceneKeys,committed.Scene); return n>0?(String.IsNullOrEmpty(committed.SceneName)?SceneTitles[n]:committed.SceneName):committed.Selected;}
         }
@@ -77,7 +91,7 @@ namespace MouseFeat
         public Studio(Pet[] builtin,Pet[] personal,Options initial,Action<Pet,Options> applied,Action toggle,bool? initialWorkspace=null)
         {
             originals=builtin; library.AddRange(builtin); library.AddRange(personal??catalog.Scan());
-            select=applied; pause=toggle; committed=initial.Copy(); options=initial.Copy();
+            select=applied; pause=toggle; committed=Packs.UpgradeLaser(initial).Copy(); options=committed.Copy();
             using(var stream=new MemoryStream(Import.Resource("Window.xaml"))) win=(Window)XamlReader.Load(stream);
             stage=new Stage(Get<Image>("Preview"));
             win.PreviewDragOver+=(s,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
@@ -125,6 +139,12 @@ namespace MouseFeat
             Btn("PointerLink").Click+=(s,e)=>{Page(true);Settings.ShowPointer();};
             Btn("PetsTab").Click+=(s,e)=>Back();
             ReadingStatus();
+            var pointer=Get<ComboBox>("PetPointer");
+            pointer.ItemsSource=new[]{"沿用全局设置"}.Concat(PropTitles);
+            pointer.SelectionChanged+=(s,e)=>{
+                if(loading || scene!=0 || pointer.SelectedIndex<0)return;
+                PickPetPointer(options,TemplateProps[pointer.SelectedIndex]);
+            };
             var prop=Get<ComboBox>("ScenePointer");
             prop.ItemsSource=PropTitles;
             prop.SelectionChanged+=(s,e)=>{
@@ -145,7 +165,9 @@ namespace MouseFeat
             });
             Btn("Reset").Click+=(s,e)=>{
                 if(Panel("Rules").Visibility==Visibility.Visible){
-                    options.BoostPercent=35;options.PortalClicks=4;options.ChasePlay=false;
+                    options.BoostPercent=SimpleCat?0:35;
+                    options.PortalClicks=SimpleCat?0:4;
+                    options.ChasePlay=options.FullCat;
                     ShowRules();
                     Note("追赶已恢复默认触发条件。普通桌宠可按 Ctrl + Alt + M 开启互动。");
                     return;
@@ -166,6 +188,7 @@ namespace MouseFeat
                     options.Size=defaults.Size;options.Sleep=defaults.Sleep;
                     options.Economy=defaults.Economy;options.Gestures=defaults.Gestures;options.Outline=defaults.Outline;
                     options.Distance=defaults.Distance;options.Response=defaults.Response;
+                    if(scene==0)options.ScenePointer=defaults.ScenePointer;
                     options.SceneDistance=defaults.SceneDistance;options.SceneResponse=defaults.SceneResponse;
                     options.EffectiveQuietRadius=defaults.EffectiveQuietRadius;
                 }
@@ -237,7 +260,7 @@ namespace MouseFeat
             Btn("PointerLink").Visibility=Settings.HideProps?Visibility.Visible:Visibility.Collapsed;
             Label("PointerHint").Text=Settings.HideProps?"全局已隐藏道具，当前仅显示系统指针。":
                 options.ScenePointer=="none"?"本场景只隐藏道具，保留追逐。":"选择「仅系统指针」可隐藏本场景的道具。";
-            Label("ChaseInfo").Text=scene==2?"六条小鱼各自转向，围着目标聚拢。":"快速移动目标，再停下来，看墨团扑向它。";
+            Label("ChaseInfo").Text=scene==2?"六条小鱼各自转向，围着目标聚拢。":"快速移动目标，再停下来，看它扑向目标。";
         }
         void Render(object sender,EventArgs args)
         {
@@ -376,6 +399,7 @@ namespace MouseFeat
         {
             loading=true;
             Get<TextBox>("NameBox").Text=pet.Name;
+            Get<ComboBox>("PetPointer").SelectedIndex=Array.IndexOf(TemplateProps,options.ScenePointer);
             foreach(var read in refresh) read();
             loading=false;
         }
@@ -388,6 +412,8 @@ namespace MouseFeat
             Panel("Rules").Visibility=Visibility.Collapsed;
             editing=skin;
             Panel("Follow").Visibility=skin?Visibility.Collapsed:Visibility.Visible;
+            Get<DockPanel>("PetPointerRow").Visibility=scene==0?Visibility.Visible:Visibility.Collapsed;
+            if(scene==0)Get<ComboBox>("PetPointer").SelectedIndex=Array.IndexOf(TemplateProps,options.ScenePointer);
             Panel("Skin").Visibility=skin && scene==0?Visibility.Visible:Visibility.Collapsed;
             Panel("SceneEditor").Visibility=skin && scene!=0?Visibility.Visible:Visibility.Collapsed;
 
@@ -458,7 +484,7 @@ namespace MouseFeat
             ConfigureTools();
             Tab(false);
             Label("PetName").Text=demo?SceneTitle:pet.Name;
-            Label("PetType").Text=demo?"互动场景":pet.IsMesh?"GLB 模型":Sprite(pet)?"逐帧动画":media?"PNG 贴纸":is3D?"3D 关节":"2D 实时";
+            Label("PetType").Text=PetTypeLabel;
             Get<Border>("Backdrop").Background=Color(fish?"#E1EFF4":mode==1?"#F7EFE8":"#F8F8F6");
             ResetRail();
             ConfigureActions();
@@ -467,7 +493,9 @@ namespace MouseFeat
                 Get<Canvas>("Stars").Visibility=Visibility.Hidden;
                 ChaseTip();
             }
-            Label("FollowHint").Text=demo?"在「场景编辑」隐藏或更换道具。点「保存当前场景」保留设置。":"始终保留系统指针，自动避开鼠标落点。";
+            Label("FollowHint").Text=demo?"在「场景编辑」隐藏或更换道具。点「保存当前场景」保留设置。":
+                pet.FullCat?"完整版 · 默认开启追逐、抵达动作和自由游荡。":
+                SimpleCat?"简化版 · 默认保留 4 项停留动作，动作更少。":"始终保留系统指针，自动避开鼠标落点。";
             Btn("Export").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
             Btn("Remove").Visibility=(!fresh && !demo && Personal(value)) || (demo && !String.IsNullOrEmpty(options.SceneName))?Visibility.Visible:Visibility.Collapsed;
             Get<CheckBox>("Gestures").Visibility=demo?Visibility.Collapsed:Visibility.Visible;
@@ -516,7 +544,7 @@ namespace MouseFeat
                 if(String.IsNullOrWhiteSpace(json))throw new InvalidDataException("关节文件为空。");
                 RigEditor.Validate(json);
                 is3D=true;
-                Choose(originals[0],false);
+                Choose(fullCat,false);
                 ShowRig();
                 Rig.Load(json);
                 return;
@@ -551,8 +579,9 @@ namespace MouseFeat
             if(scene==0 && (imported || dirty || pet.Name!=baseline.Name)) SavePet();
             options.Scene=SceneKeys[scene];
             if(scene==0)options.Selected=pet.Name;
+            options.FullCat=scene==0 && pet.FullCat;
             SaveCaseOptions();
-            if(scene!=0)InvalidateSceneArt();
+            if(scene!=0 || options.FullCat)InvalidateSceneArt();
             committed=options.Copy();
             select(pet,options);
             Choose(pet,false,scene,committed);

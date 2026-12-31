@@ -6,7 +6,7 @@ const site = new URL("../docs/site/", import.meta.url);
 const { instance } = await WebAssembly.instantiate(await readFile(new URL("ink.wasm", site)));
 const pet = instance.exports;
 const scale = 8, width = 92 * scale, height = 64 * scale;
-const src = 172 * scale;
+const src = 184 * scale;
 const ptr = pet.draw(1 / 60, 0, 0, scale, src, src, -2, 0);
 const pixels = Buffer.from(pet.memory.buffer);
 const stride = 4 * width + 1;

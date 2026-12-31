@@ -37,7 +37,8 @@ namespace MouseFeat
             pointer.ItemsSource=new[]{"沿用全局设置","激光点","鱼饵","逗猫棒","仅系统指针"};
             pointer.SelectionChanged+=(s,e)=>{
                 if(fillingSample || sampleOptions==null || pointer.SelectedIndex<0)return;
-                sampleOptions.ScenePointer=TemplateProps[pointer.SelectedIndex];
+                PickPetPointer(sampleOptions,TemplateProps[pointer.SelectedIndex]);
+                active.IsChecked=sampleOptions.ChasePlay;
                 Btn("TestPointer").IsEnabled=pointer.SelectedIndex!=0;
                 if(pointer.SelectedIndex!=0)Try(()=>TestClip(17));
                 else TestClip(0);
@@ -76,7 +77,7 @@ namespace MouseFeat
             initialProjectName=Unique(next.Name);
             Get<TextBox>("ProjectName").Text=initialProjectName;
             Btn("EditRig").Content=next.IsMesh?"动作映射":"编辑关节";
-            Btn("EditRig").ToolTip=next.IsMesh?"分配 GLB 模型的动作":"编辑当前墨团的关节";
+            Btn("EditRig").ToolTip=next.IsMesh?"分配 GLB 模型的动作":"编辑当前猫咪的关节";
             Btn("EditRig").Visibility=settings.Cat3D || next.IsMesh?Visibility.Visible:Visibility.Collapsed;
             fillingSample=true;
             Get<ComboBox>("TemplatePointer").SelectedIndex=Math.Max(0,Array.IndexOf(TemplateProps,settings.ScenePointer));

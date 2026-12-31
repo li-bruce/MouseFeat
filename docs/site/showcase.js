@@ -1,4 +1,4 @@
-import { connect } from "./channel.js?v=v0144";
+import { connect } from "./channel.js?v=v0150";
 
 // The short film and the page companion never share a pointer, clock or rig.
 // The camera opens wide for the run, then closes in as the cat stretches.
@@ -45,7 +45,7 @@ export function showcase(room) {
     }
     const x = originX + pose.x * z, y = originY + pose.y * z;
     const dir = Math.cos(pose.spine), depth = Math.sin(pose.spine);
-    const size = 172 * z;
+    const size = 184 * z;
     canvas.style.width = size + "px";
     canvas.style.transform = "translate3d(" + (x - size / 2) + "px," + (y - size / 2) + "px,0)";
     const w = (50 + 21 * Math.abs(dir)) * z;

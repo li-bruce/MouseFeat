@@ -11,7 +11,8 @@ pub(super) fn ease(x: f32) -> f32 {
 pub(super) fn gaze(p: &Pose, nap: f32) -> V {
     let c = p.cat;
     let face = p.face as f32;
-    let angle = face + 0.43 * face.cos();
+    let turn_to_viewer = if c.heitan { 0.58 } else { 0.43 };
+    let angle = face + turn_to_viewer * face.cos();
     let amount = c.arch.max(c.lick).max(p.wash).max(c.ball).max(nap);
     if amount == 0. {
         return V::heading(angle);
@@ -103,15 +104,30 @@ pub(super) fn tail(
         // The delayed twitch bends the last few links in two planes. The
         // attachment, radius and length of each segment remain unchanged.
         let tip = link.tip * p.attention.tip;
-        let pitch = bend.elevation(v) + 0.27 * tip;
-        let yaw = bend.heading
+        let mut pitch = bend.elevation(v) + 0.27 * tip;
+        let mut yaw = bend.heading
             + v * (sweep + bend.counter)
             + (0.22 + 0.54 * v) * wave
             + 0.28 * bend.flick * v * v
             + 0.14 * tip;
+        if c.heitan {
+            // Distribute the hook through the full tail instead of putting
+            // nearly all the curvature into the last few vertebrae.
+            let curl = v * (0.39 * v - 1.84 * (1. - v) * (1. - 1.34 * v));
+            pitch += bend.hook * (curl - 0.05);
+            if c.coil > 0. {
+                // Keep a signed, unwrapped arc around the outside of a
+                // turn. Interpolating opposite vectors can make the tail
+                // flip through the back when the two tangents cancel.
+                let orbit = p.spine as f32 - c.turn.signum() * (1.02 + 2.57 * v);
+                yaw += (orbit - yaw) * c.coil;
+                pitch +=
+                    (0.63 - 0.87 * v - 0.23 * link.tip + 0.16 * bend.flick * v - pitch) * c.coil;
+            }
+        }
         let (sn, cs) = pitch.sin_cos();
         let mut direction = -V::heading(yaw) * cs - Y * sn;
-        if c.coil > 0. {
+        if c.coil > 0. && !c.heitan {
             let V(x, y, z) = link.orbit;
             let aim = f * x - right * (c.turn.signum() * z) + Y * (y + 0.24 * v * bend.flick);
             direction = steer(direction, aim.unit(), c.coil);
@@ -124,7 +140,8 @@ pub(super) fn tail(
             let aim = link.sleep + Y * (0.066 * link.u.powi(3) * bend.flick);
             direction = steer(direction, aim.unit(), bend.wrap);
         }
-        let radius = link.radius + link.fluff * c.arch + 0.72 * bend.wrap;
+        let soft = if c.heitan { 0.56 + 0.87 * link.tip } else { 0. };
+        let radius = link.radius + link.fluff * c.arch + 0.72 * bend.wrap + soft;
         (direction * STEP, radius)
     })
 }
@@ -135,6 +152,15 @@ mod tests {
 
     #[test]
     fn the_tail_keeps_its_length_during_sleep_arch_and_both_orbits() {
+        check_tail(false);
+    }
+
+    #[test]
+    fn heitan_tail_keeps_its_length_during_sleep_arch_and_both_orbits() {
+        check_tail(true);
+    }
+
+    fn check_tail(heitan: bool) {
         let (mut kink, mut jump) = (1.0_f32, 0.0_f32);
         for heading in 0..16 {
             let yaw = heading as f32 * TAU / 16.;
@@ -149,6 +175,7 @@ mod tests {
                         time: u as f64,
                         ..Default::default()
                     };
+                    p.cat.heitan = heitan;
                     match action {
                         0 => p.nap = u as f64,
                         1 => p.cat.arch = u,

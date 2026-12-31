@@ -17,7 +17,7 @@ using System.Windows.Threading;
 #else
 [assembly: AssemblyDescription("桌宠工坊")]
 #endif
-[assembly: AssemblyVersion("0.14.4.0")]
+[assembly: AssemblyVersion("0.15.0.0")]
 
 namespace MouseFeat
 {
@@ -88,7 +88,8 @@ namespace MouseFeat
             var original=Originals();
             var personal=Packs.Custom().Where(p=>!original.Any(q=>String.Equals(q.Name,p.Name,StringComparison.OrdinalIgnoreCase))).ToArray();
             var opt=Packs.LoadOptions();
-            var entry=original.Concat(personal).FirstOrDefault(p=>p.Name==opt.Selected)??original[0];
+            var entry=opt.FullCat ? Packs.FullCatPet() :
+                original.Concat(personal).FirstOrDefault(p=>p.Name==opt.Selected)??original[0];
             using(var companion=new Companion(entry,opt))
             using(var icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location))
             using(var tray=new Forms.NotifyIcon{Icon=icon,Text="MouseFeat · 双击打开桌宠工坊"})

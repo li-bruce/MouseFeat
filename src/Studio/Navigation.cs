@@ -33,6 +33,7 @@ namespace MouseFeat
         string ModeName {get {return workspace.Name;}}
         bool Model(Pet item)
         {
+            if(item.FullCat)return true;
             System.Windows.Media.Imaging.BitmapSource image;
             bool model,sprite;
             return catalog.Thumbnail(item,out image,out model,out sprite)?model:
@@ -52,6 +53,7 @@ namespace MouseFeat
                 if(e.WidthChanged && e.NewSize.Width>0)cards.ItemWidth=Math.Floor(e.NewSize.Width/3);
             };
             SetupHome();
+            Btn("CompanionTab").Click+=(s,e)=>Try(OpenCompanion);
             Btn("SwitchStudio").Click+=(s,e)=>Try(()=>ChangeWorkspace(!is3D,landing));
             Btn("EmptyAll").Click+=(s,e)=>{
                 bool first=mine && tagFilter=="" && Get<TextBox>("Search").Text.Trim()=="";
@@ -154,7 +156,7 @@ namespace MouseFeat
         }
         void ConfigureWorkspace()
         {
-            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.14.4";
+            win.Title="MouseFeat · "+ModeName+" 桌宠工坊   v0.15.0";
             Label("WorkspaceTitle").Text=ModeName+" 工坊";
             Btn("SwitchStudio").ToolTip="切换到 "+(is3D?"2D":"3D")+" 工坊";
             Label("ImportTitle").Text=workspace.ImportTitle;
@@ -205,6 +207,7 @@ namespace MouseFeat
         void ConfigureTools()
         {
             bool demo=scene!=0;
+            Btn("CompanionTab").Visibility=is3D && !demo && Feline?Visibility.Visible:Visibility.Collapsed;
             Btn("SaveCurrentScene").Visibility=demo?Visibility.Visible:Visibility.Collapsed;
             Btn("SkinTab").Visibility=pet.IsMesh?Visibility.Collapsed:Visibility.Visible;
             Btn("RigTab").Visibility=is3D?Visibility.Visible:Visibility.Collapsed;

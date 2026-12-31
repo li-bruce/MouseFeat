@@ -181,7 +181,13 @@ namespace MouseFeat
                     Press((Button)s.Get<WrapPanel>("Cards").Children[0]);
                     Tap(s,"ActivityTab");
                     capture(s,"activity");
+                    var wander=s.Get<CheckBox>("WanderEnabled");
+                    var curious=s.Get<CheckBox>("CuriousEnabled");
+                    Checks.Require(wander.IsEnabled && curious.IsEnabled && wander.IsChecked==true && curious.IsChecked==true,
+                        "exploration starts enabled in automatic mode");
+                    curious.IsChecked=false;
                     Tap(s,"ModeFree");s.Get<Slider>("Delay").Value=3;s.Get<Slider>("Interval").Value=17;
+                    Checks.Require(!wander.IsEnabled && !curious.IsEnabled,"pinned pets cannot roam");
                     var rows=s.Get<StackPanel>("ActivityRows").Children.Cast<DockPanel>().ToArray();
                     Checks.Require(rows.Length==8 && rows.All(r=>r.Visibility==Visibility.Visible) && Weight(s,7).Value==2,"eight feline actions");
                     var shell=s.Get<Grid>("Shell");
@@ -210,7 +216,8 @@ namespace MouseFeat
                     ArrivalControls(s);
                     Tap(s,"ApplyActivity");
                     var settings=Packs.LoadOptions();
-                    Checks.Require(settings.FreeMode==2 && settings.FreeInterval==17 && settings.FreeDelay==3 &&
+                    Checks.Require(settings.FreeMode==2 && settings.WanderEnabled && !settings.CuriousEnabled &&
+                        settings.FreeInterval==17 && settings.FreeDelay==3 &&
                         settings.GroomWeight==7 && settings.LookWeight==0 &&
                         settings.ArchWeight==6 && settings.BallWeight==5 && settings.LickWeight==4 && settings.FocusWeight==9 &&
                         ActivityPolicy.ArrivalWeights(settings).SequenceEqual(new[]{0,8,0}),"activity policy persistence");
