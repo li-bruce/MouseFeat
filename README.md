@@ -1,6 +1,6 @@
 # MouseFeat · 桌宠工坊
 
-[在线试玩 3D 黑炭](https://liblog.vip/MouseFeat/) · [Windows x64 安装程序](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Setup-x64.exe) · [便携包 ZIP](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Windows-x64.zip) · [更新记录](https://github.com/li-bruce/MouseFeat/releases)
+**[下载 MouseFeat.exe，双击运行](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe)** · [在线试玩 3D 黑炭](https://liblog.vip/MouseFeat/) · [完整 ZIP](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Windows-x64.zip) · [安装包](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Setup-x64.exe) · [更新记录](https://github.com/li-bruce/MouseFeat/releases)
 
 甩开鼠标，黑炭会小跑着追上来。停下来读字，它会找个空角落歇脚。桌面安静时，留意文件夹边上偷偷探出的一双金色眼睛。
 
@@ -8,7 +8,7 @@
 
 ## v0.15.0 · 和黑炭捉迷藏
 
-全新安装默认使用带激光点的 **3D 黑炭**。追上光点时，它会随机扑击、探爪或转圈。3D 库第二位是简化版 **墨团**，默认保留四种停留动作，关闭自动抵达动作和游荡。已有的桌宠选择、个人库、场景参数和全局开关会保留。
+首次启动默认使用带激光点的 **3D 黑炭**。追上光点时，它会随机扑击、探爪或转圈。3D 库第二位是简化版 **墨团**，默认保留四种停留动作，关闭自动抵达动作和游荡。已有的桌宠选择、个人库、场景参数和全局开关会保留。
 
 打开 **3D 工坊 → 桌宠库 → 黑炭 → 互动工坊**，从这三件事开始。
 
@@ -16,7 +16,9 @@
 2. [编排行为](docs/INTERACTIONS.md)。在道具库选逗猫棒，在动画库看动作，再到行为库把张望、等待、探爪串在一起。每个手势能选两条分支，按比例随机回应。用 `.behavior.json` 分享编排。
 3. [捉迷藏](https://liblog.vip/MouseFeat/#hide)。勾选「游荡时躲到桌面图标后」，保存并应用。让黑炭在可见图标旁停留，给它留出绕行的空地。还可以在「自由行为 → 原地停留 → 空闲时玩」设置[散步和观察新弹窗](docs/STUDIO.md#让桌宠出门散步)。
 
-**安装和升级**　Windows 10 / 11 x64，.NET Framework 4.8。升级前先保存作品，从托盘退出旧版。运行安装程序，或把 ZIP 完整解压到新目录，双击 `MouseFeat.exe`。本版未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从[官方发布页](https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0)下载并核对 [SHA-256 校验值](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/SHA256SUMS.txt)。
+**双击运行**　Windows 10 / 11 x64，.NET Framework 4.8。下载单文件 `MouseFeat.exe`，双击即可启动桌宠和工坊，无需安装。升级前先保存作品，从托盘退出旧版，再运行新文件。
+
+本版未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从[官方发布页](https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0)下载并核对 SHA-256。单文件使用 [MouseFeat.exe.sha256](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe.sha256)，安装包和 ZIP 使用 [SHA256SUMS.txt](https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/SHA256SUMS.txt)。
 
 **[V2 预告](https://liblog.vip/MouseFeat/#next)**　实验中的 3D 原型会根据角色卡和动作清单生成 11 类情境的初始回应。单机双宠、三种性格和 Blender 版黑炭的 28 段动画正在测试，动作速度、幅度与姿态也在尝试接入长期学习。这些实验尚未公开，不包含在本次 V1 下载中。
 
@@ -87,11 +89,11 @@
 
 | 打开 | 对应桌宠库 | 可做的事 |
 | --- | --- | --- |
-| `MouseFeat.2D.exe` | 墨团、枫糖、雪绒、蓝羽、鱼群追饵和个人 2D 作品 | 外观设计、逐帧检查或场景编辑 |
-| `MouseFeat.3D.exe` | 黑炭、墨团、麦芽和个人 3D 作品 | 编辑关节、绑定 GLB 动作或配置追逐行为 |
-| `MouseFeat.exe` | 新安装进入 3D 工坊首页，已有配置会打开上次应用的作品所在的工坊 | 双击托盘图标可回到正在编辑的页面 |
+| `MouseFeat.exe` | 初次进入 3D 工坊首页，已有配置会打开上次应用的作品所在的工坊 | 双击托盘图标可回到正在编辑的页面 |
+| 2D 工坊 | 墨团、枫糖、雪绒、蓝羽、鱼群追饵和个人 2D 作品 | 外观设计、逐帧检查或场景编辑 |
+| 3D 工坊 | 黑炭、墨团、麦芽和个人 3D 作品 | 编辑关节、绑定 GLB 动作或配置追逐行为 |
 
-先选作品，再调跟随和动作。左下角「全局设置」管理两个工坊共用的鼠标指令、道具、避让和快捷键。只浏览、试播或切换工坊时，桌面保持原来的作品。两个入口共用一个常驻进程，请保留解压后的目录结构。
+在左上角切换工坊。先选作品，再调跟随和动作。左下角「全局设置」管理两个工坊共用的鼠标指令、道具、避让和快捷键。只浏览、试播或切换工坊时，桌面保持原来的作品。两个工坊共用一个常驻进程。
 
 [外观设计](docs/editor.png) · [关节动画](docs/rig-editor.png) · [页面与操作指南](docs/WORKSPACES.md) · [Blender 制作指南](docs/blender-guide.png)
 
@@ -233,7 +235,8 @@
 
 ## 运行
 
-- 从发布包完整解压，双击 `MouseFeat.exe`。请保留同目录的 `MouseFeat.Studio.exe` 和 `mousefeat_preview.dll`。面向 Windows 10/11 x64，工坊需要 .NET Framework 4.8。未做代码签名。升级时先从托盘退出旧版，再解压新版，原有本地设置和宠物可继续使用。
+- **单文件版**只需保留下载的 `MouseFeat.exe`。第一次运行会将组件缓存到 `%LOCALAPPDATA%\MouseFeat.Portable`，与个人库分开存放。
+- **完整 ZIP** 附带模板、示例和说明。请完整解压到新目录，再运行其中的 `MouseFeat.exe`。包内的 `MouseFeat.2D.exe` 和 `MouseFeat.3D.exe` 可以分别打开两个工坊。运行时需要同目录的工坊程序和 DLL，请保留解压后的文件结构。
 - 在「桌宠库」选择角色。在预览左侧的动作列表中点 ▷ 试播，点「开启互动」后，在预览区移动、点击或滚动鼠标也能试用。鼠标移入工坊时会隐藏实际叠加层，移出后恢复。
 - 点击「应用到桌面」。关闭工坊窗口后保留桌宠。双击托盘猫头重新打开工坊，右键可暂停、恢复或退出。再次启动也能找回窗口。直接进入托盘可使用 `MouseFeat.exe --tray`。
 - 3D 工坊提供黑炭、墨团和麦芽。2D 工坊提供墨团、枫糖、雪绒和蓝羽。蓝羽有独立的 8 组动作、70 帧画稿。
@@ -289,6 +292,7 @@
 
 ```powershell
 .\build.ps1 -Test -Package                   # 双进程程序、Rust 与工坊测试、发布 ZIP
+.\tools\setup\Build.ps1 -Portable -Test      # 用 dist 生成并测试 build\portable\MouseFeat.exe
 .\tools\TestNative.ps1 -Pet Both -Editor -MeasureCpu -Play  # 睡眠、唤醒、追逐模式和工坊重开
 .\tools\BuildPreviews.ps1                   # 离线重制两个追逐 GIF
 .\tools\MeasureResident.ps1 -Pet Both       # 真实托盘进程，采样时保持键鼠静止

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$Test,
+    [switch]$Portable,
     [string]$CertificateThumbprint,
     [string]$TimestampUrl,
     [string]$SignToolPath
@@ -9,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $dist = Join-Path $root 'dist'
-$dest = Join-Path $root 'build\setup'
+$dest = if ($Portable) { Join-Path $root 'build\portable' } else { Join-Path $root 'build\setup' }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $runtime = @('MouseFeat.exe','MouseFeat.2D.exe','MouseFeat.3D.exe','MouseFeat.Studio.exe','mousefeat_preview.dll')
 $names = $runtime + @('LICENSE','THIRD_PARTY_NOTICES.txt')
@@ -19,7 +20,7 @@ if ($manifest -notmatch '(?m)^version\s*=\s*"((\d+\.\d+\.\d+)(?:-[A-Za-z0-9.-]+)
 }
 $version = $Matches[1]
 $numeric = $Matches[2] + '.0'
-$fileName = "MouseFeat-Setup-x64.exe"
+$fileName = if ($Portable) { 'MouseFeat.exe' } else { 'MouseFeat-Setup-x64.exe' }
 $sign = $PSBoundParameters.ContainsKey('CertificateThumbprint')
 if ($sign) {
     if ($CertificateThumbprint -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Provide the exact code signing certificate thumbprint.' }
@@ -102,9 +103,16 @@ namespace MouseFeat.Package {
     }
 }
 "@ | Set-Content -LiteralPath $bundle -Encoding UTF8
-$out = Join-Path $stage $fileName
+# The input resident is already named MouseFeat.exe. Use a distinct assembly
+# name until the outer EXE and its embedded runtime pass their checks.
+$out = if ($Portable) { Join-Path $stage 'MouseFeat.Portable.exe' } else { Join-Path $stage $fileName }
 $flags = @('/nologo','/optimize+','/codepage:65001','/platform:x64','/r:System.Core.dll')
 $sources = @($bundle, "$PSScriptRoot\Installation.cs", "$PSScriptRoot\Package.cs")
+$checks = "$PSScriptRoot\PackageChecks.cs"
+if ($Portable) {
+    $sources = @($bundle, "$root\tools\portable\Launcher.cs")
+    $checks = "$root\tools\portable\Checks.cs"
+}
 if ($PSVersionTable.PSVersion.Major -ge 7) {
     & "$PSScriptRoot\Compile.ps1" -Framework (Split-Path -Parent $csc) -OutputPath $out -SourcePaths $sources -Names $names -IconPath "$root\src\app.ico"
 } else {
@@ -114,7 +122,7 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
 if ($sign) { Invoke-PackageSigning $out }
 if ($Test) {
     $check = Join-Path $stage 'PackageChecks.exe'
-    & $csc @flags /target:exe "/out:$check" "/reference:$out" "$PSScriptRoot\PackageChecks.cs"
+    & $csc @flags /target:exe "/out:$check" "/reference:$out" $checks
     if ($LASTEXITCODE) { throw 'Package test compilation failed.' }
     & $check
     if ($LASTEXITCODE) { throw 'Package tests failed.' }
@@ -141,7 +149,7 @@ if ((Test-Path -LiteralPath $final) -or (Test-Path -LiteralPath $sidecar)) {
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash
 [IO.File]::WriteAllText("$out.sha256", "$hash  $fileName" + [Environment]::NewLine, [Text.Encoding]::ASCII)
 foreach ($path in @($final,$sidecar)) {
-    $built = Join-Path $stage ([IO.Path]::GetFileName($path))
+    $built = if ($path -eq $sidecar) { "$out.sha256" } else { $out }
     if ([IO.File]::Exists($path)) { [IO.File]::Replace($built, $path, "$built.old") }
     else { [IO.File]::Move($built, $path) }
 }

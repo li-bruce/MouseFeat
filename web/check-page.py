@@ -54,6 +54,11 @@ def exercise(browser, w, h):
     p.on("response", lambda r: errors.append((r.status, r.url)) if r.status >= 400 else None)
     wait_ready(p)
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    release = p.locator(".edition a").first.get_attribute("href").replace("/tag/", "/download/")
+    primary = p.locator("a.download").evaluate_all("links => links.map(link => link.href)")
+    assert primary == [f"{release}/MouseFeat.exe"] * 2
+    for asset in ("MouseFeat.exe.sha256", "MouseFeat-Setup-x64.exe", "MouseFeat-Windows-x64.zip", "SHA256SUMS.txt"):
+        assert p.locator(f'a[href="{release}/{asset}"]').count() > 0
     room = p.locator("#playground")
     field = p.locator(".field")
     capture(p, f"home-{w}")

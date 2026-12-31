@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="在整张网页上逗逗 3D 黑炭。移动鼠标让它追光，停在段落里看它让开，四连击打开传送门。下载开源的 Windows 桌宠，或用自己的模型和动画创作。">
+  <meta name="description" content="在整张网页上逗逗 3D 黑炭。移动鼠标让它追光，停在段落里看它让开。Windows 免安装版只需下载 MouseFeat.exe，双击就能启动桌宠和工坊。">
   <meta name="theme-color" content="#fefbf7">
   <meta property="og:title" content="MouseFeat · 桌宠工坊">
-  <meta property="og:description" content="黑炭会跨过段落、收起爪子，把尾巴绕回身边。试试按屏幕刷新率调节的追逐动画，再给它换个毛色。">
+  <meta property="og:description" content="黑炭会跨过段落、收起爪子，把尾巴绕回身边。在线试玩，或下载 Windows 免安装版，双击就能和它玩。">
   <meta property="og:image" content="https://liblog.vip/MouseFeat/site/ink.png">
   <meta property="og:url" content="https://liblog.vip/MouseFeat/">
   <link rel="canonical" href="https://liblog.vip/MouseFeat/">
@@ -64,10 +64,10 @@
         <h1>鼠标旁，<br>住着<em>一只猫</em>。</h1>
         <p>这是黑炭，一只会追着光标跑的 3D 黑猫。<br>你停下来读字，它也会找个角落歇一会儿。</p>
         <div class="actions">
-          <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Setup-x64.exe"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
+          <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载免安装 EXE</a>
           <a class="try" href="#playground"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>在线试玩</a>
         </div>
-        <div class="edition"><a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0">v0.15.0</a><span>Windows 10 / 11 x64</span><a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Windows-x64.zip">便携版 ZIP</a></div>
+        <div class="edition"><a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0">v0.15.0</a><span>Windows 10 / 11 x64</span><a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Windows-x64.zip">完整 ZIP</a><a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Setup-x64.exe">安装包</a></div>
       </div>
       <section id="showcase" aria-label="3D 黑炭动作展示">
         <svg class="doodles" aria-hidden="true" viewBox="0 0 670 400" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -341,10 +341,11 @@
           <p>打开右下角的「桌宠互动」换毛色、试动作或全屏环视。点旁边的暂停键可以暂时隐藏桌宠。按 <kbd>Ctrl + Alt + K</kbd> 固定或召回，<kbd>Ctrl + Alt + R</kbd> 切换阅读避让。网页只响应本页操作。跨窗口跟随、模型导入和个人库在 Windows 版中提供。</p>
         </details>
         <details>
-          <summary>怎么安装和更新？</summary>
-          <p>运行 Windows x64 安装程序，或将便携包完整解压到新目录，双击 <code>MouseFeat.exe</code>。升级前先保存作品，从托盘退出旧版。已有的个人库、设置和桌宠选择会保留。关闭工坊后桌宠继续运行，双击托盘猫头可重新打开。</p>
-          <p>全新安装默认使用 3D 黑炭，首次启动会追逐激光点。在「跟随与显示 → 指针道具」选「仅系统指针」并应用，就能隐藏光点。第二只墨团是简化版，默认有四种停留动作，仍可自行扩展。</p>
-          <p>两个工坊共用一个桌面进程，需要 .NET Framework 4.8。此版本尚未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从<a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0">官方发布页</a>下载，运行前核对 <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/SHA256SUMS.txt">SHA-256 校验值</a>。</p>
+          <summary>下载后怎么启动和更新？</summary>
+          <p>下载 <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe">MouseFeat.exe</a>，双击就会启动桌宠和工坊，无需安装。首次运行会把组件缓存到 <code>%LOCALAPPDATA%\<wbr>MouseFeat.Portable</code>。关闭工坊后桌宠继续运行，双击托盘猫头可重新打开。</p>
+          <p>第一次使用会见到追着激光点的 3D 黑炭。在「跟随与显示 → 指针道具」选「仅系统指针」并应用，就能隐藏光点。第二只墨团是简化版，默认有四种停留动作，仍可自行扩展。</p>
+          <p>更新时先保存作品，从托盘退出旧版，再双击新下载的文件。个人库、设置和桌宠选择会保留。想一起下载模板和示例，可选「完整 ZIP」，解压后运行其中的 <code>MouseFeat.exe</code>。</p>
+          <p>需要 Windows 10 / 11 x64 和 .NET Framework 4.8。本版尚未签名，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请从<a href="https://github.com/li-bruce/MouseFeat/releases/tag/v0.15.0">官方发布页</a>下载，运行前核对 <a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe.sha256">免安装 EXE 校验值</a>或<a href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/SHA256SUMS.txt">安装包与 ZIP 校验值</a>。</p>
         </details>
         <details>
           <summary>会挡住点击吗？</summary>
@@ -369,7 +370,7 @@
     <div class="closing wrap">
       <img src="site/ink.png" loading="lazy" width="260" alt="">
       <h2>让黑猫住进你的桌面。</h2>
-      <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat-Setup-x64.exe"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载 Windows 版</a>
+      <a class="download" href="https://github.com/li-bruce/MouseFeat/releases/download/v0.15.0/MouseFeat.exe"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载免安装 EXE</a>
     </div>
     <div class="wrap">
       <a href="#home" class="brand"><img width="48" height="48" src="site/paw.svg?v=3d" alt="">MouseFeat</a>
