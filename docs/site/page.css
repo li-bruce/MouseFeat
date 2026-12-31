@@ -97,8 +97,8 @@ main > section { padding-block:clamp(44px,5vw,70px) }
 .player { aspect-ratio:16 / 9 }
 .player img,.player canvas,.shot img { width:100%; height:100%; object-fit:contain }
 .player canvas { position:absolute; inset:0 }
-.hide-show { aspect-ratio:780/470; background:radial-gradient(#c8b3ff6e 1px,transparent 1.4px) 0 0/20px 20px,#f0ebff }
-.folder-scene,.hide-show img { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+.hide-show { aspect-ratio:780/470; background:#f2eeff }
+.hide-show video { display:block; position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none }
 .toggle,.zoom,dialog button,.pause-cat { display:grid; place-items:center; position:absolute; right:14px; bottom:14px; width:38px; height:38px; border-radius:50%; background:#fff; color:var(--ink); box-shadow:0 2px 12px #25130020; z-index:2 }
 .toggle:hover,.shot:hover .zoom,dialog button:hover { background:var(--peach) }
 .player .toggle { display:none }

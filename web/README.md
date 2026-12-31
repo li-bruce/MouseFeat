@@ -67,6 +67,17 @@ node web/poster.mjs
 
 整页试玩在创建实例后调用一次 `reactions(seed)` 开启到达动作。页首展示沿用固定时间线。`quiet_x`、`quiet_y` 与 `quiet_radius` 返回当前停稳区的圆心和半径，半径为零表示未锁定。网页与桌面共用这套判定。网页跟随间距较小，半径上限为 11 个逻辑单位。静止计时和跟随使用同一个圆心，指针逐步移出也能正常追赶。
 
+## 重新生成捉迷藏演示
+
+在仓库根目录用本机 Rust 和带 libx264、libwebp 的 FFmpeg 运行以下命令。网页播放一条 10 秒的静音循环，滚出画面会暂停。开启减少动态效果或视频加载失败时使用同一首帧。
+
+```sh
+cargo run --release --manifest-path web/Cargo.toml --locked --example peek
+ffmpeg -y -i docs/site/folder.mp4 -vf scale=1404:846:in_color_matrix=bt709 -frames:v 1 -c:v libwebp -quality 95 -compression_level 5 docs/site/folder.webp
+```
+
+渲染器使用黑炭的 3D 骨架和步态，以三倍尺寸绘制，再缩小至 1404 × 846、每秒 60 帧。文件夹的透明轮廓直接决定遮挡。前后换层时会检查相邻帧，身体与道具重叠则停止导出。修改道具轮廓请编辑 `examples/peek/folder.rs`。在生成命令后加 `-- 114 320 535` 可只输出指定动作帧的 PNG，帧号为原时间轴的 0 至 599，播放从第 114 帧开始。
+
 ## 验证
 
 ```sh

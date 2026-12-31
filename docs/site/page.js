@@ -7,13 +7,17 @@ const all = (selector, parent = document) => Array.from(parent.querySelectorAll(
 // Keep the source GIF out of the DOM while paused or offscreen. A frozen
 // frame is inexpensive and the next playback starts at the beginning.
 function makePlayer(box) {
+  const video = one("video", box);
   const img = one("img", box);
-  const poster = img.src;
+  const poster = img?.src;
   const button = one(".toggle", box);
-  const canvas = document.createElement("canvas");
-  canvas.hidden = true;
-  canvas.setAttribute("aria-hidden", "true");
-  box.append(canvas);
+  let canvas;
+  if (!video) {
+    canvas = document.createElement("canvas");
+    canvas.hidden = true;
+    canvas.setAttribute("aria-hidden", "true");
+    box.append(canvas);
+  }
   let running = false, userPaused = false, visible = false;
 
   function status(value) {
@@ -25,6 +29,13 @@ function makePlayer(box) {
   function play() {
     if (running) return;
     status(true);
+    if (video) {
+      video.play().catch(() => {
+        // A scroll can cancel an in-flight play(). Keep a newer play intact.
+        if (video.paused) status(false);
+      });
+      return;
+    }
     img.src = box.dataset.movie;
     img.hidden = false;
     canvas.hidden = true;
@@ -32,6 +43,11 @@ function makePlayer(box) {
 
   function pause() {
     if (!running) return;
+    if (video) {
+      video.pause();
+      status(false);
+      return;
+    }
     if (img.complete && img.naturalWidth) {
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
@@ -59,6 +75,22 @@ function makePlayer(box) {
     if (running) pause(); else play();
   });
   box.classList.add("ready");
+  if (video) {
+    // On unsupported codecs or failed requests, keep the static illustration.
+    const fallback = () => {
+      observer.disconnect();
+      visible = false;
+      pause();
+      box.classList.remove("ready");
+      const still = document.createElement("img");
+      still.src = video.poster;
+      still.alt = video.getAttribute("aria-label");
+      video.replaceWith(still);
+    };
+    video.addEventListener("error", fallback, {once:true});
+    if (video.error) fallback();
+    return;
+  }
   return function choose(name, description) {
     pause();
     box.dataset.movie = name;

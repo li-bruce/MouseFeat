@@ -134,12 +134,24 @@ def exercise(browser, w, h):
     p.keyboard.press("Escape")
     assert p.locator(".controller").is_hidden()
     p.locator("nav a[href='#demo']").click()
-    for tab, movie in [("hide","site/peek.webp"), ("avoid","vault.gif"), ("rest","feline.gif"), ("chase","chase-3d.gif")]:
+    p.locator(".tabs a[href='#hide']").click()
+    film = p.locator("#hide video")
+    film.scroll_into_view_if_needed()
+    p.wait_for_function("document.querySelector('#hide video')?.currentTime > 0.08")
+    p.locator("#hide .toggle").click()
+    at = film.evaluate("v => v.currentTime")
+    p.wait_for_timeout(180)
+    assert film.evaluate("v => v.paused && v.currentTime") == at
+    capture(p, f"hide-{w}")
+    p.locator("#hide .toggle").click()
+    p.wait_for_function("t => document.querySelector('#hide video').currentTime > t", arg=at)
+    for tab, movie in [("avoid","vault.gif"), ("rest","feline.gif"), ("chase","chase-3d.gif")]:
         p.locator(f".tabs a[href='#{tab}']").click()
         panel = p.locator(f"#{tab} .player")
         panel.scroll_into_view_if_needed()
         p.wait_for_function("([id,m])=>document.querySelector('#'+id+' .player img').src.endsWith(m)", arg=[tab,movie])
         panel.locator("img").evaluate("img=>img.decode()")
+        assert film.evaluate("v=>v.paused")
         panel.locator(".toggle").click()
         assert panel.locator("canvas").is_visible()
         panel.locator(".toggle").click()
@@ -262,7 +274,10 @@ def page_gestures(browser):
     mouse.move(33, 426)
     wait("track.last.tracking")
     wait("!track.last.tracking")
-    assert p.evaluate("([x,y])=>track.last.x===x && track.last.y===y && !track.last.busy", base)
+    # The last inertial step may round by one ULP in the worker. Keep the
+    # tolerance far below a subpixel and still reject any new action.
+    assert p.evaluate("""([x,y]) => Math.hypot(track.last.x-x, track.last.y-y) < 1e-10
+                        && !track.last.busy""", base)
     mouse.move(22, 430)
     mouse.click(22, 430)
     seen(1)
@@ -394,6 +409,14 @@ def fallback(browser):
     wait_ready(p, show=False)
     assert p.locator(".poster").is_visible()
     assert p.locator("#playground.paused").count() == 1
+    film = p.locator("#hide video")
+    film.scroll_into_view_if_needed()
+    assert film.evaluate("v => v.paused && v.currentTime === 0")
+    p.route("**/site/folder.mp4", lambda route: route.abort())
+    p.locator("#hide .toggle").click()
+    p.locator("#hide img").evaluate("img => img.decode()")
+    assert p.locator("#hide .toggle").is_hidden()
+    p.evaluate("window.scrollTo({top:0,behavior:'instant'})")
     p.locator(".mute").click()
     p.locator(".summon").click()
     p.locator('[data-action="1"]').click()
